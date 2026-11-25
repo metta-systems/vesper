@@ -1,3 +1,139 @@
+- [ ] seemingly AI decided we use process stacks, while it should be interrupt stacks for kernel state. Thread context should be stored in the TCB.
+- [-] VSpace -> Container?
+  - [ ] Component?
+- [ ] pub asid: Option<u16>, should probably use Option<NonZero<u16>> in domain.rs
+  - ASID 0 reserved for the kernel's own boot translation context
+  - [ ] similarly for some other int-based optionals, where 0 is clearly an invalid value - find them
+- [ ] "a per-domain IPC buffer receives anything beyond register capacity. The buffer's registered location and lifetime are part of domain creation (scheduler-shared records and CAPABILITIES-6 follow-up)." - does a per-Endpoint IPC buffer make more sense? How it is implemented?
+- [ ] two mmio tests ignored -- running 2 tests
+  test libs/mmio/src/lib.rs - MMIODerefWrapper<T> (line 42) ... ignored
+  test libs/mmio/src/lib.rs - MMIODerefWrapper<T> (line 46) ... ignored
+- [ ] Move tests from kernel/tests to individual libs?
+
+---
+
+- [-] Rename Kickstart to Ymir? - kickstarter is clearer (ymir can be internal name or leave it for libos initializer)
+- [x] CSpace = KeyTable
+- [-] our Domain shall be more like Protection Domain (= TCB + CSpace + VSpace), 
+- [x] ObjectPool .meta is limited to 256 entires, which is wrong - the meta should be allocated together with the pool from the Untyped, this is where we know the actual capacity.
+- [x] Extract testing bits from kickstart into a separate kicktest binary. (2026-09-24: kickstart is now a lib + real-boot bin — the e2e suite, Bounce fixture, and test helpers live in the separate kernel/kicktest crate reusing the shared boot path; `just test-capability-boot` builds/boots the kicktest image via `just build-kicktest`)
+- [x] Make KeySlot::DEBUG_CONSOLE not be slot 127, install it somewhere else (the capability will be 127 though, so it's more natural)
+- [x] "cannot parse the debug map for" - problem in kache
+- [/] What's needed: quick-n-dirty higher-half mappings setup and kernel physical memory view setup (both in TTBR1), identity mapping for kickstart (in TTBR0).
+  - `__kernel_start` to `__kernel_end` map at KERNEL_HIGH_BASE
+  - 0 to phys_ram_size (from DTB) map at KERNEL_PHYS_WINDOW
+  - `__kickstart_start` till `__kickstart_end` identity-map (no code/data split yet?)
+- [x] Make some caps work - Untypeds, Domains, Buffers, what else?
+- [x] Test out syscalls from EL0
+- START FILLING IN CAPS
+  - [x] untypeds
+  - [x] kickstart context and domain
+
+---
+
+# Docs
+
+What was created
+
+`vesper/doc/object_types/` now contains a complete reference for every kind in the capability catalogue, grounded in the current implementation (`kernel/nucleus/src/objects/`, `kernel/nucleus/src/api/`, `libs/object/src/`) and the three contract docs:
+
+- **`README.md`** — index, wire encoding, invocation model, and a dispatch diagram
+- **`core/`** — `null`, `untyped`, `domain`, `key_table`, `time`, `endpoint`, `notification`, `event_count`, `reply`, `debug_console`
+- **`arch/`** — `frame`, `page_table`, `vspace`, `asid_pool`, `asid`, `io_space`, `io_port`, `irq_handler`, `irq_control`
+
+Each document follows the same structure: name/metadata table → purpose → user-level visible operations (wire schema, authority, results) → kernel-level implementation details (with small mermaid diagrams: retype transaction, retire teardown, KeyTable lookup precedence, Notification state machine, EventCount overflow flow, Frame.Map transaction, PageTable installation, ASIDPool.Assign, Endpoint rendezvous, dispatch) → sidenotes → TODOs → **final cross-reference section** against the 🧠 Vesper vault.
+
+## Most important discrepancies flagged for your review
+
+1. **KeyTable architecture** (`key_table.md`): vault describes a KeyNode directed graph with guarded page tables, radix/depth-limits, kernel CDT, and recursive revoke; current implementation is a flat 256-slot table, no CDT, Revoke rejected. Also 32-byte `KeyEntry` vs the vault's assumed 16 bytes/slot.
+2. **Single address space** (`domain.md`, `vspace.md`, `frame.md`): vault SAS vision vs. selected per-Domain translation contexts (CAPABILITIES-1).
+3. **Untyped split + device retyping** (`untyped.md`): vault expects Untyped→Untyped splitting and device-Untyped→Frame retyping; both are rejected today.
+4. **ASID pools** (`asid_pool.md`): vault/seL4 imply Retype-creatable pools; current model is boot-provided-only.
+5. **IRQ delivery** (`irq_handler.md`, `irq_control.md`): the entire interrupt HAL is an unchecked vault todo; Notification is ready as the target but nothing delivers to it.
+6. **IPC surface** (`endpoint.md`): vault expects non-blocking Send/Recv variants and a `Yield` syscall — neither exists nor is contracted.
+
+## Questions I skipped (per your instruction)
+
+1. **Scope of "currently existing"** — I documented *all* catalogue kinds (including reserved/deferred ones like `VSpace`, `ASID`, `IOPort`) with explicit status lines, rather than only the active kinds. Trim if you wanted active-only.
+2. **README index** — I added one; remove it if you want only the per-type files.
+3. **Untyped→Untyped split** — treated as a TODO/discrepancy rather than a deliberate rejection; confirm intent.
+4. **Vault phrasing "kernel creates Reply object"** — flagged in `reply.md` as a mechanism divergence (pending-record vs pooled object); needs your call.
+
+No code was changed, so no build/test validation was run; the mermaid diagrams use only supported types (flowchart, stateDiagram, sequenceDiagram).
+
+
+---
+
+# Completed
+
+- [x] Buildable
+- [x] build all shit together into a binary
+- [x] make separate kickstart section and start booting from kickstart
+- [x] make early_print work
+- [x] parse dtb
+- [x] Print that we can invoke kernel function using a syscall from the kickstart (even it if runs at the same EL for now)
+- [x] Enter kernel init in EL2 - this will be needed to set up kernel mappings
+- [x] Print DTB
+- [x] Print max RAM from DTB
+
+- [x] Allocate a single key slot in a global domain struct
+- [x] Fill it with capability to DebugConsole
+- [x] Invoke DebugConsole.Write via syscall
+
+- [x] Generate complete memory map from DTB, print it out
+
+- [x] Print kernel covered area
+- [x] Print KERNEL_HIGH_BASE
+- [x] Print kernel mappings size and attribs
+- [x] Print kickstart covered area
+- [x] Print kickstart mappings size
+
+
+
+Whatever kernel links must also be located in high-mem mapping, so we cannot share this code with kickstart at all!
+This means it's probably sensible to build kernel as a separate ELF file linked entirely high, then merge it with the kickstart binary through specially-named sections; there should be no symbol resolution across two binaries, so the nucleus image is solely pulled via it's PHDRS (but we need to place the BSS which will be erased by the kickstart before turning the MMU on)
+
+- [x] See gh:metta-systems/kernel-embed-prototype for an outline of this approach - copy it here and lets go.
+
+---
+
+A side finding, not fixed here: the device-region names Kickstart keeps in BOOT_INFO all point into the device tree by physical address. Anything that prints them after the MMU switch would crash the same way. Today only QEMU-only prints use them.
+
+----
+
+- Image size per board set: an rpi4+rpi5 image still carries every driver, including the RPi3 interrupt controller.
+- Devicetree pointer: the kernel entry still takes it as a 32-bit value. That's fine while the firmware puts the tree below 4 GB.
+
+---
+
+Still needed for sound on the Pi 4:
+- gpio needs brcm,bcm2711-gpio.
+- cprman needs brcm,bcm2711-cprman.
++ The jack needs a pwm1 overlay.
+
+write meddle format document, updated vs the old one
+
+stop doing this:
+# The spi component imports the log server's log_v1, which this image does not
+# bundle: the import stays unlinked and its trace goes to semihosting.
+interfaces = ["../../../userspace/log-server/interfaces"]
+that's what include paths are for...
+
+Still open from SPI work:
+- Chip-select ownership: any spi_v1 client can address any chip select on the bus.
+- DMA for pixels: each 4 KiB chunk is one polled call, and a full frame takes 47–120 ms.
+- Programs owning GPIO pins: should a program without a node be able to own pins, for example through its manifest entry?
+
+---
+
+- add `cargo mutants` support for kernel tests??
+
+---
+
+A side finding, not fixed here: the device-region names Kickstart keeps in BOOT_INFO all point into the device tree by physical address. Anything that prints them after the MMU switch would crash the same way. Today only QEMU-only prints use them.
+
+----
+
 Next is the read-only filesystem over `block_v1`: should it be exFAT or ext4?
 (Can fit entire WAD into the bootimage for now as `[[resource]]`)
 
@@ -19,10 +155,10 @@ Room's config file is never loaded or saved
 
 Compositor:
 
-- Clients: nothing receives the routed events. They only go to the trace. Real clients and per-client channels are C3 and C4. The three windows are hardcoded.
-- Pointer events: nothing sends events to clients yet (the C4 stage).
+- Clients: nothing receives the routed events. They only go to the trace. Real clients and per-client channels are P-UI-COMPOSITOR-3 and P-UI-COMPOSITOR-4. The three windows are hardcoded.
+- Pointer events: nothing sends events to clients yet (the P-UI-COMPOSITOR-4 stage).
 - Mouse: the mouse path is still untested, in QEMU and on hardware.
-- Cursor motion: I haven't injected pointer motion in QEMU to confirm it moves. That is the stated C2 exit check.
+- Cursor motion: I haven't injected pointer motion in QEMU to confirm it moves. That is the stated P-UI-COMPOSITOR-7 exit check.
 - Real board: next step is `just _boot-compositor-test`, which includes the framebuffer, and a production image build on the Pi.
 
 ---
@@ -38,9 +174,9 @@ Most important: stale against the current contract
 
 Medium: dubious or contradictory comments
 
-- libs/object/src/key_table.rs:40: "Every thread has cap to own captbl here - or rather to KeyMaster". This is the old captbl naming plus an unresolved KeyMaster framing (D2/D4). Rewrite it to say what SELF_KEYTABLE is.
+- libs/object/src/key_table.rs:40: "Every thread has cap to own captbl here - or rather to KeyMaster". This is the old captbl naming plus an unresolved KeyMaster framing (CAPABILITIES-2, CAPABILITIES-4). Rewrite it to say what SELF_KEYTABLE is.
 - libs/object/src/key_table.rs:223: "the legacy _captbl argument is unused". The contract has no _captbl argument. Remove the argument-level note, or fix the signature, once you decide whether revoke keeps a table key. The kernel rejects the operation anyway.
-- libs/object/src/key_table.rs:139, 236 and libs/syscall/src/lib.rs:290: "provisional" rights and transport. These match the open D9 and D4 decisions, so they are correct as they stand.
+- libs/object/src/key_table.rs:139, 236 and libs/syscall/src/lib.rs:290: "provisional" rights and transport. These match the open CAPABILITIES-9 and CAPABILITIES-4 decisions (Q-CAPABILITIES-7, Q-CAPABILITIES-11), so they are correct as they stand.
 - doc/capabilities-contract.md (the Scheduling records paragraph, around line 446): "Scheduler capability derivation is supported for planned hierarchical schedulers" appears twice in a row. The second copy is a duplicate, and "supported" is ambiguous next to "planned".
 
 

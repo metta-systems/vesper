@@ -7,7 +7,7 @@ This is a TODO list, not a claim of implementation. This file holds only open wo
 ## Working rules
 
 - Select a small, explicitly scoped item or coherent group of items; do not execute the entire backlog merely because this file exists.
-- Read the reference and relevant decision-register entries first. Resolve prerequisite decisions with the maintainer; do not silently promote a recommendation to a contract.
+- Read the reference and the relevant gates of the decision register (CAPABILITIES-1 to CAPABILITIES-9) first. Resolve prerequisite decisions with the maintainer; do not silently promote a recommendation to a contract.
 - Inspect module declarations, feature/target gates, call sites, and current local edits. Distinguish excluded sketches from reachable behavior.
 - Change a contract here and in the reference before intentionally implementing a different ABI or semantic model.
 - Complete the affected shared definitions, client encoding/decoding, kernel authorization, state transitions, and tests together. Unsupported operations must remain explicit errors.
@@ -65,33 +65,21 @@ Relative engineering estimates including focused tests; not schedule commitments
 | General selective revoke plus memory reclamation | Very large | Descendants, mappings, hardware, bounded completion |
 | Safe revocable mapping abstractions / multicore Time | Very large | Protection and concurrency contracts |
 
-## Phase 1 — Confirm contracts and support boundaries
+Done: P-CAPABILITIES-1 to P-CAPABILITIES-6 (P-CAPABILITIES-1, 4, 5 and 6 with an open rest below); see [`capabilities-completed.md`](capabilities-completed.md).
 
-Reference: [status](capabilities-contract.md#status-and-authority), [responsibilities](capabilities-contract.md#target-responsibilities), [decision register](capabilities-contract.md#decision-register). Open D1–D9 questions are in [`capabilities-decisions.md`](capabilities-decisions.md).
+## P-CAPABILITIES-8: confirm contracts and support boundaries, the rest
+
+The rest of P-CAPABILITIES-1. Reference: [status](capabilities-contract.md#status-and-authority), [responsibilities](capabilities-contract.md#target-responsibilities), [decision register](capabilities-contract.md#decision-register). Open questions are in [`capabilities-decisions.md`](capabilities-decisions.md).
 
 - [ ] Define adversarial agent/test work against confinement: libOS bypass, malicious syscall inputs, alias-rule bypass, DMA programming bypass, and revocation/reuse races. Side-channel resistance stays deferred.
 
-## Phase 2 — One shared, testable ABI
+## The debug console
 
-Reference: [type numbering](capabilities-contract.md#object-type-numbering), [wire contracts](capabilities-contract.md#invocation-and-wire-contracts). Prerequisite: Phase 1 scope; D9 where schemas change.
+P-CAPABILITIES-2 (one shared, testable ABI) and P-CAPABILITIES-3 (the debug console path) are complete; version and support discovery for separately built components is Q-CAPABILITIES-13. DebugConsole general-availability work is tracked in [`logging-implementation-plan.md`, P-LOGGING-10](logging-implementation-plan.md#p-logging-10-debugconsole-general-availability).
 
-**Phase complete:** every item has moved to [`capabilities-completed.md`](capabilities-completed.md#phase-2--one-shared-testable-abi). Version/support discovery for separately built components is parked in [`capabilities-decisions.md`](capabilities-decisions.md) under D9.
+## P-CAPABILITIES-9: capability storage and Thread lifetime, the rest
 
-## Phase 3 — Repair the debug console path
-
-Reference: [wire contracts](capabilities-contract.md#invocation-and-wire-contracts), [authorization](capabilities-contract.md#authorization). Prerequisites: relevant Phase 2 definitions; console authority decision under D4.
-
-**Parked** (maintainer decision): DebugConsole stays a debug-only prototype. Every remaining item below is console general-availability work. It waits on the console byte-transport decision parked in [`capabilities-decisions.md`](capabilities-decisions.md) under D1/D6/D9 and does not block later phases.
-
-- [ ] Route user-copy fault recovery through the correct exception path, without recursive capability dispatch. Lands with the console's checked user-memory access below.
-- [ ] Define the console operation's authority, byte/string/NUL behavior, maximum length or chunking policy, and pointer semantics.
-- [ ] Introduce checked user-memory access for the console path, including caller-context authorization, range/length/overflow validation, input stability, and fault behavior. Do not relabel caller virtual addresses as trusted physical addresses.
-- [ ] Bound console copying and terminator handling; return specified errors for malformed inputs rather than panicking.
-- [ ] Test console success, kernel error propagation, invalid/empty slots, excessive raw slot/op values, boundary lengths, invalid/unauthorized pointers, non-SVC faults, and fault recovery without recursive capability dispatch.
-
-## Phase 4 — Capability storage and Thread lifetime
-
-Reference: [vocabulary and identity](capabilities-contract.md#vocabulary-and-identity), [authority, slots, and capability lifecycle](capabilities-contract.md#authority-slots-and-capability-lifecycle), [allocation and representation](capabilities-contract.md#allocation-and-representation), [Thread and AddressSpace contracts](capabilities-contract.md#thread-and-addressspace-contracts). Prerequisites: D2–D5 as applicable.
+The rest of P-CAPABILITIES-4. Reference: [vocabulary and identity](capabilities-contract.md#vocabulary-and-identity), [authority, slots, and capability lifecycle](capabilities-contract.md#authority-slots-and-capability-lifecycle), [allocation and representation](capabilities-contract.md#allocation-and-representation), [Thread and AddressSpace contracts](capabilities-contract.md#thread-and-addressspace-contracts). Prerequisites: CAPABILITIES-2 to CAPABILITIES-4 and the scheduler-shared records (SCHEDULING-37 to SCHEDULING-45) as applicable.
 
 ### Keys, identity and retirement
 
@@ -100,68 +88,59 @@ Reference: [vocabulary and identity](capabilities-contract.md#vocabulary-and-ide
 - [ ] Settle pool retirement, reuse validation and the zero-sized-type policy for `ObjectPool`; create pools at runtime, not only at bootstrap.
 - [ ] After implementation experience, review the guarded key-space configuration (per-table guards, bare destination slots, guard-in-capability storage sourced from `SELF_KEYTABLE`) and confirm or revise it.
 
-## Phase 5 — Memory and safe reclamation
+## P-CAPABILITIES-10: memory and safe reclamation, the rest
 
-Reference: [memory contracts](capabilities-contract.md#resource-storage-and-memory-contracts). Prerequisites: D1/D2/D4/D6.
+The rest of P-CAPABILITIES-5. Reference: [memory contracts](capabilities-contract.md#resource-storage-and-memory-contracts). Prerequisites: CAPABILITIES-1, CAPABILITIES-2, CAPABILITIES-4 and CAPABILITIES-6.
 
 - [ ] Separate backing size/alignment from descriptor storage and slot quotas, with provenance, for kinds outside the kernel object pools. Give Frames their retirement identity in that descriptor, so retiring a Frame rejects its capabilities in every table without an ancestry walk ([contract](capabilities-contract.md#lifecycle-and-authority-contract)).
 - [ ] Define the sanitization duties beyond Retype-carved Frames and PageTables, distinguishing intentional content-preserving sharing.
 - [ ] Implement mapping-local Unmap versus origin-capability Revoke of descendants: retain the origin, define partial completion, and prevent racing mapping installation.
 - [ ] Encode and enforce origin-only remap, virtual relocation versus physical replacement, descendant effects, and the interim full-revoke/no-Frame-slot-reuse rule.
 - [ ] Implement the revocation/reclamation completion protocol: teardown bookkeeping retained across partial map/unmap failures, Unmap before invalidation, pending-use retirement, PTE removal, TLB/device synchronization and safe backing/metadata reuse, with kernel retirement separate from manager subtree cleanup.
-- [ ] Implement fbuf setup that agrees addresses for every participant before mapping, with reservation/conflict handling and rollback before pointers are published.
-- [ ] Implement exclusive, immutable-shared and mutable-shared modes with explicit transitions, and `MappedSlice` ownership of a private, non-derivable capability and mapping with incarnation-checked Drop cleanup.
-- [ ] Let RAM Frames map `WriteCombining` (Normal non-cacheable) for memory shared with non-coherent devices. Settle the mismatched-attribute alias with the kernel's cacheable direct map.
-- [ ] Decide and implement EL0 cache maintenance (`SCTLR_EL1.UCI`) for components that maintain shared buffers themselves.
-- [ ] Define per-target MMU/MPU/IOMMU, address-width and DMA restrictions, with a protected-context fallback that never downgrades hostile-code isolation.
-- [ ] Implement `ASIDControl` pool creation and partitioning of the 16-bit ASID space once its schema is selected.
 - [ ] Test rights denial for `Frame.Map`, `PageTable.Map` and `ASIDPool.Assign`; inject failures before and after Retype reservation and check ownership and accounting; test partial mapping failures, revocation races, cross-AddressSpace reuse without stale-data disclosure, and run target integration for retype → map → access → unmap/revoke → safe reuse, including failure paths.
 
-## Phase 6 — Deferred completion and IPC
+## P-CAPABILITIES-11: deferred completion and IPC, the rest
 
-Reference: [communication](capabilities-contract.md#communication-and-deferred-completion). Prerequisites: D4/D7/D9.
+The rest of P-CAPABILITIES-6. Reference: [communication](capabilities-contract.md#communication-and-deferred-completion). Prerequisites: CAPABILITIES-4, CAPABILITIES-7 and CAPABILITIES-9.
 
 - [ ] Apply the aborted-work vocabulary (rejected before admission / cancelled before commit / completed / outcome unknown) to each operation's commit point, and define its wire representation.
 - [ ] Define stable user-record decoding and buffer/mapping lifetime across blocking; test adversarial mutation and unmap during pending operations.
 - [ ] Test Notification/EventCount signal/wait races, multiple waiters, cancellation, reader lag and payload publication/reuse ordering with multi-Thread fixtures.
-- [ ] Give exporters the means to mint badges: the source of `BADGE` authority on an Invocation (D4 in [`capabilities-decisions.md`](capabilities-decisions.md)), then the USB host controller issues badged pipe keys through `CallWithKey` lending (the Meddle shape of a key obtained from another function is also open there).
+- [ ] Give exporters the means to mint badges: the source of `BADGE` authority on an Invocation (Q-CAPABILITIES-11), then the USB host controller issues badged pipe keys through `CallWithKey` lending (the Meddle shape of a key obtained from another function is also open there).
 - [ ] Specify nested/concurrent-call rules beyond the fixed depth, shared-memory rules, call cancellation/teardown (including target AddressSpace retirement during a call), and any partial-completion states after visible effects.
 - [ ] Complete architectural-state isolation beyond the selected TLS, timer/counter, PMU, debug-channel and FP/SIMD controls before protected EL0 claims.
 
 ### Interrupt delivery
 
-Reference: [IRQ delivery](capabilities-contract.md#irq-delivery).
-
-- [ ] Hand the boot IRQControl to an EL0 `irq-manager` component for good.
+Interrupt delivery and driver-loading work is tracked in [`irq-implementation-plan.md`](irq-implementation-plan.md).
 
 ### Components and interfaces
 
-Reference: [component interfaces and imports](capabilities-contract.md#component-interfaces-and-imports), [Raspberry Pi mailbox](capabilities-contract.md#resource-storage-and-memory-contracts), [Frame cache maintenance](capabilities-contract.md#mapping-and-sharing).
+Component, Meddle and driver work is tracked in [`components-implementation-plan.md`](components-implementation-plan.md).
 
-- [ ] Grow the `mailbox_v1.property` whitelist as components need tags (clock and power setters for `cprman`, memory tags for `vcsm` once their policy exists).
-- [ ] Port the rest of the old `Power::off` into `power`: the GPIO pin power-down before the halt (requires a GPIO component).
-- [ ] Asynchronous submit and complete for interfaces with data areas: a request queue in the area and EventCount completion, for functions that should not hold the caller's Thread until the answer (such as `property`).
-- [ ] `sdhost-bcm2835`: wait for the controller's interrupt instead of polling, and move several blocks per command (CMD18/CMD25); then bundle it in the production image and validate it on a Raspberry Pi 3.
-- [ ] `sdhci`: validate on a Raspberry Pi 4 (EMMC2: ADMA2 into bounce pages below the 1 GiB DMA limit, the base clock from the firmware's EMMC2 clock if the capabilities give none) and a Raspberry Pi 5 (`brcm,bcm2712-sdhci`: the 200 MHz fixed clock, the configuration block's forced card detect and SD pin select, registers above 4 GiB) with `just boot-board-test`: its `sdhci:` lines on the UART name the base clock, ADMA2, the card's size and block 0's master boot record; the boot card stays at 3.3 V and 25 MHz.
-- [ ] `pcie-brcmstb`: validate on a Raspberry Pi 4 (link up, the VL805 `1106:3483` behind the root port with its BAR in the 0xc000_0000 window, the software-raised MSI arriving on line 180) and a Raspberry Pi 5 (rescal and bridge resets, the 54 MHz PLL, RP1 `1de4:0001` with its BARs, the MIP's last vector arriving on GIC SPI 191) with `just boot-board-test`, from its `pcie:` lines on the UART.
-- [ ] PCI child drivers, first slice (`pci_v1` `address`/`claim`/`raise_msi` in `pcie-brcmstb`, Kickstart's `nodes = [...]` matching and `PciHost::children`, the PCI address cells of a bridge's `dma-ranges` in `dma_address`): validate with `just boot-board-test` on a Raspberry Pi 4 (`xhci:` lines of `usb-hcd-xhci`, the VL805's driver: `1106:3483` claimed with its BAR0, a No Op command completing on its MSI) and a Raspberry Pi 5 (`pci-probe:` lines: RP1 `1de4:0001` claimed with its BARs, `raise_msi` refused with `no_msi`).
-- [ ] RP1 interrupts: `pcie-brcmstb` programs RP1's MSI-X vector *n* to MIP vector *n*; Kickstart binds the MIP line of each RP1 child's interrupts to the child's Notification; RP1 children claim their register sub-ranges of BAR1 (placed at the bus address the `rp1` node's `ranges` give). Needs a first RP1 child driver.
-- [ ] `pcie-brcmstb`: pass the node's `brcm,vdm-qos-map`/`brcm,fifo-qos-map`, `max-link-speed`, `aspm-no-l0s` and `brcm,clkreq-mode` instead of assuming the boards' values.
-- [ ] A read-only filesystem over `block_v1` (exFAT or ext4), with a file-finding interface, on the way to Mimisbrunnr's own storage interface.
+## P-CAPABILITIES-7: Time and userspace scheduling
 
-## Phase 7 — Time and userspace scheduling
-
-All Time and userspace-scheduling work, including the scheduler-shared records (D5), is tracked in [`scheduling-implementation-plan.md`](scheduling-implementation-plan.md). Reference: [Time contracts](capabilities-contract.md#time-and-userspace-scheduling). Prerequisites: D2/D4/D5/D8/D9 (open questions in [`capabilities-decisions.md`](capabilities-decisions.md)).
+All Time and userspace-scheduling work, including the scheduler-shared records, is tracked in [`scheduling-implementation-plan.md`](scheduling-implementation-plan.md).
 
 ## FP/SIMD per AddressSpace
 
-All FP/SIMD work, including the FP counters in the scheduler-shared records, is tracked in [`simd-implementation-plan.md`](simd-implementation-plan.md). Reference: [architectural state](capabilities-contract.md#architectural-state). No FP/SIMD decision is open; future work is at the end of the FP/SIMD plan.
+All FP/SIMD work, including the FP counters in the scheduler-shared records, is tracked in [`simd-implementation-plan.md`](simd-implementation-plan.md). Reference: [FP/SIMD design, SIMD-18](simd-design.md#simd-18-fpsimd-per-addressspace). No FP/SIMD decision is open; future work is at the end of the FP/SIMD plan.
 
-## Final integration
+## Memory types and cache maintenance
+
+Memory-attribute and cache-maintenance work is tracked in [`memory-implementation-plan.md`](memory-implementation-plan.md).
+
+## SMP
+
+Secondary-core bring-up, the kernel lock, IPIs and Threads on several cores are tracked in [`smp-implementation-plan.md`](smp-implementation-plan.md), design in [`smp-design.md`](smp-design.md). The decisions are in the design; no SMP decision is open.
+
+## Multiple displays
+
+Display outputs, the compositor's multi-output work and Raspberry Pi 5 HDMI are tracked in [`multi-display-implementation-plan.md`](multi-display-implementation-plan.md).
+
+## P-CAPABILITIES-12: final integration
 
 - [ ] Complete the init handoff: ELF-module AddressSpaces and Threads, their capacities and well-known grants with incarnation-bearing handoff records, Untyped delegation and accounting of boot/reserved memory, read-only module image capabilities, reclaimable boot memory and DTB-map removal ordering, dynamic stack placement, and EL0 entry through the context-switch path.
-  - [ ] Move endpoint-test's fixture init pages and hand-wired Invocations onto the init record and the generated-interface import wiring Kickstart gives drivers (`DriverInit`, `imports.if`).
-  - [ ] Move the Bounce fixture (sync-test, ppc-test, via `libkicktest::bounce`) onto EL0 components where it does not need EL1 register access.
 - [ ] Detect the Arm architecture version and optional features at runtime (`ID_AA64*_EL1`) and enable the protections the running core supports.
   - [ ] Enable PAN when `ID_AA64MMFR1_EL1.PAN` reports FEAT_PAN: set `PSTATE.PAN` and clear `SCTLR_EL1.SPAN`. Prerequisite: the EL1t boot Thread stops using its EL0-accessible low stack. Validate on a core with FEAT_PAN (QEMU `virt` with a newer CPU).
   - [ ] Select `CPTR_EL2.TZ`/`TSM` by feature: `libboot`'s `_startup_in_rust` sets them (RES1 on ARMv8.0); with SVE or SME they must be cleared so traps reach EL1 through `CPACR_EL1.ZEN`/`SMEN`.
