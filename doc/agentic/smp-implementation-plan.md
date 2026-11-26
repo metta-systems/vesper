@@ -27,8 +27,6 @@ Secondaries run no Threads and never enter the kernel. Order: QEMU `raspi3b` and
 
 ## P-SMP-2: one kernel lock and per-core state
 
-- [ ] Panic: park the other cores through a flag they poll in idle until P-SMP-3; console and
-  semihosting lines under the lock.
 - [ ] All existing e2e tests pass unchanged with the secondaries online and idle.
 
 ## P-SMP-3: inter-processor interrupts
