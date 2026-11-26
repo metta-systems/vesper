@@ -17,7 +17,7 @@ The rest of P-SCHEDULING-9.
 
 ## P-SCHEDULING-11: multicore
 
-The scheduling part of P-SMP-4 in [`smp-implementation-plan.md`](smp-implementation-plan.md); it starts after P-SMP-3 there (inter-processor interrupts). The rules are in the [SMP design's decisions](smp-design.md#decisions) (SMP-6 to SMP-12, SMP-17 to SMP-20).
+The scheduling part of P-SMP-4 in [`smp-implementation-plan.md`](smp-implementation-plan.md); it builds on the inter-processor interrupts of P-SMP-3 there, whose cross-core Reschedule and synchronous retirement need Threads on other cores and so are done with it. The rules are in the [SMP design's decisions](smp-design.md#decisions) (SMP-6 to SMP-12, SMP-17 to SMP-20).
 
 - [ ] Multicore Times: a Time belongs to one core; Transfer, Merge and dispatch reject another core's Time.
 - [ ] A root Scheduler, root dispatcher and boot Time per core, created by Kickstart; a Scheduler's core field set once (Kickstart for the roots, `Adopt` copies the parent's).
