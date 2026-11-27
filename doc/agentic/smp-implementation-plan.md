@@ -26,8 +26,6 @@ and P-SMP-2 (the kernel lock and per-core state); see [smp-completed.md](smp-com
 
 ## P-SMP-3: inter-processor interrupts
 
-- [ ] Device lines stay on the boot core; a Notification signal or EventCount advance
-  whose waiter's core is another sends Reschedule.
 - [ ] Synchronous retirement of a Thread running on another core and of an AddressSpace
   current on other cores: Stop IPIs, the kernel lock released until every core
   acknowledged, an "active on" core mask in the AddressSpace before its ASID is reused.
