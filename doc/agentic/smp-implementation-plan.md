@@ -13,8 +13,9 @@ This file holds only open work, in order. Each stage is verified before the next
 starts. Mark an item `- [x]` only after its validation has passed; a finished item
 leaves a one-line marker in [smp-completed.md](smp-completed.md).
 
-Done: P-SMP-0 (the decisions), P-SMP-1 (cores online and idle, on QEMU and the Pi 4)
-and P-SMP-2 (the kernel lock and per-core state); see [smp-completed.md](smp-completed.md).
+Done: P-SMP-0 (the decisions), P-SMP-1 (cores online and idle, on QEMU and the Pi 4),
+P-SMP-2 (the kernel lock and per-core state) and P-SMP-3 (inter-processor interrupts);
+see [smp-completed.md](smp-completed.md).
 
 ## P-SMP-6: the board runs
 
@@ -23,14 +24,6 @@ and P-SMP-2 (the kernel lock and per-core state); see [smp-completed.md](smp-com
   coherency with the cross-core counter and an IPI round trip with each core; the Pi 3 is
   the first run of the BCM2836 mailbox IPIs, the Pi 5 the first of the PSCI component and
   the `no-map` reservation.
-
-## P-SMP-3: inter-processor interrupts
-
-- [ ] Synchronous retirement of a Thread running on another core and of an AddressSpace
-  current on other cores: Stop IPIs, the kernel lock released until every core
-  acknowledged, an "active on" core mask in the AddressSpace before its ASID is reused.
-- [ ] `smp-test` cases: retirement of a Thread running on another core, AddressSpace
-  retirement while current on two cores.
 
 ## P-SMP-4: Threads on secondary cores
 
