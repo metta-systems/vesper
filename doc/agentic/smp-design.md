@@ -62,9 +62,15 @@ Schedulers, and a child Scheduler takes its parent's core at `Adopt`.
 
 ### SMP-9: the bound Time on a move
 
-A cross-core move requires the Thread's bound Time to be empty and rebinds the
-Thread, in the same call, to a Time of the destination core. The old Time stays
-with the source Scheduler.
+A cross-core move rebinds the Thread, in the same call, to a Time of the
+destination core. The old Time stays with the source Scheduler (amended by
+SMP-10).
+
+### SMP-10: budget left on a move
+
+2026-11-27. The old Time need not be empty: it keeps whatever budget is left and
+stays with the source Scheduler, no longer bound, so the source can Merge or
+Transfer it afterwards. No budget crosses cores.
 
 ### SMP-11: the move operation
 
@@ -72,6 +78,12 @@ with the source Scheduler.
 direct child, it moves a Thread between Schedulers of different cores, taking the
 destination Time key, with `WRITE` on both Schedulers, the Thread and the
 destination Time.
+
+### SMP-12: the owner moves a Thread across cores
+
+2026-11-27. The cross-core move is invoked on the Scheduler that owns the Thread,
+and the destination may be any Scheduler of another core: the owner sends, the
+destination cannot pull. Pulling (work stealing) is future work (N-SMP-1).
 
 ### SMP-13: scheduler queues are the root scheduler's
 
@@ -160,6 +172,15 @@ the ASID.
 2026-11-27. `PageTable.Unmap` of a root does the same check and Stop, so after it
 no core's `TTBR0_EL1` names the root.
 
+### SMP-25: suites on a secondary core
+
+2026-11-27. The preempt, sync and ppc suites also run whole on core 1, unchanged:
+the test kernel hands its suite to a Thread of core 1's root Scheduler, the test
+dispatcher bound there, and the boot Thread parks on core 0, so every check keeps
+its single-core meaning. Running the driver and the Threads under test on
+different cores is later work, suite by suite, with P-SMP-5. Each runs on QEMU
+`raspi3b` and `raspi4b`.
+
 ### SMP-26: bring-up order
 
 QEMU `raspi3b` and `raspi4b`, then the Pi 4, Pi 3 and Pi 5 boards.
@@ -208,7 +229,7 @@ starts no secondary core, and Kickstart logs why.
 | Interrupt controller ABI | `IrqChipOps`: `init`, `claim` (on the calling CPU), `complete`, `mask`, `unmask`, `set_trigger`, `xlate`. No per-CPU init, no IPI, no routing | `libs/irqchip/src/lib.rs` |
 | BCM2836 component | Drives core 0's local registers only; core 1–3 timer, mailbox and source registers are reserved fields | `drivers/irqchip-bcm2836/src/lib.rs` |
 | GIC-400 component | Routes every SPI to the CPU interface of the core running `init` (from banked `GICD_ITARGETSR0-7`) | `drivers/irqchip-gicv2/src/lib.rs` |
-| Scheduling ABI | A Scheduler has a core (its own core for a root, the parent's from `Adopt`); `Scheduler.Dispatch` `x6` must name it and the caller must run on it (`SchedulerKey::dispatch_on`); `ConfigureThread` binds only a Time of the Scheduler's core (the caller's for a Scheduler with no core yet); the Thread record's `cpu` is the running Thread's Scheduler's core; a Scheduler's record is written only on its core, with that core's totals; a Time belongs to the core that created it, and Transfer, Merge and Dispatch refuse another core's | [scheduling design](scheduling-design.md#decisions); `objects/scheduler.rs`, `objects/time.rs`, `api/scheduler.rs` |
+| Scheduling ABI | A Scheduler has a core (its own core for a root, the parent's from `Adopt`); `Scheduler.Dispatch` `x6` must name it and the caller must run on it (`SchedulerKey::dispatch_on`); `ConfigureThread` binds only a Time of the Scheduler's core (the caller's for a Scheduler with no core yet); the Thread record's `cpu` is the running Thread's Scheduler's core; a Scheduler's record is written only on its core, with that core's totals; a Time belongs to the core that created it, and Transfer, Merge and Dispatch refuse another core's; `Scheduler.MoveThread` invoked on the owner moves a Thread that runs nowhere to a Scheduler of another core with that core's unbound Time in `x5` (`SchedulerKey::move_thread_to_core`), its own Time left unbound with the source with whatever budget it holds, and re-tags its wait timeout to the destination core, which `IPI_TIMER` tells to program its timer | [scheduling design](scheduling-design.md#decisions); `objects/scheduler.rs`, `objects/time.rs`, `api/scheduler.rs` |
 | Per-core roots | Kickstart carves a boot Time (infinite) and a root Scheduler for every online core (`BootState::core_roots`; the boot core's at `BOOT_TIME` and `ROOT_SCHEDULER`, the others at the top of the boot table). The root dispatcher (`userspace/dispatcher`) has one Thread per online core, started with the core's index in `x0`: the boot core's is its first Thread, each other core's is configured on that core's root Scheduler and boot Time, and each runs its own core's Scheduler from its own queues (`DispatchInit::cores`, one record table per Scheduler). A root `BindDispatcher` for another core queues the dispatcher on that core's list and sends `IPI_RESCHEDULE`. Every managed Thread is still the boot core's, so the other cores' dispatchers wait with nothing dispatched. `smp-test` runs Threads on core 1's root Scheduler: entry, a cross-core Signal wakeup, parallel execution with core 1's timer ending a budget, and the per-core Transfer refusal | `kernel/kickstart/src/bootstrap.rs`, `drivers.rs`; `userspace/dispatcher`; `objects/nucleus.rs` |
 | Run state | `Nucleus::activations` is one list per core, a Scheduler's dispatcher on its core's list; a core selects from its own (`local_activations`); an activation on its own list preempts its running Thread, one on another core's list sends that core `IPI_RESCHEDULE`, and only the target core updates its own `dispatched` (`settle_dispatched`). The dispatcher-timer table and the wait timeouts are tagged by core, and each core programs and expires only its own | `objects/nucleus.rs`, `objects/timers.rs`, `objects/completion.rs`, `main.rs` |
 | Payload ordering | The contract states that multicore needs real Acquire/Release kernel atomics for Signal/Advance publication | [contract, Notification and EventCount](capabilities-contract.md#notification-and-eventcount) |
@@ -443,7 +464,9 @@ of its running Thread's dispatch limit, budget and slice, and the wait timeouts 
 `Scheduler.ArmTimer` deadlines tagged with its core; its timer interrupt expires only
 those (`Nucleus::expire_deadlines`). A wait timeout takes its core when it is set, from
 the waiting Thread's Scheduler (this core for a Thread outside every Scheduler); a
-dispatcher timer takes its Scheduler's core when it is armed.
+dispatcher timer takes its Scheduler's core when it is armed. When that core is another
+than the one setting the timeout, or a waiting Thread moves to another core, that core is
+sent `IPI_TIMER`, whose kernel exit programs its timer.
 
 ### Memory management
 
@@ -497,8 +520,11 @@ How it is done:
     the flag;
   - the boot core's idle loop looks after each wake, before it takes the lock again.
   A core inside a kernel entry finishes it and parks at its next entry or idle wait.
-- Every other kernel line is printed inside a kernel entry, so under the lock. The
-  secondaries print nothing.
+- Every other kernel line is printed inside a kernel entry, so under the lock, on any
+  core (a secondary prints its first idle, a Thread's first run and faults). A test
+  kernel's boot Thread prints through Kickstart's early console outside the lock, so on
+  the board UART its lines can interleave with a kernel line from another core, byte by
+  byte (seen on the Pi 5 in `smp-test`).
 
 ## Scheduling
 
