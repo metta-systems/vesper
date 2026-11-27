@@ -67,6 +67,10 @@ pub const IPI_RESCHEDULE: u32 = 1 << 0;
 pub const IPI_STOP: u32 = 1 << 1;
 /// IPI kind: another core panicked; the core parks.
 pub const IPI_HALT: u32 = 1 << 2;
+/// IPI kind: a deadline the core counts changed (a waiting Thread moved there with
+/// its timeout); taking it is all it does, since every interrupt's kernel exit
+/// programs the core's timer.
+pub const IPI_TIMER: u32 = 1 << 5;
 /// IPI kind, `smp-test` only: the core answers the boot core with [`IPI_PONG`].
 #[cfg(feature = "smp_test")]
 pub const IPI_PING: u32 = 1 << 3;
