@@ -605,6 +605,11 @@ impl<A: ArchObjects> Nucleus<A> {
             || owner == destination
             || thread.running_on.is_some()
             || thread.retiring
+            // A child Scheduler's dispatcher is the one Thread another core
+            // can hold queued and named as dispatched while it is off the
+            // CPU (activated within its grant, not yet entered); this core's
+            // own state, checked below, does not show that.
+            || thread.dispatches.is_some()
             || self.this_core.current_thread == Some(id)
             || [self.this_core.dispatched, self.this_core.dispatch_next]
                 .into_iter()
