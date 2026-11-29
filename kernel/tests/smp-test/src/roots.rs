@@ -32,7 +32,7 @@ use {
     },
     libexception::arch::aarch64::SavedContext,
     libobject::{
-        CapError, KeySlot, NotificationKey, RawKey, Rights, ThreadKey, TimeKey,
+        CapError, KeySlot, NotificationKey, ObjectType, RawKey, Rights, ThreadKey, TimeKey,
         address_space::AddressSpaceKey,
         page_table::PageTableKey,
         scheduler::{SchedulerKey, activation_mask, activation_reason},
@@ -61,6 +61,10 @@ const SLICE_NS: u64 = 10_000_000;
 /// The spinner's budget: two and a half slices, so it runs out within a
 /// slice and the run ends by exhaustion, never at the same time as a slice.
 const SPINNER_BUDGET_NS: u64 = 25_000_000;
+
+/// Rights of a plain Time's key: everything a Time has but `WEAVE`, which only
+/// the root Times carry.
+const PLAIN_TIME: Rights = Rights(Rights::READ | Rights::WRITE);
 
 const STACK_BYTES: usize = 8 * 1024;
 
@@ -419,7 +423,7 @@ pub fn check_roots(image: &mut BootImage<'_>) -> bool {
     let spinner_time = image
         .builder
         .carve_object(Time::root(core, SPINNER_BUDGET_NS));
-    let spinner_time_key = grant(image, KeyEntry::new_carved(spinner_time, Rights::all(), 0));
+    let spinner_time_key = grant(image, KeyEntry::new_carved(spinner_time, PLAIN_TIME, 0));
     SPINNER_TIME.store(spinner_time_key.to_wire(), Ordering::Release);
     let dispatcher_key = configured_thread(
         image,
@@ -466,7 +470,7 @@ pub fn check_roots(image: &mut BootImage<'_>) -> bool {
     let moved_time = image
         .builder
         .carve_object(Time::root(core, INFINITE_BUDGET));
-    let moved_time_key = grant(image, KeyEntry::new_carved(moved_time, Rights::all(), 0));
+    let moved_time_key = grant(image, KeyEntry::new_carved(moved_time, PLAIN_TIME, 0));
     let moved_park = image.notification();
     MOVED_PARK.store(moved_park.to_wire(), Ordering::Release);
     // The secondary's root Scheduler gets a record table, mapped here.
@@ -508,7 +512,7 @@ pub fn check_roots(image: &mut BootImage<'_>) -> bool {
         .carve_object(Time::root(boot_core, INFINITE_BUDGET));
     let timed_destination_time_key = grant(
         image,
-        KeyEntry::new_carved(timed_destination_time, Rights::all(), 0),
+        KeyEntry::new_carved(timed_destination_time, PLAIN_TIME, 0),
     );
     let timed_park = image.notification();
     TIMED_PARK.store(timed_park.to_wire(), Ordering::Release);
@@ -805,6 +809,89 @@ pub fn check_roots(image: &mut BootImage<'_>) -> bool {
     passed &= check(
         matches!(refused, Err(CapError::InvalidOperation)),
         format_args!("Transfer from core {boot_core}'s Time to core {core}'s is refused"),
+    );
+
+    // ── Weaving a Time of another core ──
+    passed &= check_weave(image, core, root.time);
+    passed
+}
+
+/// From the boot core, core `core`'s root Time, whose key carries `WEAVE`,
+/// splits off a Time of that core, tops it up and takes its budget back, while
+/// the woven key and a Time Retype asked for every right never weave
+/// (SCHEDULING-46).
+fn check_weave(image: &mut BootImage<'_>, core: usize, root_time: RawKey) -> bool {
+    let boot_core = core_record::current().index as usize;
+    let root = TimeKey::from_key(root_time);
+    let budget = |time: &TimeKey| time.query().map(|query| query.budget_ns).ok();
+    let woven = root.split(
+        image.untyped,
+        image.self_table,
+        image.slots.take(1),
+        1_000,
+        PLAIN_TIME,
+    );
+    let Ok(woven) = woven else {
+        return check(
+            false,
+            format_args!(
+                "core {core}'s root Time splits a Time from core {boot_core}: {:?}",
+                woven.map_err(CapError::code)
+            ),
+        );
+    };
+    let woven = TimeKey::from_key(woven);
+    let mut passed = check(
+        budget(&woven) == Some(1_000),
+        format_args!("core {core}'s root Time splits a 1000 ns Time from core {boot_core}"),
+    );
+    // A Time of that core: the root Time moves budget into it from here, as it
+    // does on core `core`.
+    passed &= check(
+        root.transfer(&woven, 500).is_ok() && budget(&woven) == Some(1_500),
+        format_args!("core {core}'s root Time tops the woven Time up from core {boot_core}"),
+    );
+    passed &= check(
+        root.merge(&woven).is_ok() && budget(&woven) == Some(0),
+        format_args!("core {core}'s root Time takes the woven budget back from core {boot_core}"),
+    );
+    // Only a root Time's key weaves.
+    passed &= check(
+        matches!(
+            woven.split(
+                image.untyped,
+                image.self_table,
+                image.slots.take(1),
+                0,
+                PLAIN_TIME
+            ),
+            Err(CapError::InsufficientRights)
+        ),
+        format_args!("the woven Time's key does not weave"),
+    );
+    let retyped = image
+        .untyped
+        .retype(
+            ObjectType::TIME,
+            0,
+            0,
+            1,
+            image.self_table,
+            image.slots.take(1),
+            Rights::all(),
+        )
+        .map(|key| {
+            TimeKey::from_key(key).split(
+                image.untyped,
+                image.self_table,
+                image.slots.take(1),
+                0,
+                PLAIN_TIME,
+            )
+        });
+    passed &= check(
+        matches!(retyped, Ok(Err(CapError::InsufficientRights))),
+        format_args!("a Time Retype asking for every right does not weave"),
     );
     passed
 }

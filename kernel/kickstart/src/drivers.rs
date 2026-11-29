@@ -120,6 +120,7 @@ use {
         irq::MAX_ISSUE_CELLS,
         scheduler::{SchedulerKey, ThreadStart},
         thread::ThreadReturnKey,
+        time::INFINITE_BUDGET,
     },
     libqemu::semihosting as semi,
     nucleus::{
@@ -1174,6 +1175,7 @@ fn bind_root_dispatcher(
         .expect("a dispatcher has an entry");
     let mut cores = [CoreDispatch {
         scheduler: 0,
+        time: 0,
         records: 0,
         slot_count: 0,
     }; MAX_CPUS];
@@ -1207,6 +1209,22 @@ fn bind_root_dispatcher(
                 .unwrap_or_else(|error| {
                     panic!("🥾 dispatcher Thread Retype failed: {:?}", error.code())
                 });
+            // Its own infinite Time, woven from the core's root Time: the
+            // root Time's `WEAVE` key is never bound to a Thread.
+            let time = TimeKey::from_key(root.time)
+                .split(
+                    builder.untyped,
+                    builder.self_table,
+                    slots.take(1),
+                    INFINITE_BUDGET,
+                    Rights(Rights::READ | Rights::WRITE),
+                )
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "🥾 core {core} dispatcher Time.Split failed: {:?}",
+                        error.code()
+                    )
+                });
             scheduler
                 .configure_thread(
                     thread,
@@ -1216,7 +1234,7 @@ fn bind_root_dispatcher(
                         stack_pointer: stack.top,
                         argument: core as u64,
                     },
-                    root.time,
+                    time,
                 )
                 .unwrap_or_else(|error| {
                     panic!(
@@ -1228,9 +1246,12 @@ fn bind_root_dispatcher(
         };
         threads[core] = Some((root.scheduler, thread));
         let slot = dispatcher.next_slot;
-        dispatcher.next_slot += 1;
+        let time_slot = slot + 1;
+        dispatcher.next_slot += 2;
         cores[core] = CoreDispatch {
             scheduler: grant(&dispatcher.component, builder.entry(root.scheduler), slot).to_wire(),
+            // The root schedulers own the weave of Time (SCHEDULING-46).
+            time: grant(&dispatcher.component, builder.entry(root.time), time_slot).to_wire(),
             records: core_records_va(core),
             slot_count: if core == boot_core {
                 u64::from(slot_count)
@@ -1628,17 +1649,25 @@ pub fn load_drivers(
                 }
             }
         }
+        // A Thread, or a Time woven from the boot core's root Time with the
+        // driver's budget (SCHEDULING-46): a Thread's Time is a plain one.
         let mut retype = |kind: ObjectType| {
+            let slot = slots.take(1);
+            if kind == ObjectType::TIME {
+                return boot_time
+                    .split(
+                        &untyped,
+                        builder.self_table,
+                        slot,
+                        driver.budget_ns,
+                        Rights(Rights::READ | Rights::WRITE),
+                    )
+                    .unwrap_or_else(|error| {
+                        panic!("🥾 driver Time.Split failed: {:?}", error.code())
+                    });
+            }
             untyped
-                .retype(
-                    kind,
-                    0,
-                    0,
-                    1,
-                    builder.self_table,
-                    slots.take(1),
-                    Rights::all(),
-                )
+                .retype(kind, 0, 0, 1, builder.self_table, slot, Rights::all())
                 .unwrap_or_else(|error| {
                     panic!("🥾 driver {kind:?} Retype failed: {:?}", error.code())
                 })
@@ -1648,11 +1677,6 @@ pub fn load_drivers(
         let mut configure_thread = |entry: u64, stack_top: u64| {
             let thread = retype(ObjectType::THREAD);
             let time = retype(ObjectType::TIME);
-            boot_time
-                .transfer(&TimeKey::from_key(time), driver.budget_ns)
-                .unwrap_or_else(|error| {
-                    panic!("🥾 driver Time.Transfer failed: {:?}", error.code())
-                });
             root_scheduler
                 .configure_thread(
                     thread,

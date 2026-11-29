@@ -28,9 +28,12 @@ interrupts) and P-SMP-4 (Threads on secondary cores); see
 Needs: P-SMP-4. Nothing is pinned by default (SMP-19), so components run unpinned and
 what breaks is fixed.
 
-- [ ] The pin declaration (SMP-18): the allowed-core bitmask in `driver_threads!` entries and an
-  `entry_cpu!`-style section for the first Thread, a manifest override in `image.toml`,
-  read by Kickstart and handed to the dispatchers like `DispatchInit::priorities`.
+- [ ] The pin declaration (SMP-18, SMP-32 to SMP-35): a `CoreSet` in `driver_threads!`
+  entries and an `entry_cpu!`-style section for the first Thread, a component-wide
+  `cores = [..]` override in `image.toml`, read by Kickstart, which drops cores that are
+  not online and starts a pinned Thread on the lowest core of its set; the sets go to the
+  dispatchers like `DispatchInit::priorities`. A pinned Thread's Time is split from its
+  core's root Time (SCHEDULING-46).
 - [ ] The root dispatchers place unpinned Threads across cores at run time (SMP-17).
 - [ ] Run the production image and the board tests with everything unpinned; fix the
   multicore ordering bugs that show up (IO channels, EventCount rings, `log-server`, the

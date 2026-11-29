@@ -693,6 +693,10 @@ pub struct CoreDispatch {
     /// The core's root Scheduler (`WRITE`); zero for a core that is not
     /// online
     pub scheduler: u64,
+    /// The core's root Time (`READ`, `WRITE`, `WEAVE`), the authority to
+    /// weave Times of that core from any core; zero for a core that is not
+    /// online
+    pub time: u64,
     /// Where the Scheduler's record table is mapped
     pub records: u64,
     /// Highest record slot in use
@@ -934,6 +938,7 @@ impl DriverInit {
         dispatch: DispatchInit {
             cores: [CoreDispatch {
                 scheduler: 0,
+                time: 0,
                 records: 0,
                 slot_count: 0,
             }; MAX_CPUS],

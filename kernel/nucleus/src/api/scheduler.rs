@@ -106,7 +106,7 @@ fn configure_thread<A: ArchObjects>(
     )
     .and_then(|entry| entry.address_space_id().map_err(|e| e.with_key_operand(3)))?;
     let time_id = lookup(access, caller, time_key, 6, ObjectType::TIME, Rights::WRITE)
-        .and_then(|entry| entry.carved_id().map_err(|e| e.with_key_operand(6)))?;
+        .and_then(|entry| unwoven_time(&entry, 6))?;
 
     let thread = nucleus
         .thread(thread_id)
@@ -632,7 +632,7 @@ fn move_thread<A: ArchObjects>(
         }
         let time_key = RawKey::from_wire(time_key);
         let time_id = lookup(access, caller, time_key, 5, ObjectType::TIME, Rights::WRITE)
-            .and_then(|entry| entry.carved_id().map_err(|e| e.with_key_operand(5)))?;
+            .and_then(|entry| unwoven_time(&entry, 5))?;
         {
             let time = access
                 .resolve_object::<Time>(time_id)
@@ -739,4 +739,16 @@ fn lookup(
         return Err(CapError::InsufficientRights);
     }
     Ok(entry)
+}
+
+/// The Time a Thread is to be bound to: a `WEAVE` key (a root Time's) is
+/// never bound to a Thread (SCHEDULING-46). `operand` is the input register
+/// reported in key errors.
+fn unwoven_time(entry: &KeyEntry, operand: u8) -> Result<CarvedId, CapError> {
+    if entry.rights().has(Rights::WEAVE) {
+        return Err(CapError::InvalidOperation);
+    }
+    entry
+        .carved_id()
+        .map_err(|error| error.with_key_operand(operand))
 }

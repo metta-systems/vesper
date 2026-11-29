@@ -11,6 +11,11 @@ impl Rights {
     pub const RECV: u8 = 0x1;
     pub const CALL: u8 = 0x4;
     pub const GRANT: u8 = 0x8;
+    /// The Time meaning of [`Self::GRANT`]'s bit: authority over the Time of
+    /// a Time's core from any core (Split, and Transfer and Merge across
+    /// cores). Only bootstrap's keys to the per-core root Times carry it;
+    /// `Untyped.Retype` never grants it and no operation passes it on.
+    pub const WEAVE: u8 = 0x8;
     /// Execute permission for frame mappings: a `Frame.Map` requested with
     /// `EXECUTE` — within the frame capability's rights — makes the installed
     /// descriptor executable at exactly one exception level. With `WRITE` the

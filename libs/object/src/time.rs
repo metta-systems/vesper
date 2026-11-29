@@ -1,12 +1,12 @@
 use {
-    crate::{CapError, Key, RawKey, decode_syscall_result},
+    crate::{CapError, Key, KeyTableKey, RawKey, Rights, UntypedKey, decode_syscall_result},
     core::fmt,
 };
 
 #[cfg(not(test))]
-use libsyscall::{protected_call0, protected_call1, protected_call2};
+use libsyscall::{protected_call0, protected_call1, protected_call2, protected_call5};
 #[cfg(test)]
-use tests::{protected_call0, protected_call1, protected_call2};
+use tests::{protected_call0, protected_call1, protected_call2, protected_call5};
 
 #[cfg(test)]
 #[path = "../tests/support/time.rs"]
@@ -44,6 +44,9 @@ pub enum TimeOp {
     Merge = 1,
     /// Report the remaining budget. Requires `READ`.
     Query = 2,
+    /// Carve a new Time of the invoked Time's core, funded from it, from any
+    /// core. Requires `WRITE` and `WEAVE` on the invoked Time.
+    Split = 3,
 }
 
 impl TryFrom<u64> for TimeOp {
@@ -54,6 +57,7 @@ impl TryFrom<u64> for TimeOp {
             0 => Ok(Self::Transfer),
             1 => Ok(Self::Merge),
             2 => Ok(Self::Query),
+            3 => Ok(Self::Split),
             _ => Err(CapError::InvalidOperation),
         }
     }
@@ -107,6 +111,40 @@ impl TimeKey {
         let result =
             unsafe { protected_call1(self.key.to_wire(), TimeOp::Merge as u64, source.to_wire()) };
         decode_syscall_result(result).map(|_| ())
+    }
+
+    /// Split: carve a new Time of this Time's core from `untyped` into
+    /// `dst_slot` of `dst_table`, funded with `amount_ns` from this Time
+    /// (0 leaves it empty; [`INFINITE_BUDGET`] makes it infinite, only from an
+    /// infinite source). The new key has `rights`, any of `READ` and `WRITE`.
+    ///
+    /// Wire schema: `x2` Untyped key, `x3` destination-table key, `x4`
+    /// destination slot, `x5` amount, `x6` rights, `x7` zero. Authority:
+    /// `WRITE` and `WEAVE` on this Time, `WRITE` on the Untyped, `INSTALL` on
+    /// the table. It works from any core; the new Time belongs to this one's.
+    /// Returns the new Time's key in the destination table, as Retype does.
+    pub fn split(
+        &self,
+        untyped: &UntypedKey,
+        dst_table: &KeyTableKey,
+        dst_slot: u32,
+        amount_ns: Budget,
+        rights: Rights,
+    ) -> Result<RawKey, CapError> {
+        // SAFETY: the syscall transport is the encapsulated unsafe boundary.
+        let result = unsafe {
+            protected_call5(
+                self.key.to_wire(),
+                TimeOp::Split as u64,
+                untyped.to_wire(),
+                dst_table.to_wire(),
+                u64::from(dst_slot),
+                amount_ns,
+                u64::from(rights.bits()),
+            )
+        };
+        let (key, _) = decode_syscall_result(result)?;
+        Ok(RawKey::from_wire(key))
     }
 
     /// Query: the remaining budget.

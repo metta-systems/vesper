@@ -4,7 +4,7 @@ The checklist for Time and userspace scheduling; no scheduling task lives anywhe
 
 Mark an item `- [x]` only after implementation and validation have passed. A finished item leaves a one-line marker in [`scheduling-completed.md`](scheduling-completed.md).
 
-Done: P-SCHEDULING-1 to P-SCHEDULING-12 (P-SCHEDULING-9 and P-SCHEDULING-11 with an open rest below); see [`scheduling-completed.md`](scheduling-completed.md).
+Done: P-SCHEDULING-1 to P-SCHEDULING-12 (P-SCHEDULING-9 and P-SCHEDULING-11 with an open rest below) and SCHEDULING-46 (weaving Times of a core); see [`scheduling-completed.md`](scheduling-completed.md).
 
 ## P-SCHEDULING-13: hierarchy and domains, the rest
 
