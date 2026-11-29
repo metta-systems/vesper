@@ -2,14 +2,27 @@
 # for the board it runs on (bcm2710-*, bcm2711-*, bcm2712-*), and Vesper finds
 # everything else in that tree.
 [all]
+cec_osd_name=Metta
 arm_64bit=1
 kernel=kernel8.img
 kernel_address=0x80000
+
+# Don't fill kernel ATAGs
+disable_commandline_tags=1
+
+# Enable firmware serial output
+uart_2ndstage=1
+
+# Route PL011 to serial
+dtoverlay=disable-bt
 
 [pi3]
 start_x=1
 gpu_mem=128
 dtoverlay=pwm-2chan,pin=40,func=4,pin2=41,func2=4
+
+# Set jtag debug pins to alt4, uses GPIO26 for TDI
+gpio=22-27=a4
 
 [pi4]
 start_x=1
