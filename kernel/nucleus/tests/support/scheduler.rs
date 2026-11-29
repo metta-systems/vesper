@@ -1524,6 +1524,99 @@ fn a_waiting_thread_moved_to_another_core_has_its_timeout_counted_there() {
     });
 }
 
+/// [`cross_core_move_fixture`] with the Thread moved to core 1's Scheduler,
+/// which owns it now; its old Time, of core 0 and no longer bound, is at
+/// `keys.time`, for a move back.
+fn moved_to_core_one(
+    nucleus: &mut Nucleus<ArchObjectsImpl>,
+    fixture_as: AddressSpaceId,
+) -> (Keys, RawKey, CarvedId) {
+    let (keys, remote_key, remote, remote_time_key, _remote_time) =
+        cross_core_move_fixture(nucleus, fixture_as);
+    move_to_core_call(
+        nucleus,
+        keys.scheduler,
+        keys.thread,
+        remote_key,
+        remote_time_key.to_wire(),
+    )
+    .expect_ok();
+    assert_eq!(
+        nucleus.thread(keys.thread_id).unwrap().scheduler,
+        Some(remote)
+    );
+    (keys, remote_key, remote)
+}
+
+#[test_case]
+fn a_thread_running_on_another_core_than_the_callers_does_not_move() {
+    with_nucleus(|nucleus, _table, _second, fixture_as, _second_as| {
+        let (keys, remote_key, remote) = moved_to_core_one(nucleus, fixture_as);
+        // Core 1 runs it; the call comes from core 0.
+        nucleus.thread_mut(keys.thread_id).unwrap().running_on = Some(1);
+        assert!(matches!(
+            move_to_core_call(
+                nucleus,
+                remote_key,
+                keys.thread,
+                keys.scheduler,
+                keys.time.to_wire(),
+            ),
+            Err(CapError::InvalidOperation)
+        ));
+        assert_eq!(
+            nucleus.thread(keys.thread_id).unwrap().scheduler,
+            Some(remote)
+        );
+        // Off the CPU, the same call moves it back.
+        nucleus.thread_mut(keys.thread_id).unwrap().running_on = None;
+        move_to_core_call(
+            nucleus,
+            remote_key,
+            keys.thread,
+            keys.scheduler,
+            keys.time.to_wire(),
+        )
+        .expect_ok();
+        let root = keys_scheduler(nucleus, keys.scheduler);
+        assert_eq!(
+            nucleus.thread(keys.thread_id).unwrap().scheduler,
+            Some(root)
+        );
+    });
+}
+
+#[test_case]
+fn a_child_schedulers_dispatcher_queued_on_another_core_does_not_move() {
+    with_nucleus(|nucleus, _table, _second, fixture_as, _second_as| {
+        let (keys, remote_key, remote) = moved_to_core_one(nucleus, fixture_as);
+        // The Thread dispatches a child of core 1's Scheduler, and core 1
+        // has it queued to run next, as an activation within the child's
+        // grant leaves it there; the call comes from core 0.
+        let (child_key, child) = install_scheduler(nucleus, 36, Scheduler::inert());
+        adopt(nucleus, remote_key, child_key).expect_ok();
+        assert_eq!(scheduler_object(child).core(), Some(1));
+        scheduler_object(child)
+            .bind_dispatcher(keys.thread_id)
+            .ok()
+            .expect("bind");
+        nucleus.thread_mut(keys.thread_id).unwrap().dispatches = Some(child);
+        assert!(nucleus.activations[1].push_front(keys.thread_id));
+        let refused = move_to_core_call(
+            nucleus,
+            remote_key,
+            keys.thread,
+            keys.scheduler,
+            keys.time.to_wire(),
+        );
+        let owner = nucleus.thread(keys.thread_id).unwrap().scheduler;
+        // Leave nothing queued for the tests after.
+        nucleus.activations[1].remove(keys.thread_id);
+        assert!(matches!(refused, Err(CapError::InvalidOperation)));
+        assert_eq!(owner, Some(remote));
+    });
+}
+
 #[test_case]
 fn a_thread_moves_down_to_a_child_and_back_and_the_old_record_reads_donated() {
     with_nucleus(|nucleus, _table, _second, fixture_as, _second_as| {
