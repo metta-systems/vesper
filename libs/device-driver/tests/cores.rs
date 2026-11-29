@@ -72,6 +72,10 @@ mod tests {
             }; MAX_CPUS],
             stride: 128,
             first_thread_key_slot: 256,
+            first_time_key_slot: 512,
+            capacity: 5,
+            first_spare_slot: 1024,
+            spare_slot_count: 64,
             priorities: [Priority::NORMAL; MAX_DISPATCHED_THREADS],
             core_sets: [CoreSet::ANY; MAX_DISPATCHED_THREADS],
         };
@@ -100,5 +104,6 @@ mod tests {
         assert_eq!(init.thread_key_slot(0, 1), Some(257));
         assert_eq!(init.thread_key_slot(1, 2), Some(261));
         assert_eq!(init.thread_key_slot(1, 3), None);
+        assert_eq!(init.thread_count(), 5);
     }
 }

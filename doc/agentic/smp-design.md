@@ -2,8 +2,7 @@
 
 The multicore rules and their mechanism; the capabilities contract links here for
 them. The numbered sections under Decisions are the maintainer's; the sections
-after them describe the mechanism. Open questions and future work are in
-[smp-decisions.md](smp-decisions.md), open tasks in
+after them describe the mechanism. Open tasks and future work are in
 [smp-implementation-plan.md](smp-implementation-plan.md), finished ones in
 [smp-completed.md](smp-completed.md).
 
@@ -83,7 +82,8 @@ destination Time.
 
 2026-11-27. The cross-core move is invoked on the Scheduler that owns the Thread,
 and the destination may be any Scheduler of another core: the owner sends, the
-destination cannot pull. Pulling (work stealing) is future work (N-SMP-1).
+destination cannot pull. Work stealing (SMP-36) moves Threads this way too: the idle
+core's dispatcher Thread invokes the source core's Scheduler.
 
 ### SMP-13: scheduler queues are the root scheduler's
 
@@ -245,6 +245,49 @@ unpinned, so a boot on fewer cores still runs every component.
 of its set, with a Time and a record slot of that core, so no move is needed; the set
 still goes to the dispatchers in `DispatchInit` for placement (SMP-17).
 
+### SMP-36: placement by idle pull
+
+2026-11-29. The root dispatchers place Threads at run time by idle pull: a core
+whose dispatcher finds nothing runnable takes one Thread from the core with the
+most busy Threads (running or waiting to run), and only if that core has more
+than one. Otherwise it pulls nothing, waits (a slice at first, longer each time it
+still finds nothing, at most 100 ms), and tries again. The move is the owner's
+`MoveThread` (SMP-12), invoked by the pulling core's dispatcher Thread, which
+holds every core's keys (SMP-16).
+
+**Mechanism and policy.** Which Threads may be taken is the mechanism: each core's
+dispatcher publishes a steal offer, the Threads waiting to run there in an order,
+with a cursor that the pulling cores advance to claim them, so several cores
+pulling from one core take different Threads. Which Thread is first under the
+cursor is each scheduler's policy. The root dispatcher's round-robin offers the
+head of its queue first, the Thread it would run next overall (the highest level,
+that level's next in turn), so a waiting high-priority Thread runs sooner on an
+idle core. A claimed Thread that cannot be taken (SMP-37, SMP-39) is skipped, and
+the pulling core tries again later.
+
+### SMP-37: what may move
+
+2026-11-29. An unpinned Thread may move to any core, and a Thread whose set holds
+several cores only to a core of its set; a Thread pinned to one core never moves.
+
+### SMP-38: the budget follows the Thread
+
+2026-11-29. A moved Thread's new Time, on the destination core, receives the
+remaining budget of its old one, which goes back into the source core's root Time:
+no budget is gained or lost, and an infinite budget stays infinite. No budget
+crosses cores (SMP-10): the old core's root Time takes the old Time's back, and the
+new one is funded from the destination's root Time.
+
+### SMP-39: no ping-pong
+
+2026-11-29. The maintainer's words: "A Thread is pulled only after it has been
+runnable OR running (an active running thread) in the last two slices (20ms) and
+there's been more than 1 runnable thread in the past two slices, and not within
+50 ms of its last move." The source core's dispatcher measures the first two (a
+Thread blocks only while it runs there) and publishes them with its offer: when
+each offered Thread last became active, and since when the core has had more than
+one busy Thread.
+
 ## What exists today
 
 | Area | Today | Where |
@@ -264,6 +307,7 @@ still goes to the dispatchers in `DispatchInit` for placement (SMP-17).
 | Scheduling ABI | A Scheduler has a core (its own core for a root, the parent's from `Adopt`); `Scheduler.Dispatch` `x6` must name it and the caller must run on it (`SchedulerKey::dispatch_on`); `ConfigureThread` binds only a Time of the Scheduler's core (the caller's for a Scheduler with no core yet); the Thread record's `cpu` is the running Thread's Scheduler's core; a Scheduler's record is written only on its core, with that core's totals; a Time belongs to the core that created it, and Transfer, Merge and Dispatch refuse another core's; `Scheduler.MoveThread` invoked on the owner moves a Thread that runs nowhere to a Scheduler of another core with that core's unbound Time in `x5` (`SchedulerKey::move_thread_to_core`), its own Time left unbound with the source with whatever budget it holds, and re-tags its wait timeout to the destination core, which `IPI_TIMER` tells to program its timer | [scheduling design](scheduling-design.md#decisions); `objects/scheduler.rs`, `objects/time.rs`, `api/scheduler.rs` |
 | Per-core roots | Kickstart carves a boot Time (infinite) and a root Scheduler for every online core (`BootState::core_roots`; the boot core's at `BOOT_TIME` and `ROOT_SCHEDULER`, the others at the top of the boot table). The root dispatcher (`userspace/dispatcher`) has one Thread per online core, started with the core's index in `x0`: the boot core's is its first Thread, each other core's is configured on that core's root Scheduler on a Time split from that core's root Time, and each runs its own core's Scheduler from its own queues (`DispatchInit::cores`, one record table per Scheduler). A root `BindDispatcher` for another core queues the dispatcher on that core's list and sends `IPI_RESCHEDULE`. A managed Thread is its pin's lowest online core's, or the boot core's when unpinned, so a core with nothing pinned to it waits with nothing dispatched. `smp-test` runs Threads on core 1's root Scheduler: entry, a cross-core Signal wakeup, parallel execution with core 1's timer ending a budget, and the per-core Transfer refusal | `kernel/kickstart/src/bootstrap.rs`, `drivers.rs`; `userspace/dispatcher`; `objects/nucleus.rs` |
 | Pin declaration | `libdevice_driver::CoreSet` (a `u64` mask within `MAX_CPUS_MASK`, empty for unpinned); `entry_cores!` for the first Thread (`.entry_cores`), `; on` in `driver_threads!` entries (24-byte `ThreadDeclaration`); a component-wide `cores = [..]` in the manifest overrides them (`vesper-image-build`, `DriverImage::cores`, `ThreadImage::cores`). Kickstart drops offline cores (logged), configures and starts the Thread on the lowest core left with a Time split from that core's root Time, and hands each managed Thread's set to the dispatchers (`DispatchInit::core_sets`, indexed per core through `CoreDispatch::first_index`) | `libs/device-driver/src/lib.rs`, `libs/image-build`, `kernel/kickstart/src/drivers.rs`, `userspace/dispatcher` |
+| Placement | Every core's record table holds all the managed Threads (`DispatchInit::capacity`), and the dispatcher gets each one's own Time (`first_time_key_slot`) and table slots for Times it weaves. Each core's dispatcher publishes its busy count, since when it has had more than one busy Thread, and its steal offer: the Threads waiting behind the one it chose, head first (`Rounds::order`), each with since when it has been active, under an epoch-and-cursor word that the pulling cores advance by compare-and-swap. An idle core's dispatcher Thread claims the Thread under the cursor of the core with the most busy Threads, if more than one and crowded for two slices, and takes it if it may move there, has been active two slices and did not move in the last 50 ms (`root_dispatcher::placement`: `victim`, `movable`, `active_for`, `settled`, `Backoff`): `MoveThread` invoked on the owner onto an empty Time of its core (a spare from an earlier move, or Split from its root Time), then the old Time's remaining budget goes into the new one and the old Time back into its core's root Time, where it becomes a spare. Each core's row of slots in the dispatcher's memory is written only by that core; a slot whose record reads `Donated` is free again. The boot Thread, with no Time, stays pinned to the boot core | `userspace/dispatcher/src/main.rs`, `lib.rs`; `kernel/kickstart/src/drivers.rs` |
 | Run state | `Nucleus::activations` is one list per core, a Scheduler's dispatcher on its core's list; a core selects from its own (`local_activations`); an activation on its own list preempts its running Thread, one on another core's list sends that core `IPI_RESCHEDULE`, and only the target core updates its own `dispatched` (`settle_dispatched`). The dispatcher-timer table and the wait timeouts are tagged by core, and each core programs and expires only its own | `objects/nucleus.rs`, `objects/timers.rs`, `objects/completion.rs`, `main.rs` |
 | Payload ordering | The contract states that multicore needs real Acquire/Release kernel atomics for Signal/Advance publication | [contract, Notification and EventCount](capabilities-contract.md#notification-and-eventcount) |
 | Reserved memory | Kickstart removes `/memreserve/` entries and the `no-map` nodes of `/reserved-memory` from the Untypeds | `kernel/kickstart/src/lib.rs`, `libdevicetree::DeviceTree::no_map_reserved_memory` |
