@@ -256,4 +256,131 @@ mod tests {
         );
         assert_eq!(pick(&mut rounds, &[Some(HIGH), Some(7), None]), Some(2));
     }
+
+    #[test]
+    fn a_reset_slot_counts_its_new_thread_from_nothing() {
+        // A Thread that ran 30 ms elsewhere moves into slot 1: without the
+        // reset its first report here would demote it at once.
+        let mut rounds = rounds(1);
+        rounds.ran(1, HIGH, 5_000_000, false);
+        rounds.reset(1);
+        rounds.ran(1, HIGH, 35_000_000, false);
+        rounds.reset(1);
+        rounds.ran(1, HIGH, 4_000_000, false);
+        assert!(!rounds.demoted(1));
+    }
+
+    mod placement {
+        use {
+            super::{HIGH, INPUT, NORMAL, rounds},
+            root_dispatcher::placement::{
+                ACTIVE_NS, Backoff, MAX_WAIT_NS, PULL_ABOVE, SETTLE_NS, active_for, movable,
+                settled, victim,
+            },
+        };
+
+        const SLICE_NS: u64 = 10_000_000;
+
+        #[test]
+        fn a_core_with_more_than_one_busy_thread_is_pulled_from() {
+            // Core 0 pulls: core 2 has the most, three.
+            assert_eq!(victim(&[0, 2, 3, 1], 0), Some(2));
+            // Two busy Threads are enough: one runs, the other waits (SMP-36).
+            assert_eq!(PULL_ABOVE, 1);
+            assert_eq!(victim(&[0, 2, 1, 1], 0), Some(1));
+            // One is not.
+            assert_eq!(victim(&[0, 1, 1, 0], 0), None);
+            // The pulling core itself never counts, and a tie takes the lowest.
+            assert_eq!(victim(&[9, 4, 4, 0], 0), Some(1));
+            assert_eq!(victim(&[9, 0, 0, 0], 0), None);
+        }
+
+        #[test]
+        fn the_offer_follows_the_order_the_core_would_run_its_threads() {
+            // Slots 1 to 5: 1 and 4 normal, 2 input, 3 and 5 high.
+            let levels = [NORMAL, INPUT, HIGH, NORMAL, HIGH];
+            let level = |slot: usize| levels[slot - 1];
+            let mut rounds = rounds(5);
+            // Slot 3 runs now; the others wait.
+            let chosen = rounds.choose(|slot| Some((level(slot), ())));
+            assert_eq!(chosen.map(|(slot, ())| slot), Some(3));
+            let mut waiting = [(1, NORMAL), (2, INPUT), (4, NORMAL), (5, HIGH)];
+            rounds.order(&mut waiting);
+            // The head is the next to run overall: high 5, then input 2, then
+            // the normal ones from their cursor on.
+            assert_eq!(waiting.map(|(slot, _)| slot), [5, 2, 1, 4]);
+            // That is the order choose takes them in.
+            let mut taken = [0; 4];
+            for (place, slot) in taken.iter_mut().enumerate() {
+                let left: Vec<usize> = waiting[place..].iter().map(|&(slot, _)| slot).collect();
+                *slot = rounds
+                    .choose(|slot| left.contains(&slot).then_some((level(slot), ())))
+                    .map_or(0, |(slot, ())| slot);
+            }
+            assert_eq!(taken, [5, 2, 1, 4]);
+        }
+
+        #[test]
+        fn a_demoted_thread_is_offered_at_the_normal_level() {
+            let mut rounds = rounds(3);
+            // Slot 1 is input but ran a whole slice without blocking.
+            rounds.ran(1, INPUT, SLICE_NS, false);
+            let mut waiting = [(1, INPUT), (2, NORMAL)];
+            rounds.order(&mut waiting);
+            assert_eq!(waiting.map(|(slot, _)| slot), [1, 2]);
+            let mut waiting = [(2, NORMAL), (1, INPUT)];
+            rounds.order(&mut waiting);
+            // Both normal now: the cursor order, from slot 1.
+            assert_eq!(waiting.map(|(slot, _)| slot), [1, 2]);
+        }
+
+        #[test]
+        fn a_thread_and_its_core_must_have_been_busy_for_two_slices() {
+            assert_eq!(ACTIVE_NS, 2 * SLICE_NS);
+            // Blocked, or a core with one busy Thread: never.
+            assert!(!active_for(0, u64::MAX));
+            assert!(!active_for(1_000, 1_000 + ACTIVE_NS - 1));
+            assert!(active_for(1_000, 1_000 + ACTIVE_NS));
+        }
+
+        #[test]
+        fn only_unpinned_threads_and_sets_of_several_cores_move() {
+            // Unpinned: anywhere.
+            assert!(movable(0, 3));
+            // A set of several cores: only within it.
+            assert!(movable(0b1100, 2));
+            assert!(!movable(0b1100, 1));
+            // A single core: never, not even to that core.
+            assert!(!movable(0b0010, 1));
+            assert!(!movable(0b0010, 0));
+        }
+
+        #[test]
+        fn a_moved_thread_stays_put_for_a_while() {
+            assert_eq!(SETTLE_NS, 50_000_000);
+            assert!(settled(0, 5));
+            assert!(!settled(1_000, 1_000 + SETTLE_NS - 1));
+            assert!(settled(1_000, 1_000 + SETTLE_NS));
+        }
+
+        #[test]
+        fn an_idle_dispatcher_waits_longer_each_time_up_to_100_ms() {
+            let mut backoff = Backoff::new(SLICE_NS);
+            let waits: [u64; 6] = core::array::from_fn(|_| backoff.wait());
+            assert_eq!(MAX_WAIT_NS, 100_000_000);
+            assert_eq!(
+                waits,
+                [
+                    SLICE_NS,
+                    2 * SLICE_NS,
+                    4 * SLICE_NS,
+                    8 * SLICE_NS,
+                    MAX_WAIT_NS,
+                    MAX_WAIT_NS
+                ]
+            );
+            backoff.reset();
+            assert_eq!(backoff.wait(), SLICE_NS);
+        }
+    }
 }

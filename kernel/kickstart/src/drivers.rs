@@ -1064,11 +1064,12 @@ const _: () = assert!(MAX_CPUS as u64 * CORE_RECORD_SPAN <= 1 << 21);
 /// boot Thread, checked as they start.
 const MAX_MANAGED_THREADS: usize = MAX_DISPATCHED_THREADS;
 
-/// A Thread the root dispatcher dispatches, its priority, the core it starts
-/// on and the cores it may run on.
+/// A Thread the root dispatcher dispatches, its own Time (none for the boot
+/// Thread), its priority, the core it starts on and the cores it may run on.
 #[derive(Clone, Copy)]
 struct ManagedThread {
     thread: RawKey,
+    time: Option<RawKey>,
     priority: Priority,
     core: usize,
     cores: CoreSet,
@@ -1103,9 +1104,25 @@ fn log_dropped_cores(name: &str, cores: u64, online: u64) {
     }
 }
 
-/// Slot of the dispatcher's table where the key of the Thread whose record is
-/// in slot `s` sits at `FIRST_THREAD_KEY_SLOT + s`.
+/// Slot of the dispatcher's table where the key of the managed Thread of
+/// index `i` sits at `FIRST_THREAD_KEY_SLOT + 1 + i`.
 const FIRST_THREAD_KEY_SLOT: u32 = 256;
+
+/// Slot of the dispatcher's table where the key of the own Time of the
+/// managed Thread of index `i` sits at `FIRST_TIME_KEY_SLOT + 1 + i`.
+const FIRST_TIME_KEY_SLOT: u32 = 512;
+
+/// The dispatcher's table slots left free for the Times it weaves when it
+/// moves Threads between cores (SMP-38).
+const FIRST_SPARE_SLOT: u32 = 1024;
+const SPARE_SLOT_COUNT: u32 = 1024;
+
+const _: () = assert!(
+    FIRST_THREAD_KEY_SLOT as usize + 1 + MAX_DISPATCHED_THREADS <= FIRST_TIME_KEY_SLOT as usize
+);
+const _: () =
+    assert!(FIRST_TIME_KEY_SLOT as usize + 1 + MAX_DISPATCHED_THREADS <= FIRST_SPARE_SLOT as usize);
+const _: () = assert!(FIRST_SPARE_SLOT + SPARE_SLOT_COUNT <= 1 << BOOT_TABLE_SIZE_BITS);
 
 /// Share `frames` Frames of `scheduler`'s record table with the dispatcher,
 /// mapped read-only at `va` in its `AddressSpace`.
@@ -1176,6 +1193,9 @@ fn bind_root_dispatcher(
     let mut first_index = [0_u32; MAX_CPUS];
     let mut slot_count = [0_u32; MAX_CPUS];
     let mut index = 0_u32;
+    // Every core's table holds a record for every managed Thread, so the
+    // dispatchers can move any of them to any core (SMP-36).
+    let capacity = u32::try_from(managed.iter().flatten().count()).expect("a few managed Threads");
     for (core, root) in keys.core_roots.iter().enumerate() {
         let Some(root) = root else { continue };
         let scheduler = SchedulerKey::from_key(root.scheduler);
@@ -1193,7 +1213,7 @@ fn bind_root_dispatcher(
             slots,
             component,
             core_records_va(core),
-            (count + 1).div_ceil(RECORDS_PER_FRAME),
+            (capacity + 1).div_ceil(RECORDS_PER_FRAME),
         );
         first_index[core] = index;
         slot_count[core] = count;
@@ -1214,6 +1234,15 @@ fn bind_root_dispatcher(
                 1,
                 "🥾 a fresh slot's first incarnation"
             );
+            // Its own Time, whose budget a move carries to the new core
+            // (SMP-38).
+            if let Some(time) = thread.time {
+                grant(
+                    component,
+                    builder.entry(time),
+                    FIRST_TIME_KEY_SLOT + 1 + index,
+                );
+            }
             index += 1;
         }
     }
@@ -1307,6 +1336,10 @@ fn bind_root_dispatcher(
             cores,
             stride: u64::from(RECORD_STRIDE),
             first_thread_key_slot: u64::from(FIRST_THREAD_KEY_SLOT),
+            first_time_key_slot: u64::from(FIRST_TIME_KEY_SLOT),
+            capacity: u64::from(capacity),
+            first_spare_slot: u64::from(FIRST_SPARE_SLOT),
+            spare_slot_count: u64::from(SPARE_SLOT_COUNT),
             priorities,
             core_sets,
         };
@@ -1347,7 +1380,10 @@ struct Prepared<'p> {
     /// Physical address of the init page
     init_page: u64,
     thread: RawKey,
-    further_threads: [Option<RawKey>; MAX_FURTHER_THREADS],
+    /// The first Thread's own Time
+    time: RawKey,
+    /// The further Threads, each with its own Time
+    further_threads: [Option<(RawKey, RawKey)>; MAX_FURTHER_THREADS],
     /// First slot of the driver's table nothing occupies
     next_slot: u32,
     /// The driver's Notification, to mint further badged keys to it
@@ -1765,7 +1801,7 @@ pub fn load_drivers(
             .zip(driver.threads)
             .zip(&thread_stacks[1..])
         {
-            *record = Some(configure_thread(declared.entry, span.top, declared.cores).0);
+            *record = Some(configure_thread(declared.entry, span.top, declared.cores));
         }
         let notification = retype_on(ObjectType::NOTIFICATION, boot_core);
         let event_count = retype_on(ObjectType::EVENT_COUNT, boot_core);
@@ -1932,6 +1968,7 @@ pub fn load_drivers(
             export_pool: None,
             init_page,
             thread,
+            time,
             further_threads,
             next_slot,
             notification: notification_id,
@@ -2429,7 +2466,7 @@ pub fn load_drivers(
                     .iter()
                     .map(|declared| (declared.priority, declared.cores)),
             );
-        for (thread, (priority, cores)) in core::iter::once(loaded.thread)
+        for ((thread, time), (priority, cores)) in core::iter::once((loaded.thread, loaded.time))
             .chain(loaded.further_threads.into_iter().flatten())
             .zip(declarations)
         {
@@ -2448,6 +2485,7 @@ pub fn load_drivers(
             );
             managed[managed_count] = Some(ManagedThread {
                 thread,
+                time: Some(time),
                 priority: Priority(priority),
                 core,
                 cores,
@@ -2469,11 +2507,14 @@ pub fn load_drivers(
                 .expect("the boot Thread exists")
                 .scheduler = Some(root);
             nucleus.join_scheduler(boot, root);
+            // It runs with no Time, and a move needs one: it stays on the
+            // boot core (SMP-37).
             managed[managed_count] = Some(ManagedThread {
                 thread: keys.boot_thread,
+                time: None,
                 priority: Priority::NORMAL,
                 core: boot_core,
-                cores: CoreSet::ANY,
+                cores: CoreSet::of(&[u32::try_from(boot_core).expect("a few cores")]),
             });
             managed_count += 1;
         }

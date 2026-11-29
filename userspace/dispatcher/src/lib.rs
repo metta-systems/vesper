@@ -147,4 +147,129 @@ impl Rounds {
         self.next[usize::from(level)] = slot % slot_count + 1;
         Some((slot, seen))
     }
+
+    /// Put `waiting` (record slots, each with its declared level) in the order
+    /// [`Self::choose`] would take them from now on, head first: the highest
+    /// level first, a demoted slot at [`NORMAL`], and within a level from its
+    /// cursor on, wrapping around. This is the order an idle core's steal
+    /// offer follows (SMP-36).
+    pub fn order(&self, waiting: &mut [(usize, u8)]) {
+        let slot_count = self.slot_count.max(1);
+        waiting.sort_unstable_by_key(|&(slot, declared)| {
+            let level = if declared > NORMAL && self.demoted(slot) {
+                NORMAL
+            } else {
+                declared
+            };
+            let start = self.next[usize::from(level)];
+            let distance = (slot + slot_count - start) % slot_count;
+            (core::cmp::Reverse(level), distance)
+        });
+    }
+
+    /// Forget what was reported for `slot`: a Thread moved into it from
+    /// another core starts its account from nothing.
+    pub fn reset(&mut self, slot: usize) {
+        if let (Some(total), Some(unblocked)) = (
+            self.run_time_ns.get_mut(slot),
+            self.unblocked_ns.get_mut(slot),
+        ) {
+            *total = 0;
+            *unblocked = 0;
+        }
+    }
+}
+
+/// Idle pull (SMP-36 to SMP-39): when a core's dispatcher has nothing to run,
+/// it takes one Thread from the busiest other core.
+pub mod placement {
+    /// How many busy Threads (the one it runs and those waiting to run) a core
+    /// must have, more than this, before an idle core pulls one of the waiting
+    /// ones (SMP-36).
+    pub const PULL_ABOVE: usize = 1;
+
+    /// The longest an idle dispatcher waits before it looks for a Thread to
+    /// pull again (SMP-36), in nanoseconds.
+    pub const MAX_WAIT_NS: u64 = 100_000_000;
+
+    /// How long a pulled Thread must have been active, runnable or running
+    /// without blocking, and its core crowded, with more than one busy Thread:
+    /// two slices (SMP-39), in nanoseconds.
+    pub const ACTIVE_NS: u64 = 20_000_000;
+
+    /// How long a moved Thread stays where it is (SMP-39), in nanoseconds.
+    pub const SETTLE_NS: u64 = 50_000_000;
+
+    /// The core to pull from: among the cores other than `own`, the one with
+    /// the most busy Threads (`busy[core]`), the lowest such core on a tie,
+    /// and only if it has more than [`PULL_ABOVE`]; `None` otherwise.
+    #[must_use]
+    pub fn victim(busy: &[usize], own: usize) -> Option<usize> {
+        busy.iter()
+            .enumerate()
+            .filter(|&(core, &count)| core != own && count > PULL_ABOVE)
+            .fold(
+                None,
+                |best: Option<(usize, usize)>, (core, &count)| match best {
+                    Some((_, most)) if most >= count => best,
+                    _ => Some((core, count)),
+                },
+            )
+            .map(|(core, _)| core)
+    }
+
+    /// Whether a Thread whose cores are `set` (a `CoreSet` mask, 0 for
+    /// unpinned) may move to core `to` (SMP-37): an unpinned one anywhere, one
+    /// of several cores only to a core of its set, one pinned to a single core
+    /// never.
+    #[must_use]
+    pub const fn movable(set: u64, to: usize) -> bool {
+        set == 0 || (set.count_ones() > 1 && to < u64::BITS as usize && set & (1 << to) != 0)
+    }
+
+    /// Whether something that began at `since_ns` (0 for not now: a Thread
+    /// that is blocked, a core that is not crowded) has lasted at least
+    /// [`ACTIVE_NS`] at `now_ns` (SMP-39).
+    #[must_use]
+    pub const fn active_for(since_ns: u64, now_ns: u64) -> bool {
+        since_ns != 0 && now_ns.saturating_sub(since_ns) >= ACTIVE_NS
+    }
+
+    /// Whether a Thread last moved at `moved_ns` (0 for never) may move again
+    /// at `now_ns` (SMP-39).
+    #[must_use]
+    pub const fn settled(moved_ns: u64, now_ns: u64) -> bool {
+        moved_ns == 0 || now_ns.saturating_sub(moved_ns) >= SETTLE_NS
+    }
+
+    /// How long an idle dispatcher waits before it looks again (SMP-36): a
+    /// slice at first, twice as long after each look that pulled nothing, at
+    /// most [`MAX_WAIT_NS`]; it starts over once there is work.
+    pub struct Backoff {
+        slice_ns: u64,
+        wait_ns: u64,
+    }
+
+    impl Backoff {
+        /// Waits of `slice_ns` first.
+        #[must_use]
+        pub const fn new(slice_ns: u64) -> Self {
+            Self {
+                slice_ns,
+                wait_ns: slice_ns,
+            }
+        }
+
+        /// The wait before the next look; the one after it is longer.
+        pub fn wait(&mut self) -> u64 {
+            let wait = self.wait_ns;
+            self.wait_ns = wait.saturating_mul(2).min(MAX_WAIT_NS);
+            wait
+        }
+
+        /// There was work: the next wait is a slice again.
+        pub fn reset(&mut self) {
+            self.wait_ns = self.slice_ns;
+        }
+    }
 }

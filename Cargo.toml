@@ -99,6 +99,7 @@ members = [
   "kernel/tests/panel-test",
   "kernel/tests/display-test",
   "kernel/tests/every-test",
+  "kernel/tests/placement-test",
   "kernel/tests/layout-test",
   "kernel/tests/board-test",
   "kernel/tests/usb-core-test",
@@ -172,6 +173,8 @@ members = [
   "userspace/tests/every/echo-client",
   "userspace/tests/every/echo-server",
   "userspace/tests/every/client",
+  # placement-test: an unpinned spinning program the dispatchers move between cores
+  "userspace/tests/placement/spinner",
   # layout-test: a client of display_layout_v1, loaded with and without layout = true
   "userspace/tests/layout/client",
   "userspace/tests/fault/bare",

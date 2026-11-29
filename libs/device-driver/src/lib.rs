@@ -50,14 +50,17 @@
 //! `KeySlot::FAULT_HANDLER`, on a stack pool of its own.
 mod masters;
 
-pub use masters::{InstallError, Masters};
+pub use {
+    libcpu::smp::MAX_CPUS,
+    masters::{InstallError, Masters},
+};
 
 use {
     core::{
         marker::PhantomData,
         sync::atomic::{AtomicU64, Ordering},
     },
-    libcpu::smp::{MAX_CPUS, MAX_CPUS_MASK},
+    libcpu::smp::MAX_CPUS_MASK,
     libmeddle_runtime::ImportRecord,
     libobject::{
         CapError, EventCountKey, FrameKey, KeySlot, KeyTableKey, ObjectType, RawKey, Rights,
@@ -811,8 +814,14 @@ pub struct CoreDispatch {
 /// among all of them: on core `c`, the record in slot `s` (1 up to that
 /// core's `slot_count`) is the Thread of index `i = cores[c].first_index +
 /// s - 1`, whose key (first incarnation) is at slot `first_thread_key_slot +
-/// 1 + i` of the dispatcher's table, whose [`Priority`] level is
-/// `priorities[i]` and whose [`CoreSet`] is `core_sets[i]`.
+/// 1 + i` of the dispatcher's table, whose own Time's key is at
+/// `first_time_key_slot + 1 + i`, whose [`Priority`] level is `priorities[i]`
+/// and whose [`CoreSet`] is `core_sets[i]` (that is where Kickstart starts
+/// them; the dispatchers move Threads between cores afterwards, SMP-36). Each
+/// core's table holds `capacity` records, so any core can take in every
+/// managed Thread, and the dispatcher's table slots
+/// `first_spare_slot..first_spare_slot + spare_slot_count` are free for the
+/// Times it weaves for moved Threads.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DispatchInit {
@@ -821,6 +830,15 @@ pub struct DispatchInit {
     /// Bytes between records
     pub stride: u64,
     pub first_thread_key_slot: u64,
+    /// Where the managed Threads' own Times' keys start; zero for a Thread
+    /// with no Time of its own (the boot Thread)
+    pub first_time_key_slot: u64,
+    /// Record slots each core's table holds, from slot 1 on
+    pub capacity: u64,
+    /// The first of the dispatcher's free table slots
+    pub first_spare_slot: u64,
+    /// How many free table slots follow `first_spare_slot`
+    pub spare_slot_count: u64,
     /// Each managed Thread's priority level, by index
     pub priorities: [Priority; MAX_DISPATCHED_THREADS],
     /// Each managed Thread's cores, by index: what it declared or its
@@ -866,6 +884,15 @@ impl DispatchInit {
     pub fn thread_key_slot(&self, core: usize, slot: usize) -> Option<u64> {
         let index = u64::try_from(self.index(core, slot)?).ok()?;
         self.first_thread_key_slot.checked_add(1 + index)
+    }
+
+    /// How many Threads Kickstart hands over: every core's, together.
+    #[must_use]
+    pub fn thread_count(&self) -> usize {
+        self.cores
+            .iter()
+            .map(|core| usize::try_from(core.slot_count).unwrap_or(0))
+            .sum()
     }
 }
 
@@ -1079,6 +1106,10 @@ impl DriverInit {
             }; MAX_CPUS],
             stride: 0,
             first_thread_key_slot: 0,
+            first_time_key_slot: 0,
+            capacity: 0,
+            first_spare_slot: 0,
+            spare_slot_count: 0,
             priorities: [Priority::NORMAL; MAX_DISPATCHED_THREADS],
             core_sets: [CoreSet::ANY; MAX_DISPATCHED_THREADS],
         },

@@ -320,6 +320,12 @@ _build-every-programs board=boards features='qemu' image_features=features: (_cr
 # Build the every-test e2e kernel (three programs exporting echo_v1 and a client importing it via every max 2)
 _build-every-test board=boards: (_build-components board 'qemu' test_kernel_features) (_build-every-programs board 'qemu' test_kernel_features) (_build-test-kernel 'every-test' board)
 
+# Build placement-test's program: an unpinned spinner, for the image configuration `board` + `image_features`; only placement-test bundles it, so it is not in `user_components`
+_build-placement-programs board=boards features='qemu' image_features=features: (_cross-build 'placement-spinner' board user_link features '' image_features)
+
+# Build the placement-test e2e kernel (five unpinned spinners the idle cores' dispatchers pull from the boot core)
+_build-placement-test board=boards: (_build-components board 'qemu' test_kernel_features) (_build-placement-programs board 'qemu' test_kernel_features) (_build-test-kernel 'placement-test' board)
+
 # Build layout-test's program: the display_layout_v1 client, for the image configuration `board` + `image_features`; only layout-test bundles it, so it is not in `user_components`
 _build-layout-programs board=boards features='qemu' image_features=features: (_cross-build 'layout-client' board user_link features '' image_features)
 
@@ -772,7 +778,7 @@ alias ocd := openocd
 # The device, nucleus and e2e kernel tests in QEMU (rpi3, some also rpi4), chainboot's, and the host tests.
 # Run every test
 [group("test")]
-test: _test-device _test-chainboot test-host _test-debug-console _test-key-table _test-untyped _test-capability _test-memory _test-smp _test-smp-rpi4 _test-sync _test-ppc _test-preempt _test-preempt-rpi4 _test-sync-core1 _test-sync-core1-rpi4 _test-ppc-core1 _test-ppc-core1-rpi4 _test-preempt-core1 _test-preempt-core1-rpi4 _test-dispatch _test-dispatch-rpi4 _test-irq _test-irq-rpi4 _test-driver _test-driver-rpi4 _test-mailbox _test-mailbox-rpi4 _test-display _test-every _test-layout _test-uart _test-uart-rpi4 _test-endpoint _test-fp-trap _test-fp-entry-trap _test-fp _test-fp-bench _test-fault _test-usb _test-usb-core _test-usb-hid _test-compositor _test-sd _test-sdhci _test-sdhci-rpi4 _test-spi _test-board _test-audio _test-dma _test-log
+test: _test-device _test-chainboot test-host _test-debug-console _test-key-table _test-untyped _test-capability _test-memory _test-smp _test-smp-rpi4 _test-sync _test-ppc _test-preempt _test-preempt-rpi4 _test-sync-core1 _test-sync-core1-rpi4 _test-ppc-core1 _test-ppc-core1-rpi4 _test-preempt-core1 _test-preempt-core1-rpi4 _test-dispatch _test-dispatch-rpi4 _test-irq _test-irq-rpi4 _test-driver _test-driver-rpi4 _test-mailbox _test-mailbox-rpi4 _test-display _test-every _test-placement _test-placement-rpi4 _test-layout _test-uart _test-uart-rpi4 _test-endpoint _test-fp-trap _test-fp-entry-trap _test-fp _test-fp-bench _test-fault _test-usb _test-usb-core _test-usb-hid _test-compositor _test-sd _test-sdhci _test-sdhci-rpi4 _test-spi _test-board _test-audio _test-dma _test-log
 
 alias t := test
 
@@ -864,6 +870,12 @@ _test-display: (_run-test-kernel 'display-test' '_build-display-test')
 
 # Boot every-test: a client importing echo_v1 `via every max 2` from three exporting programs is linked to the first two, each pair with a data area of its own, and calls both
 _test-every: (_run-test-kernel 'every-test' '_build-every-test')
+
+# Boot placement-test: five unpinned spinners start on the boot core, and each idle core's dispatcher pulls one onto a Time of its own core
+_test-placement: (_run-test-kernel 'placement-test' '_build-placement-test')
+
+# Boot placement-test on QEMU's raspi4b
+_test-placement-rpi4: (_run-test-kernel 'placement-test' '_build-placement-test' 'rpi4')
 
 # Boot layout-test: the compositor's display_layout_v1, read by a client and turned and moved by one with layout = true; the framebuffer turns in software
 _test-layout: (_run-test-kernel 'layout-test' '_build-layout-test')
@@ -1352,8 +1364,8 @@ _cross-clippy board=boards features='':
       --workspace --exclude=chainofcommand --exclude=makesd --exclude=fp-scan --exclude=vesper-image-build --exclude=metta-meddle --exclude=meddler --exclude=sf2-trim --exclude=wad-music \
       -- --deny warnings --allow deprecated
 
-# The images the workspace clippy's build scripts embed (the kernel, the components, log-test's, panel-test's, display-test's, every-test's and midi-test's programs, Wood)
-_clippy-artifacts: (build boards 'qemu') (_build-components boards 'qemu') (_build-log-probe boards 'qemu') (_build-panel-probe boards 'qemu') (_build-display-probe boards 'qemu') (_build-every-programs boards 'qemu') (_build-layout-programs boards 'qemu') (_build-midi-player boards 'qemu') (_build-wood boards 'qemu')
+# The images the workspace clippy's build scripts embed (the kernel, the components, log-test's, panel-test's, display-test's, every-test's, placement-test's and midi-test's programs, Wood)
+_clippy-artifacts: (build boards 'qemu') (_build-components boards 'qemu') (_build-log-probe boards 'qemu') (_build-panel-probe boards 'qemu') (_build-display-probe boards 'qemu') (_build-every-programs boards 'qemu') (_build-placement-programs boards 'qemu') (_build-layout-programs boards 'qemu') (_build-midi-player boards 'qemu') (_build-wood boards 'qemu')
 
 # Run embedded clippy checks (all feature combos) and the host-test linting
 [group("lint")]
