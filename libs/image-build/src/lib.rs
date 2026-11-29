@@ -71,6 +71,9 @@ pub struct ElfImage {
     /// The `libdevice_driver::Priority` level of the first Thread, from the
     /// `.entry_priority` section (`entry_priority!`); 0, normal, without one
     pub entry_priority: u8,
+    /// The `libdevice_driver::CoreSet` mask of the first Thread, from the
+    /// `.entry_cores` section (`entry_cores!`); 0, any core, without one
+    pub entry_cores: u64,
 }
 
 /// One further Thread a driver declares (`libdevice_driver::driver_threads!`).
@@ -80,6 +83,8 @@ pub struct DriverThread {
     pub entry: u64,
     /// The `libdevice_driver::Priority` level
     pub priority: u8,
+    /// The `libdevice_driver::CoreSet` mask; 0, any core
+    pub cores: u64,
 }
 
 impl ElfImage {
@@ -111,6 +116,7 @@ impl ElfImage {
         let mut driver_compatible = Vec::new();
         let mut driver_threads = Vec::new();
         let mut entry_priority = 0;
+        let mut entry_cores = 0;
         for header in &elf.section_headers {
             let Some(name) = elf.shdr_strtab.get_at(header.sh_name) else {
                 continue;
@@ -133,6 +139,13 @@ impl ElfImage {
                     panic!("{}: malformed .entry_priority section", path.display());
                 };
                 entry_priority = level;
+                continue;
+            }
+            if name == ".entry_cores" {
+                let Ok(mask) = <[u8; 8]>::try_from(content().as_slice()) else {
+                    panic!("{}: malformed .entry_cores section", path.display());
+                };
+                entry_cores = u64::from_le_bytes(mask);
                 continue;
             }
             if name == ".exports" {
@@ -178,6 +191,7 @@ impl ElfImage {
             driver_compatible,
             driver_threads,
             entry_priority,
+            entry_cores,
         }
     }
 
@@ -204,10 +218,11 @@ fn parse_strings(content: &[u8], path: &Path) -> Vec<String> {
 }
 
 /// The records of a driver's `.driver_threads` section
-/// (`libdevice_driver::ThreadDeclaration`): 16 bytes each, the entry's
-/// little-endian address, then the priority level, then zeroes.
+/// (`libdevice_driver::ThreadDeclaration`): 24 bytes each, the entry's
+/// little-endian address, then the priority level and seven zeroes, then the
+/// little-endian `CoreSet` mask.
 fn parse_threads(content: &[u8], path: &Path) -> Vec<DriverThread> {
-    let (records, rest) = content.as_chunks::<16>();
+    let (records, rest) = content.as_chunks::<24>();
     assert!(
         rest.is_empty(),
         "{}: malformed .driver_threads section",
@@ -216,10 +231,12 @@ fn parse_threads(content: &[u8], path: &Path) -> Vec<DriverThread> {
     records
         .iter()
         .map(|record| {
-            let (entry, tail) = record.split_first_chunk::<8>().expect("16 bytes");
+            let (entry, tail) = record.split_first_chunk::<8>().expect("24 bytes");
+            let (_, cores) = tail.split_last_chunk::<8>().expect("24 bytes");
             DriverThread {
                 entry: u64::from_le_bytes(*entry),
                 priority: tail[0],
+                cores: u64::from_le_bytes(*cores),
             }
         })
         .collect()
@@ -1111,6 +1128,10 @@ struct Settings {
     /// Full paths of device tree nodes a driver serves besides its
     /// `compatible` strings (`nodes = [...]`)
     nodes: Vec<String>,
+    /// The cores every Thread of the component may run on, as a
+    /// `libdevice_driver::CoreSet` mask (`cores = [...]`, SMP-33); it
+    /// overrides what the binary declares. `None` keeps the declarations
+    cores: Option<u64>,
 }
 
 /// A `[[driver]]` manifest entry: an active component plus what Kickstart
@@ -1194,6 +1215,29 @@ fn settings_of(path: &Path, kind: &str, name: &str, entry: &toml::Value) -> Sett
                     .to_string()
             })
             .collect(),
+        cores: entry.get("cores").map(|cores| {
+            cores
+                .as_array()
+                .unwrap_or_else(|| {
+                    panic!(
+                        "{}: {kind} `{name}` cores must be a list of core numbers",
+                        path.display()
+                    )
+                })
+                .iter()
+                .map(|core| {
+                    core.as_integer()
+                        .and_then(|core| u32::try_from(core).ok())
+                        .filter(|&core| core < u64::BITS)
+                        .unwrap_or_else(|| {
+                            panic!(
+                                "{}: {kind} `{name}` cores must be logical cores 0 to 63",
+                                path.display()
+                            )
+                        })
+                })
+                .fold(0, |mask, core| mask | (1 << core))
+        }),
     }
 }
 
@@ -1605,10 +1649,16 @@ fn driver_context(settings: &Settings, image: &ElfImage, what: &str) -> Value {
         device_tree => settings.device_tree,
         dispatcher => settings.dispatcher,
         priority => image.entry_priority,
+        // The manifest's `cores` overrides every Thread's declaration (SMP-33).
+        cores => settings.cores.unwrap_or(image.entry_cores),
         threads => image
             .driver_threads
             .iter()
-            .map(|thread| context! { entry => thread.entry, priority => thread.priority })
+            .map(|thread| context! {
+                entry => thread.entry,
+                priority => thread.priority,
+                cores => settings.cores.unwrap_or(thread.cores),
+            })
             .collect::<Vec<Value>>(),
     }
 }
@@ -1746,13 +1796,48 @@ fn component_context(
 #[cfg(test)]
 mod tests {
     use {
-        super::{export_directories, fp_simd_flag, read_manifest},
+        super::{DriverThread, export_directories, fp_simd_flag, parse_threads, read_manifest},
         fp_scan::{FpClass, Hit},
         std::{
             fs,
             path::{Path, PathBuf},
         },
     };
+
+    /// A `.driver_threads` record is 24 bytes: the entry, the priority and
+    /// seven zeroes, then the `CoreSet` mask (`libdevice_driver::ThreadDeclaration`).
+    #[test]
+    fn driver_thread_records_carry_their_cores() {
+        let record = |entry: u64, priority: u8, cores: u64| {
+            let mut bytes = entry.to_le_bytes().to_vec();
+            bytes.push(priority);
+            bytes.extend([0; 7]);
+            bytes.extend(cores.to_le_bytes());
+            bytes
+        };
+        let section = [record(0x40_1000, 2, 0b10), record(0x40_2000, 0, 0)].concat();
+        assert_eq!(
+            parse_threads(&section, Path::new("probe")),
+            [
+                DriverThread {
+                    entry: 0x40_1000,
+                    priority: 2,
+                    cores: 0b10,
+                },
+                DriverThread {
+                    entry: 0x40_2000,
+                    priority: 0,
+                    cores: 0,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "malformed .driver_threads section")]
+    fn a_driver_threads_section_of_the_old_16_byte_records_is_refused() {
+        parse_threads(&[0; 16], Path::new("probe"));
+    }
 
     /// A fresh directory for one test's manifests, holding `files` (path
     /// relative to it, contents).

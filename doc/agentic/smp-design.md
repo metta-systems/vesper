@@ -221,6 +221,30 @@ by it: the start-method and interrupt-controller ABIs (`libcpu-start` and
 `libirqchip` import it), the nucleus's run state, Kickstart's core roots and the
 dispatchers' `DispatchInit`.
 
+### SMP-32: the pin set
+
+2026-11-29. The set of SMP-18 is a `CoreSet(u64)`, bit `n` for logical core `n`, so
+the encoding holds up to 64 cores; a set is always masked by `MAX_CPUS_MASK`, so it
+never names a core beyond the system limit. Zero means unpinned: the Thread may run
+on any core.
+
+### SMP-33: the manifest override
+
+2026-11-29. A component's manifest entry overrides the declared sets with one set,
+`cores = [..]`, for every Thread of the component.
+
+### SMP-34: cores not online
+
+2026-11-29. Kickstart drops from a set the cores that are not online (a core the
+board lacks, or a secondary that never started) and logs it; a set left empty is
+unpinned, so a boot on fewer cores still runs every component.
+
+### SMP-35: where a pinned Thread starts
+
+2026-11-29. Kickstart starts a pinned Thread on the root Scheduler of the lowest core
+of its set, with a Time and a record slot of that core, so no move is needed; the set
+still goes to the dispatchers in `DispatchInit` for placement (SMP-17).
+
 ## What exists today
 
 | Area | Today | Where |
@@ -238,7 +262,8 @@ dispatchers' `DispatchInit`.
 | BCM2836 component | Drives core 0's local registers only; core 1–3 timer, mailbox and source registers are reserved fields | `drivers/irqchip-bcm2836/src/lib.rs` |
 | GIC-400 component | Routes every SPI to the CPU interface of the core running `init` (from banked `GICD_ITARGETSR0-7`) | `drivers/irqchip-gicv2/src/lib.rs` |
 | Scheduling ABI | A Scheduler has a core (its own core for a root, the parent's from `Adopt`); `Scheduler.Dispatch` `x6` must name it and the caller must run on it (`SchedulerKey::dispatch_on`); `ConfigureThread` binds only a Time of the Scheduler's core (the caller's for a Scheduler with no core yet); the Thread record's `cpu` is the running Thread's Scheduler's core; a Scheduler's record is written only on its core, with that core's totals; a Time belongs to the core that created it, and Transfer, Merge and Dispatch refuse another core's; `Scheduler.MoveThread` invoked on the owner moves a Thread that runs nowhere to a Scheduler of another core with that core's unbound Time in `x5` (`SchedulerKey::move_thread_to_core`), its own Time left unbound with the source with whatever budget it holds, and re-tags its wait timeout to the destination core, which `IPI_TIMER` tells to program its timer | [scheduling design](scheduling-design.md#decisions); `objects/scheduler.rs`, `objects/time.rs`, `api/scheduler.rs` |
-| Per-core roots | Kickstart carves a boot Time (infinite) and a root Scheduler for every online core (`BootState::core_roots`; the boot core's at `BOOT_TIME` and `ROOT_SCHEDULER`, the others at the top of the boot table). The root dispatcher (`userspace/dispatcher`) has one Thread per online core, started with the core's index in `x0`: the boot core's is its first Thread, each other core's is configured on that core's root Scheduler and boot Time, and each runs its own core's Scheduler from its own queues (`DispatchInit::cores`, one record table per Scheduler). A root `BindDispatcher` for another core queues the dispatcher on that core's list and sends `IPI_RESCHEDULE`. Every managed Thread is still the boot core's, so the other cores' dispatchers wait with nothing dispatched. `smp-test` runs Threads on core 1's root Scheduler: entry, a cross-core Signal wakeup, parallel execution with core 1's timer ending a budget, and the per-core Transfer refusal | `kernel/kickstart/src/bootstrap.rs`, `drivers.rs`; `userspace/dispatcher`; `objects/nucleus.rs` |
+| Per-core roots | Kickstart carves a boot Time (infinite) and a root Scheduler for every online core (`BootState::core_roots`; the boot core's at `BOOT_TIME` and `ROOT_SCHEDULER`, the others at the top of the boot table). The root dispatcher (`userspace/dispatcher`) has one Thread per online core, started with the core's index in `x0`: the boot core's is its first Thread, each other core's is configured on that core's root Scheduler on a Time split from that core's root Time, and each runs its own core's Scheduler from its own queues (`DispatchInit::cores`, one record table per Scheduler). A root `BindDispatcher` for another core queues the dispatcher on that core's list and sends `IPI_RESCHEDULE`. A managed Thread is its pin's lowest online core's, or the boot core's when unpinned, so a core with nothing pinned to it waits with nothing dispatched. `smp-test` runs Threads on core 1's root Scheduler: entry, a cross-core Signal wakeup, parallel execution with core 1's timer ending a budget, and the per-core Transfer refusal | `kernel/kickstart/src/bootstrap.rs`, `drivers.rs`; `userspace/dispatcher`; `objects/nucleus.rs` |
+| Pin declaration | `libdevice_driver::CoreSet` (a `u64` mask within `MAX_CPUS_MASK`, empty for unpinned); `entry_cores!` for the first Thread (`.entry_cores`), `; on` in `driver_threads!` entries (24-byte `ThreadDeclaration`); a component-wide `cores = [..]` in the manifest overrides them (`vesper-image-build`, `DriverImage::cores`, `ThreadImage::cores`). Kickstart drops offline cores (logged), configures and starts the Thread on the lowest core left with a Time split from that core's root Time, and hands each managed Thread's set to the dispatchers (`DispatchInit::core_sets`, indexed per core through `CoreDispatch::first_index`) | `libs/device-driver/src/lib.rs`, `libs/image-build`, `kernel/kickstart/src/drivers.rs`, `userspace/dispatcher` |
 | Run state | `Nucleus::activations` is one list per core, a Scheduler's dispatcher on its core's list; a core selects from its own (`local_activations`); an activation on its own list preempts its running Thread, one on another core's list sends that core `IPI_RESCHEDULE`, and only the target core updates its own `dispatched` (`settle_dispatched`). The dispatcher-timer table and the wait timeouts are tagged by core, and each core programs and expires only its own | `objects/nucleus.rs`, `objects/timers.rs`, `objects/completion.rs`, `main.rs` |
 | Payload ordering | The contract states that multicore needs real Acquire/Release kernel atomics for Signal/Advance publication | [contract, Notification and EventCount](capabilities-contract.md#notification-and-eventcount) |
 | Reserved memory | Kickstart removes `/memreserve/` entries and the `no-map` nodes of `/reserved-memory` from the Untypeds | `kernel/kickstart/src/lib.rs`, `libdevicetree::DeviceTree::no_map_reserved_memory` |

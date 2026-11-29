@@ -1,6 +1,8 @@
 # What every-test bundles (see vesper-image-build): three programs exporting
 # echo_v1 (one binary, loaded under three names) and a client that imports it
 # `via every max 2`, so Kickstart links it to the first two in load order.
+# echo_a runs unpinned (on the boot core), echo_b and echo_c where `cores`
+# puts them, and the client on the core its binary declares (core 3).
 
 [[component]]
 name = "echo_a"
@@ -15,6 +17,7 @@ binary = "every-echo"
 interfaces = "../../../userspace/tests/every/interfaces"
 active = true
 program = true
+cores = [1]
 
 [[component]]
 name = "echo_c"
@@ -22,6 +25,7 @@ binary = "every-echo"
 interfaces = "../../../userspace/tests/every/interfaces"
 active = true
 program = true
+cores = [2, 3]
 
 [[component]]
 name = "client"

@@ -36,9 +36,13 @@
 //!
 //! A driver that needs more Threads than its interrupt Thread declares their
 //! entries with [`driver_threads!`], each with a [`Priority`] for the root
-//! dispatcher; [`entry_priority!`] sets the first Thread's. Kickstart starts
+//! dispatcher and the [`CoreSet`] it may run on; [`entry_priority!`] and
+//! [`entry_cores!`] set the first Thread's, and a `cores` list in the
+//! component's manifest entry overrides every Thread's set. Kickstart starts
 //! each on its own stack and Time with the init page's address in `x0`,
-//! alongside the first one; only the first Thread receives the interrupts.
+//! alongside the first one, on the lowest online core of its set (the boot
+//! core for an unpinned Thread); only the first Thread receives the
+//! interrupts.
 //!
 //! The record also carries the component's manifest name and its Threads'
 //! stacks, for reports. A component whose image exports
@@ -53,7 +57,7 @@ use {
         marker::PhantomData,
         sync::atomic::{AtomicU64, Ordering},
     },
-    libcpu::smp::MAX_CPUS,
+    libcpu::smp::{MAX_CPUS, MAX_CPUS_MASK},
     libmeddle_runtime::ImportRecord,
     libobject::{
         CapError, EventCountKey, FrameKey, KeySlot, KeyTableKey, ObjectType, RawKey, Rights,
@@ -131,22 +135,108 @@ macro_rules! entry_priority {
     };
 }
 
-/// One entry of the [`THREADS_SECTION`]: a further Thread's entry and its
-/// priority, 16 bytes, the priority in the byte after the entry.
+/// The cores a Thread may run on (SMP-18, SMP-32): bit `n` for logical core
+/// `n`. The encoding holds up to 64 cores, and a set is always masked by
+/// [`MAX_CPUS_MASK`], so it never names a core beyond the system's limit.
+/// The empty set means unpinned: the Thread may run on any core. A set of
+/// one core pins the Thread to it.
+///
+/// Kickstart drops the cores that are not online and starts a pinned Thread
+/// on the lowest core left; a set left empty is unpinned (SMP-34, SMP-35).
+#[repr(transparent)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct CoreSet(u64);
+
+impl CoreSet {
+    /// No pin: any core.
+    pub const ANY: Self = Self(0);
+
+    /// The cores of `mask` that the system can have.
+    #[must_use]
+    pub const fn from_mask(mask: u64) -> Self {
+        Self(mask & MAX_CPUS_MASK)
+    }
+
+    /// The cores listed in `cores`; one beyond the system's limit is left
+    /// out.
+    #[must_use]
+    pub const fn of(cores: &[u32]) -> Self {
+        let mut mask = 0;
+        let mut index = 0;
+        while index < cores.len() {
+            if cores[index] < u64::BITS {
+                mask |= 1 << cores[index];
+            }
+            index += 1;
+        }
+        Self::from_mask(mask)
+    }
+
+    /// The set as a mask, bit `n` for logical core `n`.
+    #[must_use]
+    pub const fn mask(self) -> u64 {
+        self.0
+    }
+
+    /// Whether the set leaves the Thread free to run on any core.
+    #[must_use]
+    pub const fn is_unpinned(self) -> bool {
+        self.0 == 0
+    }
+
+    /// The cores of the set that are also in `online` (a mask of the online
+    /// cores).
+    #[must_use]
+    pub const fn within(self, online: u64) -> Self {
+        Self(self.0 & online)
+    }
+
+    /// The lowest core of the set; `None` for an unpinned set.
+    #[must_use]
+    pub const fn lowest(self) -> Option<usize> {
+        if self.0 == 0 {
+            None
+        } else {
+            Some(self.0.trailing_zeros() as usize)
+        }
+    }
+}
+
+/// Name of the 8-byte section holding the [`CoreSet`] of a component's first
+/// Thread.
+pub const ENTRY_CORES_SECTION: &str = ".entry_cores";
+
+/// Declare the cores the component's first Thread may run on (any core when
+/// not declared): `entry_cores!(CoreSet::of(&[1]))`.
+#[macro_export]
+macro_rules! entry_cores {
+    ($cores:expr) => {
+        #[cfg_attr(target_os = "vesper", unsafe(link_section = ".entry_cores"))]
+        #[used]
+        static ENTRY_CORES: $crate::CoreSet = $cores;
+    };
+}
+
+/// One entry of the [`THREADS_SECTION`]: a further Thread's entry, its
+/// priority in the byte after the entry, and its [`CoreSet`] at byte 16;
+/// 24 bytes.
 #[repr(C)]
 pub struct ThreadDeclaration {
     pub entry: extern "C" fn(u64) -> !,
     pub priority: Priority,
     /// Zero
     pub reserved: [u8; 7],
+    pub cores: CoreSet,
 }
 
-const _: () = assert!(size_of::<ThreadDeclaration>() == 16);
+const _: () = assert!(size_of::<ThreadDeclaration>() == 24);
+const _: () = assert!(core::mem::offset_of!(ThreadDeclaration, cores) == 16);
 
 /// Declare the entries of the driver's further Threads, each a
 /// `fn(u64) -> !` receiving the init page's address like the first Thread's
 /// entry, optionally followed by `=>` and its [`Priority`] (normal when
-/// left out): `driver_threads!(playback => Priority::HIGH, worker)`.
+/// left out) and by `; on` and its [`CoreSet`] (any core when left out):
+/// `driver_threads!(playback => Priority::HIGH; on CoreSet::of(&[1]), worker)`.
 #[macro_export]
 macro_rules! driver_threads {
     (@priority) => {
@@ -155,7 +245,13 @@ macro_rules! driver_threads {
     (@priority $priority:expr) => {
         $priority
     };
-    ($($entry:path $(=> $priority:expr)?),+ $(,)?) => {
+    (@cores) => {
+        $crate::CoreSet::ANY
+    };
+    (@cores $cores:expr) => {
+        $cores
+    };
+    ($($entry:path $(=> $priority:expr)? $(; on $cores:expr)?),+ $(,)?) => {
         #[cfg_attr(target_os = "vesper", unsafe(link_section = ".driver_threads"))]
         #[used]
         static DRIVER_THREADS: [$crate::ThreadDeclaration; [$(stringify!($entry)),+].len()] = [$({
@@ -166,6 +262,7 @@ macro_rules! driver_threads {
                 entry: thread_entry,
                 priority: $crate::driver_threads!(@priority $($priority)?),
                 reserved: [0; 7],
+                cores: $crate::driver_threads!(@cores $($cores)?),
             }
         }),+];
         const _: () = assert!(DRIVER_THREADS.len() <= $crate::MAX_FURTHER_THREADS);
@@ -701,17 +798,21 @@ pub struct CoreDispatch {
     pub records: u64,
     /// Highest record slot in use
     pub slot_count: u64,
+    /// The index, among all the managed Threads, of the Thread whose record
+    /// is in this core's slot 1 ([`DispatchInit::index`])
+    pub first_index: u64,
 }
 
 /// What the root dispatcher needs to find the Threads it dispatches; zero in
 /// every other component. The dispatcher has one Thread per online core,
 /// each started with its core's logical index in `x0` and dispatching that
 /// core's root Scheduler (`cores[index]`). Each Scheduler's record table is
-/// mapped read-only at its `records`. The Threads Kickstart hands over are
-/// all the boot core's: the record in slot `s` (1 up to that core's
-/// `slot_count`) belongs to the Thread whose key (first incarnation) is at
-/// slot `first_thread_key_slot + s` of the dispatcher's table, and whose
-/// [`Priority`] level is `priorities[s - 1]`.
+/// mapped read-only at its `records`. Every managed Thread has an index
+/// among all of them: on core `c`, the record in slot `s` (1 up to that
+/// core's `slot_count`) is the Thread of index `i = cores[c].first_index +
+/// s - 1`, whose key (first incarnation) is at slot `first_thread_key_slot +
+/// 1 + i` of the dispatcher's table, whose [`Priority`] level is
+/// `priorities[i]` and whose [`CoreSet`] is `core_sets[i]`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DispatchInit {
@@ -720,18 +821,51 @@ pub struct DispatchInit {
     /// Bytes between records
     pub stride: u64,
     pub first_thread_key_slot: u64,
-    /// Each slot's priority level, from slot 1 on
+    /// Each managed Thread's priority level, by index
     pub priorities: [Priority; MAX_DISPATCHED_THREADS],
+    /// Each managed Thread's cores, by index: what it declared or its
+    /// manifest entry says, without the cores that are not online
+    pub core_sets: [CoreSet; MAX_DISPATCHED_THREADS],
 }
 
 impl DispatchInit {
-    /// The priority of the Thread whose record is in `slot` (normal for a
-    /// slot beyond the table).
-    pub fn priority(&self, slot: usize) -> Priority {
-        slot.checked_sub(1)
-            .and_then(|index| self.priorities.get(index))
-            .copied()
-            .unwrap_or(Priority::NORMAL)
+    /// The index of the Thread whose record is in `slot` of core `core`'s
+    /// table; `None` for a slot outside that core's records.
+    #[must_use]
+    pub fn index(&self, core: usize, slot: usize) -> Option<usize> {
+        let own = self.cores.get(core)?;
+        let slot_count = usize::try_from(own.slot_count).ok()?;
+        if slot == 0 || slot > slot_count {
+            return None;
+        }
+        usize::try_from(own.first_index)
+            .ok()?
+            .checked_add(slot - 1)
+            .filter(|&index| index < MAX_DISPATCHED_THREADS)
+    }
+
+    /// The priority of the Thread in `slot` of core `core` (normal for a slot
+    /// outside that core's records).
+    #[must_use]
+    pub fn priority(&self, core: usize, slot: usize) -> Priority {
+        self.index(core, slot)
+            .map_or(Priority::NORMAL, |index| self.priorities[index])
+    }
+
+    /// The cores the Thread in `slot` of core `core` may run on (any for a
+    /// slot outside that core's records).
+    #[must_use]
+    pub fn core_set(&self, core: usize, slot: usize) -> CoreSet {
+        self.index(core, slot)
+            .map_or(CoreSet::ANY, |index| self.core_sets[index])
+    }
+
+    /// The dispatcher-table slot of the key to the Thread in `slot` of core
+    /// `core`; `None` for a slot outside that core's records.
+    #[must_use]
+    pub fn thread_key_slot(&self, core: usize, slot: usize) -> Option<u64> {
+        let index = u64::try_from(self.index(core, slot)?).ok()?;
+        self.first_thread_key_slot.checked_add(1 + index)
     }
 }
 
@@ -941,10 +1075,12 @@ impl DriverInit {
                 time: 0,
                 records: 0,
                 slot_count: 0,
+                first_index: 0,
             }; MAX_CPUS],
             stride: 0,
             first_thread_key_slot: 0,
             priorities: [Priority::NORMAL; MAX_DISPATCHED_THREADS],
+            core_sets: [CoreSet::ANY; MAX_DISPATCHED_THREADS],
         },
         name: [0; NAME_BYTES],
         thread_stacks: [StackSpan { bottom: 0, top: 0 }; 1 + MAX_FURTHER_THREADS],
