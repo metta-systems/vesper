@@ -4,7 +4,7 @@
 |---|---|
 | Wire type | `0x04` (core) |
 | Backing | Kernel object carved from an Untyped by `Untyped.Retype` |
-| Operations | Transfer, Merge, Query |
+| Operations | Transfer, Merge, Query, Split |
 
 ## Purpose
 
@@ -19,8 +19,11 @@ Budgets are in nanoseconds. `u64::MAX` (`libobject::time::INFINITE_BUDGET`) is a
 | 0 | Transfer | `x2` destination Time, `x3` amount | `Write` on both Times | — |
 | 1 | Merge | `x2` source Time | `Write` on both Times | — |
 | 2 | Query | — | `Read` | `x1` budget, `x2` zero |
+| 3 | Split | `x2` Untyped, `x3` destination table, `x4` destination slot, `x5` amount, `x6` rights of the new key | `Write` and `Weave` on the Time, `Write` on the Untyped, `Install` on the table | `x1` the new key, `x2` zero |
 
-`Read` is rights bit 0 and `Write` is bit 1. All unused argument registers must be zero.
+`Read` is rights bit 0, `Write` is bit 1 and `Weave` is bit 3 (the bit of `Grant` on other kinds). All unused argument registers must be zero.
+
+A Time belongs to one core. Transfer and Merge act on Times of the calling core. Invoked on a key with `Weave`, they act on that Time's core from any core instead. `Weave` is on the first component's keys to the root Times of the cores (see [Implementation](#implementation)) and on no other key: `Untyped.Retype` never grants it, and Split never puts it on the key it creates.
 
 ### Transfer
 
@@ -39,16 +42,22 @@ Invoked on the destination Time. Moves all of the budget of the source Time name
 
 Returns the remaining budget in `x1`, rounded down to a whole nanosecond; `x2` is zero.
 
+### Split
+
+Invoked on a Time key with `Weave`, from any core. Carves a new Time of the invoked Time's core from the Untyped `x2`, as `Untyped.Retype` does, installs its key in slot `x4` of the table `x3`, and moves `x5` nanoseconds into it from the invoked Time, as Transfer does. Amount 0 leaves the new Time empty; `u64::MAX` makes it infinite and needs an infinite source. The new key has the rights `x6`, which may hold `Read` and `Write` only. `x1` returns the new key.
+
+This is how a Time of another core is made: `Untyped.Retype` makes a Time of the calling core only.
+
 ### Errors
 
 | Error | Cause |
 |---|---|
 | `InsufficientBudget` (36) | A finite source holds less than the amount; `x1` is its remaining budget |
-| `InvalidOperation` | Amount 0, the same Time as both operands, a Time on another core than the caller's, a nonzero unused argument, a finite destination sum reaching `u64::MAX`, or budget taken out of a Time bound to a live Thread |
-| `InsufficientRights` | Missing `Write` on either Time, or `Read` for Query |
-| `TypeMismatch` | A key does not name a Time |
+| `InvalidOperation` | Amount 0 (Transfer), the same Time as both operands, a Time on another core than the one the call acts on, a nonzero unused argument, a finite destination sum reaching `u64::MAX`, budget taken out of a Time bound to a live Thread, or Split rights other than `Read` and `Write` |
+| `InsufficientRights` | Missing `Write` on either Time, `Read` for Query, `Weave` for Split, or a right Split needs on the Untyped or the table |
+| `TypeMismatch` | A key does not name a Time (or, for Split, an Untyped and a KeyTable) |
 
-Every failure leaves both Times unchanged.
+Split also fails as `Untyped.Retype` does for its Untyped and destination slot. Every failure leaves the Times, the table and the Untyped unchanged.
 
 ## Implementation
 
@@ -56,7 +65,7 @@ A Time bound to a Thread by [`Scheduler.ConfigureThread`](scheduler.md#configure
 
 `Untyped.Retype` creates an empty Time on the creating core, carved from the Untyped's memory.
 
-Each online core has a boot Time with an infinite budget. The first component receives the boot core's at `KeySlot::BOOT_TIME` (17).
+Each online core has a root Time with an infinite budget. The first component receives keys to them with `Weave`: the boot core's at `KeySlot::BOOT_TIME` (17), and each other core's next to that core's root Scheduler. The root dispatcher receives them in its `DispatchInit` (`CoreDispatch::time`). A key with `Weave` is never bound to a Thread: [`Scheduler.ConfigureThread`](scheduler.md#configurethread) and a cross-core [`Scheduler.MoveThread`](scheduler.md#movethread) refuse one, and the Threads the first component starts each run on a Time split from their core's root Time.
 
 The nucleus charges the running Thread's bound Time with the counter ticks it executes, including the time it spends in system calls. The charge is kept exactly and converted to nanoseconds, rounded up, only when it is compared with the budget, so the budget is never rounded in the Thread's favour and Query reports the remaining budget rounded down. Time spent handling interrupts is not charged. An infinite budget is never charged.
 

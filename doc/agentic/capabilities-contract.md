@@ -251,6 +251,8 @@ Required semantic checks include:
 
 The operation-to-rights matrix must be finalized under CAPABILITIES-4 (Q-CAPABILITIES-11). The badge is 64 bits (see [Badges](#badges)); do not narrow it silently.
 
+**`WEAVE`** (2026-11-29) is the Time-only meaning of bit `0x08` (`GRANT` on other kinds): authority over its core's Time from any core, as [SCHEDULING-46](scheduling-design.md) sets out. Only bootstrap creates it, on Kickstart's keys to the per-core root Times; `Untyped.Retype` never grants it, no operation passes it on, and it never reaches a key below the root schedulers.
+
 ### Badges
 
 Maintainer decisions of 2026-10-18, implemented.

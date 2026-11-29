@@ -37,7 +37,7 @@ Retype creates `count` objects and installs their capabilities into consecutive 
 | Notification | 0 | A Notification with no pending bits |
 | EventCount | 0 | An EventCount at 0 |
 | WaitSet | 0 | An empty [WaitSet](wait_set.md) |
-| Time | 0 | An empty Time on the creating core: zero budget |
+| Time | 0 | An empty Time on the creating core: zero budget. Its key never gets `Weave`, whatever `x7` asks for; a Time of another core comes from [`Time.Split`](time.md#split) |
 | Thread | 0 | An inert Thread: no AddressSpace or execution state until a [Scheduler](scheduler.md) configures and starts it |
 | Scheduler | 0 | An inert [Scheduler](scheduler.md): not the root, no parent, no Threads, no dispatcher; it has no execution authority until a parent adopts it |
 | AddressSpace | 0 | An inert [AddressSpace](../arch/address_space.md): no KeyTable, translation root or ASID until [`Bind`](../arch/address_space.md#bind), [`PageTable.Map`](../arch/page_table.md#map) and [`ASIDPool.Assign`](../arch/asid_pool.md) |

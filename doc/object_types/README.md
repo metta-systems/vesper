@@ -19,7 +19,7 @@ An object type is one byte. Bit 7 selects the category; bits 6–0 hold the inde
 | Untyped | `0x01` | [untyped.md](core/untyped.md) | Retype |
 | KeyTable | `0x02` | [key_table.md](core/key_table.md) | CopyDerive, Move, Delete |
 | Thread | `0x03` | [thread.md](core/thread.md) | Return, Suspend, Resume, Retire |
-| Time | `0x04` | [time.md](core/time.md) | Transfer, Merge, Query |
+| Time | `0x04` | [time.md](core/time.md) | Transfer, Merge, Query, Split |
 | Scheduler | `0x05` | [scheduler.md](core/scheduler.md) | ShareRegion, ConfigureThread, StartThread, AssignRecord, BindEventCount, BindDispatcher, Dispatch, ConfigureActivation, ArmTimer, Adopt, MoveThread |
 | Invocation | `0x06` | [invocation.md](core/invocation.md) | Call, CallWithKey |
 | Notification | `0x07` | [notification.md](core/notification.md) | Signal, Await, Poll |

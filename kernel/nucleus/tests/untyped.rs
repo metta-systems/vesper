@@ -1550,6 +1550,155 @@ fn time_transfer_query_and_merge_conserve_budget() {
     assert_eq!(fx.query(child), (0, 0));
 }
 
+/// Rights of a root Time's key as Kickstart installs it.
+const ROOT_TIME: Rights = Rights(Rights::READ | Rights::WRITE | Rights::WEAVE);
+
+/// Rights of a plain Time's key.
+const PLAIN_TIME: Rights = Rights(Rights::READ | Rights::WRITE);
+
+/// A `WEAVE` key moves budget between Times of its own core from another
+/// core (the fixture runs on core 0); without `WEAVE` the same call is
+/// refused, as are calls invoked on a plain Time of another core.
+#[test_case]
+fn weave_reaches_the_times_of_its_core_from_any_core() {
+    let mut fx = Fixture::new(FULL);
+    let woven_root = fx.install_time(KeySlot(17), 0, ROOT_TIME, |_| {
+        crate::objects::Time::root(1, 1_000)
+    });
+    let plain_root = fx.install_time(KeySlot(41), 2, PLAIN_TIME, |_| {
+        crate::objects::Time::root(1, 1_000)
+    });
+    let child = fx.install_time(KeySlot(40), 1, PLAIN_TIME, |_| {
+        crate::objects::Time::empty(1)
+    });
+    let call = |fx: &mut Fixture, key: RawKey, op: TimeOp, other: RawKey, amount: u64| {
+        fx.invoke_time(key, op as u64, &[other.to_wire(), amount, 0, 0, 0, 0])
+    };
+
+    // Without `WEAVE`, core 1's Times are out of reach of core 0.
+    assert!(matches!(
+        call(&mut fx, plain_root, TimeOp::Transfer, child, 400),
+        Err(CapError::InvalidOperation)
+    ));
+    assert!(matches!(
+        call(&mut fx, child, TimeOp::Merge, plain_root, 0),
+        Err(CapError::InvalidOperation)
+    ));
+    assert_eq!(fx.query(plain_root), (1_000, 0));
+    assert_eq!(fx.query(child), (0, 0));
+
+    // With it, Transfer out of the root and Merge into it work as on core 1.
+    call(&mut fx, woven_root, TimeOp::Transfer, child, 400)
+        .unwrap_or_else(|e| panic!("woven transfer failed: {:?}", e.code()));
+    assert_eq!(fx.query(woven_root), (600, 0));
+    assert_eq!(fx.query(child), (400, 0));
+    call(&mut fx, woven_root, TimeOp::Merge, child, 0)
+        .unwrap_or_else(|e| panic!("woven merge failed: {:?}", e.code()));
+    assert_eq!(fx.query(woven_root), (1_000, 0));
+    assert_eq!(fx.query(child), (0, 0));
+
+    // `WEAVE` reaches only its own core's Times: a core-0 Time is refused.
+    let local = fx.install_time(KeySlot(42), 3, PLAIN_TIME, |_| {
+        crate::objects::Time::empty(0)
+    });
+    assert!(matches!(
+        call(&mut fx, woven_root, TimeOp::Transfer, local, 1),
+        Err(CapError::InvalidOperation)
+    ));
+    assert_eq!(fx.query(woven_root), (1_000, 0));
+}
+
+/// Every rejected Split leaves the source Time, the table and the Untyped as
+/// they were: the refusals all come before the carve.
+#[test_case]
+fn time_split_failures_change_nothing() {
+    let mut fx = Fixture::new(FULL);
+    let root = fx.install_time(KeySlot(17), 0, ROOT_TIME, |_| {
+        crate::objects::Time::root(1, 100)
+    });
+    let plain = fx.install_time(KeySlot(41), 1, PLAIN_TIME, |_| {
+        crate::objects::Time::root(1, 100)
+    });
+    let unwritable = fx.install_time(KeySlot(42), 2, Rights(Rights::READ | Rights::WEAVE), |_| {
+        crate::objects::Time::root(1, 100)
+    });
+    let ram = fx.install(KeySlot(30), ram_untyped(24));
+    let device = fx.install(KeySlot(31), device_untyped(24));
+    let before = fx.len();
+    let table = fx.self_key.to_wire();
+    let split = |fx: &mut Fixture, key: RawKey, args: [u64; 6]| {
+        fx.invoke_time(key, TimeOp::Split as u64, &args)
+    };
+    let plain_rights = u64::from(PLAIN_TIME.bits());
+
+    // `WEAVE` and `WRITE` on the invoked key.
+    assert!(matches!(
+        split(
+            &mut fx,
+            plain,
+            [ram.to_wire(), table, 50, 10, plain_rights, 0]
+        ),
+        Err(CapError::InsufficientRights)
+    ));
+    assert!(matches!(
+        split(
+            &mut fx,
+            unwritable,
+            [ram.to_wire(), table, 50, 10, plain_rights, 0]
+        ),
+        Err(CapError::InsufficientRights)
+    ));
+    // The new key gets `READ` and `WRITE` at most; `x7` is reserved.
+    for rights in [Rights::WEAVE, Rights::EXECUTE, Rights::READ | Rights::WEAVE] {
+        assert!(matches!(
+            split(
+                &mut fx,
+                root,
+                [ram.to_wire(), table, 50, 10, u64::from(rights), 0]
+            ),
+            Err(CapError::InvalidOperation)
+        ));
+    }
+    assert!(matches!(
+        split(
+            &mut fx,
+            root,
+            [ram.to_wire(), table, 50, 10, plain_rights, 1]
+        ),
+        Err(CapError::InvalidOperation)
+    ));
+    // More than the finite source holds.
+    assert!(matches!(
+        split(
+            &mut fx,
+            root,
+            [ram.to_wire(), table, 50, 101, plain_rights, 0]
+        ),
+        Err(CapError::InsufficientBudget { remaining: 100 })
+    ));
+    // A device Untyped, and an occupied destination slot.
+    assert!(matches!(
+        split(
+            &mut fx,
+            root,
+            [device.to_wire(), table, 50, 10, plain_rights, 0]
+        ),
+        Err(CapError::InvalidObjectType(ObjectType::TIME))
+    ));
+    assert!(
+        split(
+            &mut fx,
+            root,
+            [ram.to_wire(), table, 41, 10, plain_rights, 0]
+        )
+        .is_err(),
+        "an occupied slot is refused"
+    );
+
+    assert_eq!(fx.query(root), (100, 0));
+    assert_eq!(fx.len(), before);
+}
+
 /// Every rejected Transfer leaves both Times unchanged.
 #[test_case]
 fn time_transfer_failures_change_nothing() {

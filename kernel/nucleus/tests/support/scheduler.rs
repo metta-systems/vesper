@@ -81,9 +81,17 @@ fn setup(
         thread: install(nucleus, 21, KeyEntry::new_thread(thread_id, rights, 0)),
         thread_id,
         address_space: install(nucleus, 22, KeyEntry::new_carved(fixture_as, rights, 0)),
-        time: install(nucleus, 23, KeyEntry::new_carved(time_id, rights, 0)),
+        // A Thread's own Time is a plain one: `WEAVE` is a root Time's.
+        time: install(
+            nucleus,
+            23,
+            KeyEntry::new_carved(time_id, Rights(rights.bits() & !Rights::WEAVE), 0),
+        ),
     }
 }
+
+/// Rights of a plain Time's key: everything a Time has but `WEAVE`.
+const PLAIN_TIME: Rights = Rights(Rights::READ | Rights::WRITE);
 
 fn configure(
     nucleus: &mut Nucleus<ArchObjectsImpl>,
@@ -193,7 +201,7 @@ fn configure_binds_a_time_of_the_schedulers_core() {
             time: install(
                 nucleus,
                 24,
-                KeyEntry::new_carved(core_one_time, Rights::all(), 0),
+                KeyEntry::new_carved(core_one_time, PLAIN_TIME, 0),
             ),
             ..keys
         };
@@ -295,7 +303,7 @@ fn a_bound_time_is_its_threads_own() {
         let root = install_root_time(nucleus, 24);
         let spare = {
             let id = test_arena::carve(Time::empty(0)).expect("arena exhausted");
-            install(nucleus, 25, KeyEntry::new_carved(id, Rights::all(), 0))
+            install(nucleus, 25, KeyEntry::new_carved(id, PLAIN_TIME, 0))
         };
         // Give the Thread's Time a budget, then bind it.
         time_op(
@@ -663,7 +671,7 @@ fn the_record_reports_the_core_a_running_thread_runs_on() {
             time: install(
                 nucleus,
                 24,
-                KeyEntry::new_carved(core_three_time, Rights::all(), 0),
+                KeyEntry::new_carved(core_three_time, PLAIN_TIME, 0),
             ),
             ..keys
         };
@@ -931,7 +939,7 @@ fn a_reused_slot_starts_a_fresh_record_for_the_new_thread() {
             time: install(
                 nucleus,
                 41,
-                KeyEntry::new_carved(second_time, Rights::all(), 0),
+                KeyEntry::new_carved(second_time, PLAIN_TIME, 0),
             ),
             ..keys
         };
@@ -1374,7 +1382,7 @@ fn cross_core_move_fixture(
     let remote_time_key = install(
         nucleus,
         34,
-        KeyEntry::new_carved(remote_time, Rights::all(), 0),
+        KeyEntry::new_carved(remote_time, PLAIN_TIME, 0),
     );
     (keys, remote_key, remote, remote_time_key, remote_time)
 }
@@ -1408,11 +1416,7 @@ fn a_thread_moves_to_another_cores_scheduler_onto_a_time_of_that_core() {
         let root_key = keys.scheduler;
         let own_time = nucleus.thread(keys.thread_id).unwrap().time.unwrap();
         let local_time = test_arena::carve(Time::root(0, 1_000_000)).expect("arena exhausted");
-        let local_time_key = install(
-            nucleus,
-            35,
-            KeyEntry::new_carved(local_time, Rights::all(), 0),
-        );
+        let local_time_key = install(nucleus, 35, KeyEntry::new_carved(local_time, PLAIN_TIME, 0));
         // Refused: a Time of this core, invoked on the destination, no Time.
         for (invoked, time) in [
             (root_key, local_time_key.to_wire()),
@@ -1521,6 +1525,64 @@ fn a_waiting_thread_moved_to_another_core_has_its_timeout_counted_there() {
         assert_ne!(sent & core_record::IPI_TIMER, 0);
         // Leave nothing pending for the tests after.
         nucleus.cancel_thread_pending(keys.thread_id).expect_ok();
+    });
+}
+
+/// A root Time's key (it carries `WEAVE`) is never bound to a Thread: not by
+/// ConfigureThread, and not by a cross-core MoveThread (SCHEDULING-46).
+#[test_case]
+fn a_root_times_key_is_never_bound_to_a_thread() {
+    with_nucleus(|nucleus, _table, _second, fixture_as, _second_as| {
+        let (mut keys, remote_key, remote, _remote_time_key, _remote_time) =
+            cross_core_move_fixture(nucleus, fixture_as);
+        // A cross-core move takes a Time of the destination core in `x5`:
+        // core 1's root Time, with `WEAVE`, is refused.
+        let core_one_root = test_arena::carve(Time::root(1, libobject::time::INFINITE_BUDGET))
+            .expect("arena exhausted");
+        let core_one_root_key = install(
+            nucleus,
+            36,
+            KeyEntry::new_carved(core_one_root, Rights::all(), 0),
+        );
+        assert!(matches!(
+            move_to_core_call(
+                nucleus,
+                keys.scheduler,
+                keys.thread,
+                remote_key,
+                core_one_root_key.to_wire(),
+            ),
+            Err(CapError::InvalidOperation)
+        ));
+        assert_ne!(
+            nucleus.thread(keys.thread_id).unwrap().scheduler,
+            Some(remote)
+        );
+        assert_eq!(time_object(core_one_root).bound_thread(), None);
+
+        // ConfigureThread on a fresh Thread: refused with the boot core's root
+        // Time's key, accepted with a plain one.
+        let address_space = nucleus.thread(keys.thread_id).unwrap().address_space;
+        let thread_id = nucleus.create_thread(address_space).expect("a Thread");
+        // As Retype makes it: inert, so only the Time key decides.
+        nucleus.thread_mut(thread_id).unwrap().context = ExecutionContext::Inactive;
+        keys.thread = install(
+            nucleus,
+            37,
+            KeyEntry::new_thread(thread_id, Rights::all(), 0),
+        );
+        keys.thread_id = thread_id;
+        keys.time = install_root_time(nucleus, 38);
+        assert!(matches!(
+            configure(nucleus, &keys, ENTRY, STACK),
+            Err(CapError::InvalidOperation)
+        ));
+        assert!(nucleus.thread(thread_id).unwrap().time.is_none());
+        keys.time = {
+            let id = test_arena::carve(Time::empty(0)).expect("arena exhausted");
+            install(nucleus, 39, KeyEntry::new_carved(id, PLAIN_TIME, 0))
+        };
+        configure(nucleus, &keys, ENTRY, STACK).expect_ok();
     });
 }
 

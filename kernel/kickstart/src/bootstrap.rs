@@ -61,6 +61,11 @@ const BOOT_UNTYPED_SIZE_BITS: u8 = 27;
 /// decreases, so nothing needs to replenish it.
 pub const BOOT_TIME_BUDGET_NS: Budget = INFINITE_BUDGET;
 
+/// Rights of Kickstart's keys to the per-core root Times: the only keys that
+/// carry `WEAVE`, the authority to weave Times of that core from any core
+/// (SCHEDULING-46).
+const ROOT_TIME_RIGHTS: Rights = Rights(Rights::READ | Rights::WRITE | Rights::WEAVE);
+
 /// Boot-table slot of the boot Time of the core with logical index `i`
 /// other than the boot core's (`KeySlot::BOOT_TIME`): `SECONDARY_TIME_SLOT + i`,
 /// at the top of the boot table, clear of the slots the builders take.
@@ -459,7 +464,7 @@ pub fn bootstrap_nucleus() -> BootState {
     let boot_time_key = boot_table
         .insert(
             KeySlot::BOOT_TIME,
-            KeyEntry::new_carved(boot_time_id, Rights::all(), 0),
+            KeyEntry::new_carved(boot_time_id, ROOT_TIME_RIGHTS, 0),
             BOOT_TABLE_GUARD,
         )
         .unwrap_or_else(|failure| panic!("boot Time install failed: {:?}", failure.error.code()));
@@ -489,7 +494,7 @@ pub fn bootstrap_nucleus() -> BootState {
         let time = boot_table
             .insert(
                 KeySlot(SECONDARY_TIME_SLOT + index),
-                KeyEntry::new_carved(time, Rights::all(), 0),
+                KeyEntry::new_carved(time, ROOT_TIME_RIGHTS, 0),
                 BOOT_TABLE_GUARD,
             )
             .unwrap_or_else(|failure| {

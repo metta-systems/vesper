@@ -84,7 +84,7 @@ Its dispatcher runs under privileged scheduling authority, needs no Time and is 
 2026-10-18. The parent's dispatcher dispatches a child's dispatcher with a limit, which is the child's execution grant; the child's own `Dispatch` limits are clamped to the grant that is left, and the nucleus stops the running Thread and activates the parent when the grant ends or the child yields or is exhausted. `Adopt` (on the parent, `WRITE`) sets a Scheduler's parent once and only for a fresh Scheduler: no parent, not the root, no children, Threads or dispatcher. A child dispatcher's exhaustion is ordinary exhaustion, with a `DISPATCHER` flag in the Thread record. When a child's dispatcher faults or is retired the nucleus suspends the child's Threads and activates the parent with `SCHED_DOMAIN_FAILED` (`1 << 8`). A child's activation with a live grant (its dispatcher is the Thread the parent dispatched) completes the dispatcher's parked `Dispatch` and runs it at once; without one it makes the child dispatcher an ordinary runnable Thread of the parent, activating the parent only as the parent's mask allows. A Thread moves between a Scheduler and its direct child with `MoveThread` (the old record slot reads `Donated`); the tree is at most 4 levels deep; every Scheduler operation works on a non-root Scheduler for a holder with `WRITE`. The details are in P-SCHEDULING-9 ([scheduling-completed.md](scheduling-completed.md)). A child's dispatcher is an ordinary Thread running on an ordinary Time that its parent Transferred in; the nucleus never replenishes it. When it is exhausted the dispatcher is ineligible and the parent receives an event, distinct from an ordinary Thread's exhaustion, and may Transfer more, leave the child suspended, replace the dispatcher or revoke the child. An already issued execution grant is unaffected; when a new decision is needed and the dispatcher cannot run, control returns to the nearest eligible ancestor. Funding the dispatcher and the workload from separate Times is a userspace convention, not a kernel distinction. A domain's consumption is bounded because a child holds only budget its parent Transferred, which it can subdivide further.
 #### SCHEDULING-19: a Time belongs to one core
 
-A Time belongs to one core; Transfer, Merge and dispatch reject a Time of another core than the calling core's.
+A Time belongs to one core; Transfer, Merge and dispatch reject a Time of another core than the calling core's. A `WEAVE` key reaches its core's Times from any core (SCHEDULING-46).
 #### SCHEDULING-20: no minting
 
 Retype creates an empty Time. Positive budget comes only from Transfer out of a Time that holds it; the root budget is the boot Time described below.
@@ -103,7 +103,7 @@ Budgets are `u64` nanoseconds on the wire and inside the nucleus; `u64::MAX` is 
 `Untyped.Retype` creates a Time with `size_bits` reserved zero, carved from the invoking Untyped like every Retype-created object (see [allocation](capabilities-contract.md#allocation-and-representation)). A new Time belongs to the creating core and is empty.
 #### SCHEDULING-23: the root budget
 
-Kickstart carves one Time on core 0 from the boot Untyped and installs it at `KeySlot::BOOT_TIME` (17). Its budget is infinite, so the root scheduler has an unlimited allowance to give out. There is no finite boot-budget build.
+Kickstart carves one root Time per online core from the boot Untyped (SMP-7): the boot core's at `KeySlot::BOOT_TIME` (17), each other core's at `SECONDARY_TIME_SLOT + i` of the boot table. Each budget is infinite, so each core's root scheduler has an unlimited allowance to give out, and Kickstart's keys to them carry `WEAVE` (SCHEDULING-46). There is no finite boot-budget build.
 #### SCHEDULING-24: Transfer
 
 Op `0`. Invoked on the source Time: `x2` destination Time key, `x3` amount, `x4..x7` zero. Both capabilities need `WRITE`. A finite source loses the amount; an infinite source stays infinite. An amount of `u64::MAX` makes the destination infinite and is only allowed from an infinite source. An infinite destination stays infinite. Errors: `InvalidOperation` for a zero amount, a nonzero reserved word, the same Time as both operands, Times of different cores, or a finite destination sum reaching `u64::MAX`; `INSUFFICIENT_BUDGET` (with the source's remaining budget) when a finite source holds less than the amount. Every failure leaves both Times unchanged. Success returns zeros.
@@ -113,6 +113,16 @@ Op `1`. Invoked on the destination Time: `x2` source Time key, `x3..x7` zero. Bo
 #### SCHEDULING-26: Query
 
 Op `2`. No arguments; `READ`. Returns `x1` the remaining budget and `x2` zero.
+#### SCHEDULING-46: weaving Times of a core
+
+2026-11-29. A Time key may carry `WEAVE` (bit `0x08`, [capabilities contract](capabilities-contract.md#authorization)), a Time-only right that is the authority over its core's Time from any core. `Untyped.Retype` never grants it; only Kickstart's keys to the per-core root Times carry it, Kickstart grants them to the root dispatcher, and no key below the root schedulers ever carries it: an operation can only drop it, and nothing passes it on. With `WEAVE` on a Time of core k, from any core:
+
+- **Split** (a new Time operation, invoked on the `WEAVE` key) carves a new Time of core k from an Untyped into a destination table and slot, funded with an amount from the `WEAVE` Time; the new key never carries `WEAVE`. This is how a Time of core k is made from another core.
+- **Transfer** out of the `WEAVE` Time into a Time of core k, and **Merge** into the `WEAVE` Time from a Time of core k, work as on core k.
+
+Without `WEAVE`, SCHEDULING-19 holds unchanged, and dispatch always runs on the calling core. A `WEAVE` key is never bound to a Thread: `ConfigureThread` and a cross-core `MoveThread`'s Time refuse one. No budget crosses cores (SMP-10).
+
+Split is Time op `3`: `x2` the Untyped, `x3` the destination table, `x4` the destination slot, `x5` the amount (0 leaves the new Time empty, `u64::MAX` makes it infinite and needs an infinite source), `x6` the new key's rights (`READ` and `WRITE` only), `x7` zero. It needs `WRITE` and `WEAVE` on the invoked Time, `WRITE` on the Untyped and `INSTALL` on the table, returns the new key in `x1` as Retype does, and changes nothing on failure. `Untyped.Retype` drops `WEAVE` from the rights a Time's key asks for.
 
 Implementation status: Time objects, the operations and the boot Time follow this schema.
 

@@ -134,6 +134,25 @@ enum Carve {
     AddressSpace { fp_simd: bool },
 }
 
+/// The input registers a carve's errors name: Retype's own, or those of an
+/// operation that carves through it (`Time.Split`).
+#[derive(Clone, Copy)]
+struct Operands {
+    /// The Untyped key; `None` for the invoked key itself
+    untyped: Option<u8>,
+    /// The destination-table key
+    table: u8,
+    /// The destination slot
+    slot: u8,
+}
+
+/// Retype's registers: the invoked Untyped, `x5` table, `x6` slot.
+const RETYPE_OPERANDS: Operands = Operands {
+    untyped: None,
+    table: 5,
+    slot: 6,
+};
+
 /// `Retype` `0`: carve `count` objects of one kind from the Untyped's unused
 /// watermark range and install capabilities into consecutive destination slots.
 fn retype<A: ArchObjects>(
@@ -142,6 +161,72 @@ fn retype<A: ArchObjects>(
     untyped_key: RawKey,
     args: &[u64; 6],
     nucleus: &mut Nucleus<A>,
+) -> Result<(u64, u64), CapError> {
+    retype_with::<A>(
+        access,
+        caller,
+        untyped_key,
+        args,
+        nucleus,
+        None,
+        RETYPE_OPERANDS,
+    )
+}
+
+/// `Time.Split`'s carve: one Time, `time` as it is (its core and its budget),
+/// from the Untyped at `untyped_key` into `dst_slot` of the table at
+/// `dst_table_key`, its key with `rights`. Errors name Split's registers
+/// (`x2` Untyped, `x3` table, `x4` slot); success prints no Retype trace, and
+/// returns the new key in the destination table.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Split's own operands, as Retype's wrapper takes them"
+)]
+pub(crate) fn carve_time<A: ArchObjects>(
+    access: &Access,
+    caller: CallerTable,
+    untyped_key: RawKey,
+    dst_table_key: RawKey,
+    dst_slot: u64,
+    rights: Rights,
+    time: Time,
+    nucleus: &mut Nucleus<A>,
+) -> Result<RawKey, CapError> {
+    let args = [
+        u64::from(ObjectType::TIME.as_u8()),
+        0,
+        1,
+        dst_table_key.to_wire(),
+        dst_slot,
+        u64::from(rights.bits()),
+    ];
+    let operands = Operands {
+        untyped: Some(2),
+        table: 3,
+        slot: 4,
+    };
+    retype_with::<A>(
+        access,
+        caller,
+        untyped_key,
+        &args,
+        nucleus,
+        Some(time),
+        operands,
+    )
+    .map(|(key, _)| RawKey::from_wire(key))
+}
+
+/// [`retype`] with the Time to carve preset (`None`: an empty Time of the
+/// calling core) and the registers its errors name.
+fn retype_with<A: ArchObjects>(
+    access: &Access,
+    caller: CallerTable,
+    untyped_key: RawKey,
+    args: &[u64; 6],
+    nucleus: &mut Nucleus<A>,
+    preset_time: Option<Time>,
+    operands: Operands,
 ) -> Result<(u64, u64), CapError> {
     let kind = ObjectType::from(
         u8::try_from(args[0])
@@ -206,6 +291,13 @@ fn retype<A: ArchObjects>(
             .ok_or(CapError::InvalidOperation)?,
     );
     let requested = Rights::from_wire(args[5])?;
+    // Retype never grants `WEAVE` (SCHEDULING-46): only bootstrap's keys to
+    // the per-core root Times carry it.
+    let requested = if kind == ObjectType::TIME {
+        Rights(requested.bits() & !Rights::WEAVE)
+    } else {
+        requested
+    };
 
     // Kind allowlist and per-kind sizing: only KeyTable bookkeeping storage,
     // raw Frame regions, and PageTable translation storage are creatable from
@@ -305,7 +397,13 @@ fn retype<A: ArchObjects>(
     // through the caller's own table, copying out the values needed later.
     let (untyped, dst_cap) = {
         let caller_table = access.resolve_caller_table(caller)?;
-        let untyped = caller_table.lookup(untyped_key, caller.guard)?;
+        let untyped =
+            caller_table
+                .lookup(untyped_key, caller.guard)
+                .map_err(|error| match operands.untyped {
+                    Some(operand) => error.with_key_operand(operand),
+                    None => error,
+                })?;
         if untyped.object_type() != ObjectType::UNTYPED {
             return Err(CapError::TypeMismatch {
                 expected: ObjectType::UNTYPED,
@@ -326,7 +424,8 @@ fn retype<A: ArchObjects>(
         {
             return Err(CapError::InvalidObjectType(kind));
         }
-        let dst_cap = resolve_table_cap(&caller_table, dst_table_key, caller.guard, 5)?;
+        let dst_cap =
+            resolve_table_cap(&caller_table, dst_table_key, caller.guard, operands.table)?;
         if !dst_cap.rights.has(Rights::INSTALL) {
             return Err(CapError::InsufficientRights);
         }
@@ -500,7 +599,7 @@ fn retype<A: ArchObjects>(
             ),
             Carve::Time => KeyEntry::new_carved(
                 // SAFETY: as for `carve_object`.
-                unsafe { carve_object(paddr, Time::empty(core)) },
+                unsafe { carve_object(paddr, preset_time.unwrap_or(Time::empty(core))) },
                 requested,
                 0,
             ),
@@ -557,7 +656,7 @@ fn retype<A: ArchObjects>(
                 for key in installed[..installed_count].iter().rev() {
                     drop(dst_table.remove(*key, dst_cap.guard));
                 }
-                return Err(failure.error.with_key_operand(6));
+                return Err(failure.error.with_key_operand(operands.slot));
             }
         }
     }
@@ -587,7 +686,9 @@ fn retype<A: ArchObjects>(
         Carve::AddressSpace { .. } => "AddressSpace",
         Carve::Untyped { .. } => "Untyped",
     };
-    semi::println!("✅ Untyped::Retype({kind_name}, count {count})");
+    if preset_time.is_none() {
+        semi::println!("✅ Untyped::Retype({kind_name}, count {count})");
+    }
 
     Ok((first_key.ok_or(CapError::InvalidOperation)?.to_wire(), 0))
 }
