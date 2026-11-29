@@ -11,17 +11,22 @@
 //! instance 1 once, so they answer 1, 2 and 1. An instance refuses a
 //! reference into the other instance's area. Then it reports on the key
 //! every-test installed. Any failure panics, which ends the QEMU run.
+//!
+//! It runs pinned to core 3 (`entry_cores!`), and its exporters to cores of
+//! their own (`cores` in every-test's manifest), so its calls cross cores.
 
 use {
     driver_protocol::report_key,
     echo::echo_v1::Exception,
     echo_client::echo_v1::{Bindings, Client, Error},
-    libdevice_driver::driver_init,
+    libdevice_driver::{CoreSet, driver_init, entry_cores},
     libobject::{NotificationKey, RawKey},
     libuser::semihosting as semi,
 };
 
 libuser::entry!(main);
+
+entry_cores!(CoreSet::of(&[3]));
 
 fn main(init_va: u64) -> ! {
     // SAFETY: Kickstart passes the init page's address in x0.

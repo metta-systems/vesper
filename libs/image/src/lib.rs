@@ -281,6 +281,10 @@ pub struct DriverImage {
     /// The priority level the root dispatcher gives the Thread at the
     /// component's entry (`libdevice_driver::Priority`)
     pub priority: u8,
+    /// The cores the Thread at the component's entry may run on, as a
+    /// `libdevice_driver::CoreSet` mask (0: any): its manifest entry's
+    /// `cores` if it names them, its `entry_cores!` otherwise
+    pub cores: u64,
     /// The further Threads each instance runs besides the one at the
     /// component's entry
     pub threads: &'static [ThreadImage],
@@ -294,6 +298,10 @@ pub struct ThreadImage {
     /// The priority level the root dispatcher gives it
     /// (`libdevice_driver::Priority`)
     pub priority: u8,
+    /// The cores it may run on, as a `libdevice_driver::CoreSet` mask (0:
+    /// any): its manifest entry's `cores` if it names them, what
+    /// `driver_threads!` declares otherwise
+    pub cores: u64,
 }
 
 impl DriverImage {

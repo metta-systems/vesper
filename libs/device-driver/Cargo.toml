@@ -43,5 +43,9 @@ required-features = ["host-tests"]
 name = "pins"
 required-features = ["host-tests"]
 
+[[test]]
+name = "cores"
+required-features = ["host-tests"]
+
 [lints]
 workspace = true

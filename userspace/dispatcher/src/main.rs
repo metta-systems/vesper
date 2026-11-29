@@ -8,9 +8,10 @@
 //! It has one Thread per online core, each dispatching its own core's root
 //! Scheduler from that core's queues (its own [`root_dispatcher::Rounds`]).
 //! Kickstart shares each Scheduler's record table with it and hands it a key
-//! to every managed Thread and each one's priority (see
-//! `DriverInit::dispatch`); these are all the boot core's Threads, so the
-//! other cores' Threads wait with nothing dispatched. The policy is fixed priority with round-robin
+//! to every managed Thread, each one's priority and cores (see
+//! `DriverInit::dispatch`): a Thread pinned to a core is that core's, every
+//! other one the boot core's, so a core with no Thread pinned to it waits with
+//! nothing dispatched. The policy is fixed priority with round-robin
 //! within a level ([`root_dispatcher::Rounds`]): take the next Thread of the
 //! highest level whose record says it can run and dispatch it for one slice.
 //! A runnable Thread runs before every Thread of a lower level (normal,
@@ -74,13 +75,17 @@ mod dispatcher {
             // lies inside it; records are read only through atomics.
             unsafe { ThreadRecord::at((records as *const u8).add(slot * stride)) }
         };
+        let index = usize::try_from(core).unwrap_or(usize::MAX);
         let thread_key = |slot: usize| {
             local_key(
                 init.table,
-                u32::try_from(dispatch.first_thread_key_slot).unwrap_or(u32::MAX)
-                    + u32::try_from(slot).unwrap_or(u32::MAX),
+                dispatch
+                    .thread_key_slot(index, slot)
+                    .and_then(|key_slot| u32::try_from(key_slot).ok())
+                    .unwrap_or(u32::MAX),
             )
         };
+        let priority = |slot: usize| dispatch.priority(index, slot).0;
 
         scheduler
             .configure_activation(activation_mask::ALL)
@@ -93,7 +98,7 @@ mod dispatcher {
                 let snapshot = record(slot).try_snapshot(SNAPSHOT_RETRIES)?;
                 (snapshot.thread_state() == Some(ThreadState::Runnable)
                     && !snapshot.awaits_budget())
-                .then_some((dispatch.priority(slot).0, snapshot.generation))
+                .then_some((priority(slot), snapshot.generation))
             });
             let Some((slot, generation)) = chosen else {
                 // Nothing can run: wait for an event with nothing dispatched.
@@ -112,12 +117,7 @@ mod dispatcher {
                             snapshot.stop_reason(),
                             Some(StopReason::Blocked | StopReason::Exited | StopReason::Faulted)
                         );
-                        rounds.ran(
-                            slot,
-                            dispatch.priority(slot).0,
-                            snapshot.run_time_ns,
-                            blocked,
-                        );
+                        rounds.ran(slot, priority(slot), snapshot.run_time_ns, blocked);
                     }
                 }
                 // The Thread changed between the read and the call (look

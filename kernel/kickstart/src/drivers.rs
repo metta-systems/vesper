@@ -90,15 +90,15 @@ use {
     },
     libcpu::smp::MAX_CPUS,
     libdevice_driver::{
-        CoreDispatch, DATA_WINDOW_VA, DEVICE_TREE_VA, DEVICE_WINDOW_VA, DeviceBlock, DevicePage,
-        DispatchInit, DriverInit, ExportedArea, FAULT_HANDLER_EXPORT, FB_WINDOW_SPANS, INIT_PAGES,
-        INIT_VA, Interrupt, LAYOUT_BADGE, MAX_AREAS, MAX_DEVICE_PAGES, MAX_DEVICE_TREE_BYTES,
-        MAX_DISPATCHED_THREADS, MAX_FURTHER_THREADS, MAX_IMPORTS, MAX_INTERRUPTS, MAX_PCI_CHILDREN,
-        MAX_PINS, MAX_REGIONS, MAX_RESETS, MAX_RESOURCES, MAX_VIDEO_BLOCKS, MAX_WINDOW_BLOCKS,
-        MSI_CONTROLLER, MSI_OWN, MapWindow, NO_BUS_ADDRESS, NO_PULL, NODE_PATH_BYTES, NONE_INDEX,
-        PAGE_FRAME, PAGE_UNTYPED, PCI_SPACE_IO, PCI_SPACE_MEMORY32, PCI_SPACE_MEMORY64, PciChild,
-        PciHost, PciWindow, PinSet, PinSetting, Priority, RESET_NAME_BYTES, Region, Reset,
-        ResourceRecord, STACK_REGION, StackSpan,
+        CoreDispatch, CoreSet, DATA_WINDOW_VA, DEVICE_TREE_VA, DEVICE_WINDOW_VA, DeviceBlock,
+        DevicePage, DispatchInit, DriverInit, ExportedArea, FAULT_HANDLER_EXPORT, FB_WINDOW_SPANS,
+        INIT_PAGES, INIT_VA, Interrupt, LAYOUT_BADGE, MAX_AREAS, MAX_DEVICE_PAGES,
+        MAX_DEVICE_TREE_BYTES, MAX_DISPATCHED_THREADS, MAX_FURTHER_THREADS, MAX_IMPORTS,
+        MAX_INTERRUPTS, MAX_PCI_CHILDREN, MAX_PINS, MAX_REGIONS, MAX_RESETS, MAX_RESOURCES,
+        MAX_VIDEO_BLOCKS, MAX_WINDOW_BLOCKS, MSI_CONTROLLER, MSI_OWN, MapWindow, NO_BUS_ADDRESS,
+        NO_PULL, NODE_PATH_BYTES, NONE_INDEX, PAGE_FRAME, PAGE_UNTYPED, PCI_SPACE_IO,
+        PCI_SPACE_MEMORY32, PCI_SPACE_MEMORY64, PciChild, PciHost, PciWindow, PinSet, PinSetting,
+        Priority, RESET_NAME_BYTES, Region, Reset, ResourceRecord, STACK_REGION, StackSpan,
     },
     libdevicetree::{
         DevTreeIndex, Node, brcm_dma_channel_mask, brcm_pins, dma_address, find_compatible,
@@ -1064,11 +1064,43 @@ const _: () = assert!(MAX_CPUS as u64 * CORE_RECORD_SPAN <= 1 << 21);
 /// boot Thread, checked as they start.
 const MAX_MANAGED_THREADS: usize = MAX_DISPATCHED_THREADS;
 
-/// A Thread the root dispatcher dispatches, and its priority.
+/// A Thread the root dispatcher dispatches, its priority, the core it starts
+/// on and the cores it may run on.
 #[derive(Clone, Copy)]
 struct ManagedThread {
     thread: RawKey,
     priority: Priority,
+    core: usize,
+    cores: CoreSet,
+}
+
+/// The online cores, a mask by logical index: those with a root Scheduler.
+fn online_mask(keys: &BootKeys) -> u64 {
+    keys.core_roots
+        .iter()
+        .enumerate()
+        .filter(|(_, root)| root.is_some())
+        .fold(0, |mask, (core, _)| mask | (1 << core))
+}
+
+/// Where a Thread whose cores are `cores` (a `CoreSet` mask) starts, and its
+/// set as the dispatchers get it: the cores of `cores` that are online
+/// (SMP-34), and the lowest of them (SMP-35); the boot core for an unpinned
+/// Thread or one whose cores are all offline.
+fn placement(cores: u64, online: u64, boot_core: usize) -> (usize, CoreSet) {
+    let set = CoreSet::from_mask(cores).within(online);
+    (set.lowest().unwrap_or(boot_core), set)
+}
+
+/// Log the cores a Thread of `name` names but cannot run on: beyond the
+/// system's limit, or not online.
+fn log_dropped_cores(name: &str, cores: u64, online: u64) {
+    let dropped = cores & !CoreSet::from_mask(cores).within(online).mask();
+    if dropped != 0 {
+        crate::early_println!(
+            "🥾 {name}: cores {dropped:#x} are not online, left out of its set {cores:#x}"
+        );
+    }
 }
 
 /// Slot of the dispatcher's table where the key of the Thread whose record is
@@ -1117,14 +1149,14 @@ fn core_records_va(core: usize) -> u64 {
 /// boot Time with the core's logical index in `x0` (the first Thread gets the
 /// boot core's).
 ///
-/// Each Scheduler's record table is shared first: for the boot core's,
-/// records for `managed` in slots 1 up, in Frames mapped read-only in the
-/// dispatcher's `AddressSpace`; another core's has only its own record for
-/// now, since every managed Thread is the boot core's. The dispatcher
-/// receives the Schedulers, one key to each managed Thread and each one's
-/// priority, and where all of that is (`DriverInit::dispatch`). Binding
-/// starts each Thread on its core and takes the managed Threads off the
-/// kernel's queue.
+/// Each Scheduler's record table is shared first, in Frames mapped read-only
+/// in the dispatcher's `AddressSpace`: its records for the `managed` Threads
+/// that start on its core (SMP-35), in slots 1 up. Every managed Thread has
+/// an index among all of them, core by core. The dispatcher receives the
+/// Schedulers and root Times, one key to each managed Thread, each one's
+/// priority and cores, and where all of that is (`DriverInit::dispatch`).
+/// Binding starts each dispatcher Thread on its core and takes the managed
+/// Threads off the kernel's queue.
 fn bind_root_dispatcher(
     builder: &Builder<'_>,
     keys: &BootKeys,
@@ -1132,8 +1164,6 @@ fn bind_root_dispatcher(
     dispatcher: &mut Prepared<'_>,
     managed: &[Option<ManagedThread>],
 ) {
-    let root_scheduler = SchedulerKey::from_key(keys.root_scheduler);
-    let slot_count = u32::try_from(managed.len()).expect("a few managed Threads");
     let boot_core = nucleus::core_record::current().index as usize;
     let component = &dispatcher.component;
     Builder::map_table(
@@ -1141,30 +1171,51 @@ fn bind_root_dispatcher(
         component.l2,
         RECORD_VA,
     );
-    share_records(
-        builder,
-        &root_scheduler,
-        slots,
-        component,
-        core_records_va(boot_core),
-        (slot_count + 1).div_ceil(RECORDS_PER_FRAME),
-    );
     let mut priorities = [Priority::NORMAL; MAX_DISPATCHED_THREADS];
-    for ((slot, managed), priority) in (1..).zip(managed.iter().flatten()).zip(&mut priorities) {
-        *priority = managed.priority;
-        root_scheduler
-            .assign_record(managed.thread, slot)
-            .unwrap_or_else(|error| panic!("🥾 AssignRecord failed: {:?}", error.code()));
-        let local = grant(
+    let mut core_sets = [CoreSet::ANY; MAX_DISPATCHED_THREADS];
+    let mut first_index = [0_u32; MAX_CPUS];
+    let mut slot_count = [0_u32; MAX_CPUS];
+    let mut index = 0_u32;
+    for (core, root) in keys.core_roots.iter().enumerate() {
+        let Some(root) = root else { continue };
+        let scheduler = SchedulerKey::from_key(root.scheduler);
+        let own = || {
+            managed
+                .iter()
+                .flatten()
+                .filter(move |thread| thread.core == core)
+        };
+        let count = u32::try_from(own().count()).expect("a few managed Threads");
+        // Slot 0 is the dispatcher Thread's own record.
+        share_records(
+            builder,
+            &scheduler,
+            slots,
             component,
-            builder.entry(managed.thread),
-            FIRST_THREAD_KEY_SLOT + slot,
+            core_records_va(core),
+            (count + 1).div_ceil(RECORDS_PER_FRAME),
         );
-        assert_eq!(
-            local.incarnation(),
-            1,
-            "🥾 a fresh slot's first incarnation"
-        );
+        first_index[core] = index;
+        slot_count[core] = count;
+        for (slot, thread) in (1..).zip(own()) {
+            let at = index as usize;
+            priorities[at] = thread.priority;
+            core_sets[at] = thread.cores;
+            scheduler
+                .assign_record(thread.thread, slot)
+                .unwrap_or_else(|error| panic!("🥾 AssignRecord failed: {:?}", error.code()));
+            let local = grant(
+                component,
+                builder.entry(thread.thread),
+                FIRST_THREAD_KEY_SLOT + 1 + index,
+            );
+            assert_eq!(
+                local.incarnation(),
+                1,
+                "🥾 a fresh slot's first incarnation"
+            );
+            index += 1;
+        }
     }
     // Each core's Scheduler, and the dispatcher Thread that runs it.
     let entry = dispatcher
@@ -1178,6 +1229,7 @@ fn bind_root_dispatcher(
         time: 0,
         records: 0,
         slot_count: 0,
+        first_index: 0,
     }; MAX_CPUS];
     let mut threads = [None; MAX_CPUS];
     for (core, root) in keys.core_roots.iter().enumerate() {
@@ -1186,14 +1238,6 @@ fn bind_root_dispatcher(
         let thread = if core == boot_core {
             dispatcher.thread
         } else {
-            share_records(
-                builder,
-                &scheduler,
-                slots,
-                &dispatcher.component,
-                core_records_va(core),
-                1,
-            );
             let stack = builder.user_stack(&mut dispatcher.stacks, STACK_PAGES, slots);
             let thread = builder
                 .untyped
@@ -1253,11 +1297,8 @@ fn bind_root_dispatcher(
             // The root schedulers own the weave of Time (SCHEDULING-46).
             time: grant(&dispatcher.component, builder.entry(root.time), time_slot).to_wire(),
             records: core_records_va(core),
-            slot_count: if core == boot_core {
-                u64::from(slot_count)
-            } else {
-                0
-            },
+            slot_count: u64::from(slot_count[core]),
+            first_index: u64::from(first_index[core]),
         };
     }
     update_init(dispatcher.init_page, |init: &mut DriverInit| {
@@ -1267,6 +1308,7 @@ fn bind_root_dispatcher(
             stride: u64::from(RECORD_STRIDE),
             first_thread_key_slot: u64::from(FIRST_THREAD_KEY_SLOT),
             priorities,
+            core_sets,
         };
     });
     for (core, bound) in threads.into_iter().enumerate() {
@@ -1280,7 +1322,7 @@ fn bind_root_dispatcher(
             });
     }
     crate::early_println!(
-        "🥾 Root dispatcher bound over {slot_count} Threads, on {} cores",
+        "🥾 Root dispatcher bound over {index} Threads, on {} cores",
         threads.iter().flatten().count()
     );
 }
@@ -1335,9 +1377,10 @@ pub fn load_drivers(
     let mut memory = DeviceMemory::new(builder);
     let controllers = interrupt_controllers();
     let irq_control = IrqControlKey::from_key(keys.irq_control);
-    let root_scheduler = SchedulerKey::from_key(keys.root_scheduler);
-    let boot_time = TimeKey::from_key(keys.boot_time);
     let untyped = UntypedKey::from_key(keys.untyped);
+    // Where each Thread starts: its pin, among the online cores (SMP-35).
+    let online = online_mask(&keys);
+    let boot_core = nucleus::core_record::current().index as usize;
 
     // A page several instances touch becomes one device Frame they all copy.
     let instances_touching = |page: u64| {
@@ -1649,12 +1692,14 @@ pub fn load_drivers(
                 }
             }
         }
-        // A Thread, or a Time woven from the boot core's root Time with the
-        // driver's budget (SCHEDULING-46): a Thread's Time is a plain one.
-        let mut retype = |kind: ObjectType| {
+        // An object, or for `ObjectType::TIME` a Time of core `core` woven
+        // from that core's root Time with the driver's budget (SCHEDULING-46):
+        // a Thread's Time is a plain one.
+        let mut retype_on = |kind: ObjectType, core: usize| {
             let slot = slots.take(1);
             if kind == ObjectType::TIME {
-                return boot_time
+                let root_time = keys.core_roots[core].map_or(keys.boot_time, |root| root.time);
+                return TimeKey::from_key(root_time)
                     .split(
                         &untyped,
                         builder.self_table,
@@ -1672,12 +1717,22 @@ pub fn load_drivers(
                     panic!("🥾 driver {kind:?} Retype failed: {:?}", error.code())
                 })
         };
-        // A Thread on a Time of its own, starting at `entry` on `stack_top`;
-        // the Thread and the Time.
-        let mut configure_thread = |entry: u64, stack_top: u64| {
-            let thread = retype(ObjectType::THREAD);
-            let time = retype(ObjectType::TIME);
-            root_scheduler
+        // A Thread on a Time of its own, starting at `entry` on `stack_top`,
+        // on the root Scheduler of the core its `cores` (a `CoreSet` mask)
+        // place it on (SMP-35); the root dispatcher's first Thread is the boot
+        // core's. The Thread and the Time.
+        let mut configure_thread = |entry: u64, stack_top: u64, cores: u64| {
+            let core = if driver.dispatcher {
+                boot_core
+            } else {
+                log_dropped_cores(driver.component.name, cores, online);
+                placement(cores, online, boot_core).0
+            };
+            let thread = retype_on(ObjectType::THREAD, core);
+            let time = retype_on(ObjectType::TIME, core);
+            let scheduler =
+                keys.core_roots[core].map_or(keys.root_scheduler, |root| root.scheduler);
+            SchedulerKey::from_key(scheduler)
                 .configure_thread(
                     thread,
                     component.address_space_key,
@@ -1699,18 +1754,21 @@ pub fn load_drivers(
                 });
             (thread, time)
         };
-        let (thread, time) =
-            configure_thread(image.entry.expect("a driver has an entry"), stack.top);
+        let (thread, time) = configure_thread(
+            image.entry.expect("a driver has an entry"),
+            stack.top,
+            driver.cores,
+        );
         let mut further_threads = [None; MAX_FURTHER_THREADS];
         for ((record, declared), span) in further_threads
             .iter_mut()
             .zip(driver.threads)
             .zip(&thread_stacks[1..])
         {
-            *record = Some(configure_thread(declared.entry, span.top).0);
+            *record = Some(configure_thread(declared.entry, span.top, declared.cores).0);
         }
-        let notification = retype(ObjectType::NOTIFICATION);
-        let event_count = retype(ObjectType::EVENT_COUNT);
+        let notification = retype_on(ObjectType::NOTIFICATION, boot_core);
+        let event_count = retype_on(ObjectType::EVENT_COUNT, boot_core);
         init.time = grant(&component, builder.entry(time), local_slot()).to_wire();
         init.event_count = move_to(
             builder,
@@ -2359,30 +2417,41 @@ pub fn load_drivers(
             init: &init,
             first_free_slot,
         });
-        // Each Thread as it declares: the first with `entry_priority!`, the
-        // further ones with `driver_threads!`.
-        let priorities = core::iter::once(Priority(instance.driver.priority)).chain(
-            instance
-                .driver
-                .threads
-                .iter()
-                .map(|declared| Priority(declared.priority)),
-        );
-        for (thread, priority) in core::iter::once(loaded.thread)
+        // Each Thread as it declares, or its manifest entry says: the first
+        // with `entry_priority!` and `entry_cores!`, the further ones with
+        // `driver_threads!`. It starts on the root Scheduler of the core it
+        // was configured on.
+        let declarations = core::iter::once((instance.driver.priority, instance.driver.cores))
+            .chain(
+                instance
+                    .driver
+                    .threads
+                    .iter()
+                    .map(|declared| (declared.priority, declared.cores)),
+            );
+        for (thread, (priority, cores)) in core::iter::once(loaded.thread)
             .chain(loaded.further_threads.into_iter().flatten())
-            .zip(priorities)
+            .zip(declarations)
         {
-            root_scheduler
+            let (core, cores) = placement(cores, online, boot_core);
+            let scheduler =
+                keys.core_roots[core].map_or(keys.root_scheduler, |root| root.scheduler);
+            SchedulerKey::from_key(scheduler)
                 .start_thread(thread)
                 .unwrap_or_else(|error| panic!("🥾 driver StartThread failed: {:?}", error.code()));
             // The address the nucleus names the Thread by on the board.
             let address = builder.entry(thread).thread_id().map_or(0, |id| id.address);
-            crate::early_println!("🥾   thread {address:#x}");
+            crate::early_println!("🥾   thread {address:#x} on core {core}");
             assert!(
                 managed_count < MAX_MANAGED_THREADS,
                 "🥾 more than {MAX_MANAGED_THREADS} driver Threads for the root dispatcher"
             );
-            managed[managed_count] = Some(ManagedThread { thread, priority });
+            managed[managed_count] = Some(ManagedThread {
+                thread,
+                priority: Priority(priority),
+                core,
+                cores,
+            });
             managed_count += 1;
         }
         started += 1;
@@ -2403,6 +2472,8 @@ pub fn load_drivers(
             managed[managed_count] = Some(ManagedThread {
                 thread: keys.boot_thread,
                 priority: Priority::NORMAL,
+                core: boot_core,
+                cores: CoreSet::ANY,
             });
             managed_count += 1;
         }
