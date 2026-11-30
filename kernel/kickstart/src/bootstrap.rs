@@ -25,8 +25,8 @@ use {
         keys::{BOOT_TABLE_GUARD, BOOT_TABLE_SIZE_BITS},
         retained::RetainedInitMemory,
     },
+    libcpu::smp::MAX_CPUS,
     libexception::arch::aarch64::SavedContext,
-    libirqchip::MAX_CPUS,
     liblocking::interface::Mutex,
     libmapping::MemAttributes,
     libobject::{
@@ -150,7 +150,7 @@ pub fn build_initial_nucleus<A: ArchObjects>(
     let nucleus = Nucleus::<A> {
         this_core: nucleus::core_record::ThisCore::running(),
         pending: PendingPool::new(),
-        activations: [const { Activations::new() }; libirqchip::MAX_CPUS],
+        activations: [const { Activations::new() }; MAX_CPUS],
         irq_table: IrqTable::empty(),
         ticks: 0,
         timers: nucleus::objects::timers::SchedulerTimers::new(),

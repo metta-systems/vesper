@@ -44,9 +44,10 @@ pub const TRIGGER_EDGE: u32 = 1;
 /// [`IrqChipOps::xlate`] trigger: level triggered.
 pub const TRIGGER_LEVEL: u32 = 2;
 
-/// Maximum CPUs a component tracks (the CPU interfaces of a `GICv2`); an
-/// [`IrqChipOps::send_ipi`] mask names CPUs below it.
-pub const MAX_CPUS: usize = 8;
+/// The CPUs a component tracks are the system's logical cores (SMP-31): an
+/// [`IrqChipOps::send_ipi`] mask names CPUs below [`MAX_CPUS`], within
+/// [`MAX_CPUS_MASK`].
+pub use libcpu::smp::{MAX_CPUS, MAX_CPUS_MASK};
 
 /// Maximum controllers (device tree nodes) one component drives.
 pub const MAX_CONTROLLERS: usize = 4;

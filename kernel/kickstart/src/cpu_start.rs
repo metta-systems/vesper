@@ -33,7 +33,7 @@ pub struct CpuStartPlan {
 /// # Errors
 ///
 /// If the `/cpus` nodes name no common `enable-method`, no bundled component implements
-/// it, or the tree lists more CPUs than [`libcpu_start::MAX_CPUS`].
+/// it, or the tree lists more CPUs than [`libcpu::smp::MAX_CPUS`].
 pub fn plan(
     device_tree: &DeviceTree<'_, '_>,
     images: &[&'static PrivilegedImage],

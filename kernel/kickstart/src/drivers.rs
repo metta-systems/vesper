@@ -88,16 +88,17 @@ use {
         keys::{BOOT_TABLE_GUARD, BOOT_TABLE_SIZE_BITS, SlotCursor, boot_key},
         loader::{StackRegion, update_init, write_init},
     },
+    libcpu::smp::MAX_CPUS,
     libdevice_driver::{
         CoreDispatch, DATA_WINDOW_VA, DEVICE_TREE_VA, DEVICE_WINDOW_VA, DeviceBlock, DevicePage,
         DispatchInit, DriverInit, ExportedArea, FAULT_HANDLER_EXPORT, FB_WINDOW_SPANS, INIT_PAGES,
         INIT_VA, Interrupt, LAYOUT_BADGE, MAX_AREAS, MAX_DEVICE_PAGES, MAX_DEVICE_TREE_BYTES,
-        MAX_DISPATCH_CORES, MAX_DISPATCHED_THREADS, MAX_FURTHER_THREADS, MAX_IMPORTS,
-        MAX_INTERRUPTS, MAX_PCI_CHILDREN, MAX_PINS, MAX_REGIONS, MAX_RESETS, MAX_RESOURCES,
-        MAX_VIDEO_BLOCKS, MAX_WINDOW_BLOCKS, MSI_CONTROLLER, MSI_OWN, MapWindow, NO_BUS_ADDRESS,
-        NO_PULL, NODE_PATH_BYTES, NONE_INDEX, PAGE_FRAME, PAGE_UNTYPED, PCI_SPACE_IO,
-        PCI_SPACE_MEMORY32, PCI_SPACE_MEMORY64, PciChild, PciHost, PciWindow, PinSet, PinSetting,
-        Priority, RESET_NAME_BYTES, Region, Reset, ResourceRecord, STACK_REGION, StackSpan,
+        MAX_DISPATCHED_THREADS, MAX_FURTHER_THREADS, MAX_IMPORTS, MAX_INTERRUPTS, MAX_PCI_CHILDREN,
+        MAX_PINS, MAX_REGIONS, MAX_RESETS, MAX_RESOURCES, MAX_VIDEO_BLOCKS, MAX_WINDOW_BLOCKS,
+        MSI_CONTROLLER, MSI_OWN, MapWindow, NO_BUS_ADDRESS, NO_PULL, NODE_PATH_BYTES, NONE_INDEX,
+        PAGE_FRAME, PAGE_UNTYPED, PCI_SPACE_IO, PCI_SPACE_MEMORY32, PCI_SPACE_MEMORY64, PciChild,
+        PciHost, PciWindow, PinSet, PinSetting, Priority, RESET_NAME_BYTES, Region, Reset,
+        ResourceRecord, STACK_REGION, StackSpan,
     },
     libdevicetree::{
         DevTreeIndex, Node, brcm_dma_channel_mask, brcm_pins, dma_address, find_compatible,
@@ -111,7 +112,6 @@ use {
         phandle, primecell_periphid, reg, regions, write_path,
     },
     libimage::{DriverImage, Extra, Import, Link, Provider},
-    libirqchip::MAX_CPUS,
     libmeddle_runtime::ImportRecord,
     libobject::{
         CapError, FrameKey, IrqControlKey, IrqHandlerKey, KeySlot, KeyTableKey, ObjectType,
@@ -1176,14 +1176,10 @@ fn bind_root_dispatcher(
         scheduler: 0,
         records: 0,
         slot_count: 0,
-    }; MAX_DISPATCH_CORES];
+    }; MAX_CPUS];
     let mut threads = [None; MAX_CPUS];
     for (core, root) in keys.core_roots.iter().enumerate() {
         let Some(root) = root else { continue };
-        assert!(
-            core < MAX_DISPATCH_CORES,
-            "🥾 core {core} beyond the dispatcher's"
-        );
         let scheduler = SchedulerKey::from_key(root.scheduler);
         let thread = if core == boot_core {
             dispatcher.thread

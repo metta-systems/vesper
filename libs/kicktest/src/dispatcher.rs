@@ -19,8 +19,8 @@ use {
     },
     kickstart::bootstrap::CoreRoot,
     libcomponent_loader::{builder::Builder, keys::BOOT_TABLE_GUARD},
+    libcpu::smp::MAX_CPUS,
     libexception::arch::aarch64::SavedContext,
-    libirqchip::MAX_CPUS,
     libobject::{
         KeySlot, NotificationKey, ObjectType, RawKey, Rights,
         scheduler::{SchedulerKey, activation_mask},

@@ -18,6 +18,9 @@ publish = false
 # Opt in to standard host integration tests of the ABI layout.
 host-tests = []
 
+[dependencies]
+libcpu = { workspace = true }
+
 [lib]
 test = false
 harness = false

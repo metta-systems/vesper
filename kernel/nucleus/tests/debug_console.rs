@@ -256,7 +256,7 @@ fn with_nucleus(
             },
         },
         pending: crate::objects::PendingPool::new(),
-        activations: [const { crate::objects::Activations::new() }; libirqchip::MAX_CPUS],
+        activations: [const { crate::objects::Activations::new() }; libcpu::smp::MAX_CPUS],
         irq_table: crate::objects::irq::IrqTable::empty(),
         ticks: 0,
         timers: crate::objects::timers::SchedulerTimers::new(),

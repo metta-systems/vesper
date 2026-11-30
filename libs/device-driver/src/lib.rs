@@ -53,6 +53,7 @@ use {
         marker::PhantomData,
         sync::atomic::{AtomicU64, Ordering},
     },
+    libcpu::smp::MAX_CPUS,
     libmeddle_runtime::ImportRecord,
     libobject::{
         CapError, EventCountKey, FrameKey, KeySlot, KeyTableKey, ObjectType, RawKey, Rights,
@@ -684,9 +685,6 @@ pub struct SerialKeys {
 /// Most Threads the root dispatcher can be handed ([`DispatchInit`]).
 pub const MAX_DISPATCHED_THREADS: usize = 80;
 
-/// Most cores the root dispatcher runs on ([`DispatchInit::cores`]).
-pub const MAX_DISPATCH_CORES: usize = 8;
-
 /// One core's root Scheduler, as the root dispatcher's Thread on that core
 /// sees it.
 #[repr(C)]
@@ -714,7 +712,7 @@ pub struct CoreDispatch {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DispatchInit {
     /// Each core's root Scheduler, by logical index
-    pub cores: [CoreDispatch; MAX_DISPATCH_CORES],
+    pub cores: [CoreDispatch; MAX_CPUS],
     /// Bytes between records
     pub stride: u64,
     pub first_thread_key_slot: u64,
@@ -938,7 +936,7 @@ impl DriverInit {
                 scheduler: 0,
                 records: 0,
                 slot_count: 0,
-            }; MAX_DISPATCH_CORES],
+            }; MAX_CPUS],
             stride: 0,
             first_thread_key_slot: 0,
             priorities: [Priority::NORMAL; MAX_DISPATCHED_THREADS],

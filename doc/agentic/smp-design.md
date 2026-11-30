@@ -213,6 +213,14 @@ which nothing moved, is removed.
 implements, more CPUs than the ABI describes or a configuration `init` refuses
 starts no secondary core, and Kickstart logs why.
 
+### SMP-31: one system core limit
+
+2026-11-29. The most cores Vesper runs is one constant, `libcpu::smp::MAX_CPUS` = 4,
+with `libcpu::smp::MAX_CPUS_MASK` (a bit per core it allows). Every per-core table sizes itself
+by it: the start-method and interrupt-controller ABIs (`libcpu-start` and
+`libirqchip` import it), the nucleus's run state, Kickstart's core roots and the
+dispatchers' `DispatchInit`.
+
 ## What exists today
 
 | Area | Today | Where |
