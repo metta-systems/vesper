@@ -27,9 +27,9 @@ use {
     },
     libcpu::{
         endless_sleep,
-        smp::{CoreAffinity, LOW_AFFINITY_MASK},
+        smp::{CoreAffinity, LOW_AFFINITY_MASK, MAX_CPUS},
     },
-    libcpu_start::{MAX_CPUS, StartStatus},
+    libcpu_start::StartStatus,
 };
 
 /// One secondary core's boot parameters. `el2_stack_top` is physical, for its EL2 code

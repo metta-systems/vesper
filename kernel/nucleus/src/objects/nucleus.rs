@@ -21,7 +21,7 @@ use {
         },
     },
     libaddress::PhysAddr,
-    libirqchip::MAX_CPUS,
+    libcpu::smp::MAX_CPUS,
     libobject::{
         CapError,
         scheduler::{activation_mask, activation_reason},
@@ -1780,7 +1780,7 @@ mod tests {
             nucleus_ptr.write(Nucleus {
                 this_core: ThisCore::fixture(core_state),
                 pending: PendingPool::new(),
-                activations: [const { Activations::new() }; libirqchip::MAX_CPUS],
+                activations: [const { Activations::new() }; libcpu::smp::MAX_CPUS],
                 irq_table: crate::objects::irq::IrqTable::empty(),
                 ticks: 0,
                 timers: crate::objects::timers::SchedulerTimers::new(),

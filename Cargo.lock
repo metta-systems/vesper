@@ -5496,12 +5496,16 @@ dependencies = [
 [[package]]
 name = "vesper-cpu-start"
 version = "0.0.1"
+dependencies = [
+ "vesper-cpu",
+]
 
 [[package]]
 name = "vesper-device-driver"
 version = "0.0.1"
 dependencies = [
  "metta-meddle-runtime",
+ "vesper-cpu",
  "vesper-objects",
 ]
 
@@ -5578,6 +5582,9 @@ dependencies = [
 [[package]]
 name = "vesper-irqchip"
 version = "0.0.1"
+dependencies = [
+ "vesper-cpu",
+]
 
 [[package]]
 name = "vesper-kernel-state"

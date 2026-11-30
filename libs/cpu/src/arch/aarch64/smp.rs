@@ -9,6 +9,14 @@ use {
     tock_registers::{Read, fields::Field},
 };
 
+/// The most cores Vesper runs (SMP-31): every per-core table is this long, and logical
+/// cores are numbered below it.
+pub const MAX_CPUS: usize = 4;
+
+/// A bit per core [`MAX_CPUS`] allows, bit `n` for logical core `n`: a core mask is
+/// always within it.
+pub const MAX_CPUS_MASK: u64 = (1 << MAX_CPUS) - 1;
+
 /// The bits of one `MPIDR_EL1` field, in place.
 const fn field_bits(field: Field<u64, MPIDR_EL1::Register>) -> u64 {
     field.mask << field.shift

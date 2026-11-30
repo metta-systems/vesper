@@ -9,8 +9,7 @@
 use {
     crate::memory::{Alloc, BootAllocator},
     libaddress::{PHYSICAL_KERNEL_WINDOW, PhysAddr},
-    libcpu::smp::CoreAffinity,
-    libcpu_start::MAX_CPUS,
+    libcpu::smp::{CoreAffinity, MAX_CPUS},
     libdevicetree::{DeviceTree, cpus::cpus},
     libimage::PAGE_BYTES,
     libqemu::semihosting as semi,

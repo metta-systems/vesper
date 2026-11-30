@@ -18,6 +18,7 @@ version = { workspace = true }
 host-tests = []
 
 [dependencies]
+libcpu = { workspace = true }
 libmeddle-runtime = { workspace = true }
 libobject = { workspace = true }
 

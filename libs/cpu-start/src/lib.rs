@@ -25,8 +25,8 @@ pub const OPS_SYMBOL: &str = "CPU_START_OPS";
 /// Name of the section holding a component's NUL-terminated `enable-method` strings.
 pub const ENABLE_METHOD_SECTION: &str = ".cpu_start_enable_method";
 
-/// Most CPUs one configuration describes: the supported boards have four.
-pub const MAX_CPUS: usize = 4;
+/// Most CPUs one configuration describes: the system's core limit (SMP-31).
+pub use libcpu::smp::MAX_CPUS;
 
 /// One CPU, as the device tree's `/cpus` node describes it.
 #[repr(C)]
