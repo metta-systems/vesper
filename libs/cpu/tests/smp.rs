@@ -1,5 +1,5 @@
 //! Host tests of the core affinity read from `MPIDR_EL1` (the pure part of `libcpu::smp`).
-//! `libcpu` builds its smp module for `AArch64` hosts only.
+//! `libcpu::smp` has the core affinity on `AArch64` hosts only.
 #![cfg(target_arch = "aarch64")]
 
 #[cfg(test)]

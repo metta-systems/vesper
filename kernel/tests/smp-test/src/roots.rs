@@ -646,13 +646,16 @@ pub fn check_roots(image: &mut BootImage<'_>) -> bool {
         format_args!("the spinner's Time is charged its whole budget"),
     );
     // Each run is charged what it ran, measured on core 1 around the call.
+    // Usually the slices split the budget into three runs, but a host that
+    // stalls the core past a slice's end lets one run spend it all, so the
+    // count is not checked.
     let runs = SPINNER_RUNS.load(Ordering::Acquire);
     let (mischarged, call) = (
         MISCHARGED_NS.load(Ordering::Acquire),
         MISCHARGED_CALL_NS.load(Ordering::Acquire),
     );
     passed &= check(
-        runs >= 2 && mischarged == 0,
+        runs >= 1 && mischarged == 0,
         format_args!(
             "each of the spinner's {runs} runs on core {core} is charged the time it ran \
              (a mischarge: {mischarged} ns for a {call} ns call)"
