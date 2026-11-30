@@ -34,7 +34,9 @@ impl ReleaseWord for Machine {
         unsafe {
             (word as *mut u64).write_volatile(entry);
         }
+        // The cache maintenance is AArch64 code; a host-tests build on another host never runs it.
         // SAFETY: the word was just written through the same address.
+        #[cfg(target_arch = "aarch64")]
         unsafe {
             libcpu::cache::clean_data_range(word, word + 8);
         }
