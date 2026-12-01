@@ -1,0 +1,14 @@
+// The Raspberry Pi boards, oldest first: an image for several boards is built for the first of
+// them here. A board's `rustflags` are its baseline, the CPU and the features of the real chip
+// (doc/split.md, Build configuration): rustc's cortex-a53 and cortex-a72 imply `aes` and `sha2`,
+// which the BCM2837 and the BCM2711 lack.
+
+board rpi3 {
+    rustflags "-C target-cpu=cortex-a53 -C target-feature=-aes,-sha2"
+}
+board rpi4 {
+    rustflags "-C target-cpu=cortex-a72 -C target-feature=-aes,-sha2"
+}
+board rpi5 {
+    rustflags "-C target-cpu=cortex-a76"
+}

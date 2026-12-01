@@ -604,8 +604,8 @@ Each of these satisfies SIMD-14 to SIMD-17.
   so shared libraries are built for both targets. Cargo keeps them in separate
   `target/<spec>/` directories.
 - **The Justfile builds FP components separately (SIMD-5).** An `fp_components` list
-  is built by a `_cross-build` that takes the target spec as a parameter. A marker in
-  the crate itself is future work (N-SIMD-1).
+  is built with alruna's `user-fp` profile (`build/profiles.kdl`), which names the target spec.
+  A marker in the crate itself is future work (N-SIMD-1).
 - **One Rust checker, `fp-scan`.** It is a host crate under `tools/`, with a library and
   a binary.
   - It reads an ELF and tests every 32-bit word of its executable segments against the

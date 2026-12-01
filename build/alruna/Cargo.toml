@@ -1,0 +1,19 @@
+[package]
+name = "alruna"
+
+description = "Vesper's build tool: resolves build settings from BSP and profile configs and runs cargo with them."
+
+authors = { workspace = true }
+categories = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+publish = { workspace = true }
+version = { workspace = true }
+
+[dependencies]
+anyhow = { workspace = true }
+argh = { workspace = true }
+kdl = { workspace = true }
+
+[lints]
+workspace = true

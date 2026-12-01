@@ -1,0 +1,305 @@
+//! The KDL configs: a BSP's boards (`build/bsp/*.kdl`) and the build profiles
+//! (`build/profiles.kdl`).
+
+use {
+    anyhow::{Context, Result, anyhow, bail},
+    kdl::{KdlDocument, KdlNode, KdlValue},
+};
+
+/// A board of a BSP.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Board {
+    name: String,
+    /// The board's baseline
+    rustflags: String,
+}
+
+/// A board support package: its boards, oldest first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bsp {
+    boards: Vec<Board>,
+}
+
+impl Bsp {
+    /// Parse `text`, the contents of a BSP config.
+    ///
+    /// # Errors
+    ///
+    /// A KDL syntax error, an unknown or repeated node, or a missing value.
+    pub fn parse(text: &str) -> Result<Self> {
+        let document = document(text)?;
+        let mut boards: Vec<Board> = Vec::new();
+        for node in document.nodes() {
+            if node.name().value() != "board" {
+                bail!("unknown node `{}` (board)", node.name().value());
+            }
+            let name = argument(node)?;
+            if boards.iter().any(|board| board.name == name) {
+                bail!("two boards are named `{name}`");
+            }
+            let settings = children(node);
+            check(settings, &["rustflags"], &[]).with_context(|| format!("board `{name}`"))?;
+            let rustflags = setting(settings, "rustflags")?
+                .with_context(|| format!("board `{name}` needs rustflags"))?;
+            boards.push(Board { name, rustflags });
+        }
+        Ok(Self { boards })
+    }
+
+    /// The rustflags of the baseline of `board_set`, boards joined by `+`:
+    /// its oldest board's.
+    ///
+    /// # Errors
+    ///
+    /// A board the BSP does not have.
+    pub fn baseline(&self, board_set: &str) -> Result<&str> {
+        let wanted: Vec<&str> = board_set.split('+').collect();
+        for name in &wanted {
+            if !self.boards.iter().any(|board| board.name == *name) {
+                let known: Vec<&str> = self
+                    .boards
+                    .iter()
+                    .map(|board| board.name.as_str())
+                    .collect();
+                bail!(
+                    "`{board_set}` is not a board set: boards of {} joined by +",
+                    known.join(", ")
+                );
+            }
+        }
+        self.boards
+            .iter()
+            .find(|board| wanted.contains(&board.name.as_str()))
+            .map(|board| board.rustflags.as_str())
+            .with_context(|| format!("`{board_set}` names no board"))
+    }
+}
+
+/// How one kind of crate is built, with the settings of every profile applied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Profile {
+    pub name: String,
+    /// The path of the target spec
+    pub target: String,
+    /// The profile's own rustflags, the linker script's among them
+    pub rustflags: Vec<String>,
+    /// Cargo `--config` overrides
+    pub cargo_config: Vec<String>,
+}
+
+/// The build profiles.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Profiles {
+    /// The rustflags of every profile
+    pub rustflags: String,
+    pub build_std: String,
+    pub build_std_features: String,
+    pub list: Vec<Profile>,
+}
+
+impl Profiles {
+    /// Parse `text`, the contents of a profiles config.
+    ///
+    /// # Errors
+    ///
+    /// A KDL syntax error, an unknown or repeated node, or a missing value.
+    pub fn parse(text: &str) -> Result<Self> {
+        let document = document(text)?;
+        let nodes = document.nodes();
+        check(
+            nodes,
+            &[
+                "rustflags",
+                "target",
+                "build-std",
+                "build-std-features",
+                "profile",
+            ],
+            &["profile"],
+        )?;
+        let needed =
+            |key| setting(nodes, key)?.with_context(|| format!("the profiles need `{key}`"));
+        let target = needed("target")?;
+
+        let mut list: Vec<Profile> = Vec::new();
+        for node in nodes.iter().filter(|node| node.name().value() == "profile") {
+            let profile = profile(node, &target)?;
+            if list.iter().any(|other| other.name == profile.name) {
+                bail!("two profiles are named `{}`", profile.name);
+            }
+            list.push(profile);
+        }
+        Ok(Self {
+            rustflags: needed("rustflags")?,
+            build_std: needed("build-std")?,
+            build_std_features: needed("build-std-features")?,
+            list,
+        })
+    }
+
+    /// The profile named `name`.
+    ///
+    /// # Errors
+    ///
+    /// There is none.
+    pub fn profile(&self, name: &str) -> Result<&Profile> {
+        self.list
+            .iter()
+            .find(|profile| profile.name == name)
+            .with_context(|| format!("there is no profile `{name}`"))
+    }
+}
+
+fn profile(node: &KdlNode, default_target: &str) -> Result<Profile> {
+    let name = argument(node)?;
+    let settings = children(node);
+    check(
+        settings,
+        &["target", "linker-script", "rustflags", "cargo-config"],
+        &["cargo-config"],
+    )
+    .with_context(|| format!("profile `{name}`"))?;
+    let linker_script =
+        setting(settings, "linker-script")?.map(|script| format!("-C link-arg=--script={script}"));
+    Ok(Profile {
+        name,
+        target: setting(settings, "target")?.unwrap_or_else(|| default_target.to_owned()),
+        rustflags: linker_script
+            .into_iter()
+            .chain(setting(settings, "rustflags")?)
+            .collect(),
+        cargo_config: settings
+            .iter()
+            .filter(|child| child.name().value() == "cargo-config")
+            .map(argument)
+            .collect::<Result<_>>()?,
+    })
+}
+
+fn document(text: &str) -> Result<KdlDocument> {
+    KdlDocument::parse_v2(text).map_err(|error| anyhow!("{error:?}"))
+}
+
+/// The children of `node`, none without a block.
+fn children(node: &KdlNode) -> &[KdlNode] {
+    node.children().map_or(&[], KdlDocument::nodes)
+}
+
+/// The one argument of `node`, a string; it takes no other and no property.
+fn argument(node: &KdlNode) -> Result<String> {
+    if node.entries().len() != 1 {
+        bail!("`{}` takes one value", node.name().value());
+    }
+    node.get(0)
+        .and_then(KdlValue::as_string)
+        .map(str::to_owned)
+        .with_context(|| format!("`{}` needs a string", node.name().value()))
+}
+
+/// Refuse among `nodes` any but the `known` ones, and any twice but the
+/// `repeatable` ones.
+fn check(nodes: &[KdlNode], known: &[&str], repeatable: &[&str]) -> Result<()> {
+    for (index, node) in nodes.iter().enumerate() {
+        let key = node.name().value();
+        if !known.contains(&key) {
+            bail!("unknown node `{key}` ({})", known.join(", "));
+        }
+        let repeated = nodes[..index]
+            .iter()
+            .any(|other| other.name().value() == key);
+        if repeated && !repeatable.contains(&key) {
+            bail!("`{key}` is set twice");
+        }
+    }
+    Ok(())
+}
+
+/// The value of the setting `key` among `nodes`, if set.
+fn setting(nodes: &[KdlNode], key: &str) -> Result<Option<String>> {
+    nodes
+        .iter()
+        .find(|node| node.name().value() == key)
+        .map(argument)
+        .transpose()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Bsp, Profiles};
+
+    const BSP: &str = r#"board old { rustflags "-C one" }; board new { rustflags "-C two" }"#;
+    const COMMON: &str =
+        r#"rustflags "-D x"; target "a.json"; build-std "core"; build-std-features "mem""#;
+
+    #[test]
+    fn the_baseline_is_the_oldest_boards() {
+        let bsp = Bsp::parse(BSP).unwrap();
+        assert_eq!(bsp.baseline("new+old").unwrap(), "-C one");
+        assert_eq!(bsp.baseline("new").unwrap(), "-C two");
+        for unknown in ["", "older", "old+", "old,new", "old+newer"] {
+            assert!(bsp.baseline(unknown).is_err(), "{unknown}");
+        }
+    }
+
+    #[test]
+    fn the_raspberry_pi_baselines_match_the_chips() {
+        let bsp = Bsp::parse(include_str!("../../bsp/raspberry-pi.kdl")).unwrap();
+        let rpi3 = "-C target-cpu=cortex-a53 -C target-feature=-aes,-sha2";
+        let rpi4 = "-C target-cpu=cortex-a72 -C target-feature=-aes,-sha2";
+        for (board_set, baseline) in [
+            ("rpi3", rpi3),
+            ("rpi3+rpi4+rpi5", rpi3),
+            ("rpi5+rpi4", rpi4),
+            ("rpi5", "-C target-cpu=cortex-a76"),
+        ] {
+            assert_eq!(bsp.baseline(board_set).unwrap(), baseline, "{board_set}");
+        }
+    }
+
+    #[test]
+    fn the_profiles_parse() {
+        let profiles = Profiles::parse(include_str!("../../profiles.kdl")).unwrap();
+        let nucleus = profiles.profile("nucleus").unwrap();
+        assert_eq!(nucleus.target, "targets/aarch64-metta-none-eabi.json");
+        assert_eq!(
+            nucleus.rustflags,
+            ["-C link-arg=--script=linker/nucleus.ld"]
+        );
+        let compositor = profiles.profile("user-fp").unwrap();
+        assert_eq!(
+            compositor.target,
+            "targets/aarch64-metta-none-hardfloat.json"
+        );
+        assert_eq!(compositor.cargo_config.len(), 2);
+        assert!(profiles.profile("lint").unwrap().rustflags.is_empty());
+        profiles.profile("none").unwrap_err();
+    }
+
+    #[test]
+    fn mistakes_are_refused() {
+        for text in [
+            "board",
+            "board a",
+            "board a { rustflags 1 }",
+            "board a { rustflags x y }",
+            "board a { rustflags x; rustflags y }",
+            "board a { rustflags x; colour red }",
+            "board a { rustflags x }; board a { rustflags x }",
+            "chip a { rustflags x }",
+        ] {
+            assert!(Bsp::parse(text).is_err(), "{text}");
+        }
+        Profiles::parse(COMMON).unwrap();
+        for text in [
+            "rustflags x".to_owned(),
+            format!("{COMMON}; target b"),
+            format!("{COMMON}; colour red"),
+            format!("{COMMON}; profile"),
+            format!("{COMMON}; profile a; profile a"),
+            format!("{COMMON}; profile a {{ colour red }}"),
+            format!("{COMMON}; profile a {{ target b; target c }}"),
+        ] {
+            assert!(Profiles::parse(&text).is_err(), "{text}");
+        }
+    }
+}

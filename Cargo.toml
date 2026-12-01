@@ -21,6 +21,7 @@ members = [
   "bin/chainboot",
   "bin/chainofcommand",
   "bin/meddler",
+  "build/alruna",
   "tools/fp-scan",
   "tools/makesd",
   # Privileged components

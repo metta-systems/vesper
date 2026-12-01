@@ -201,7 +201,9 @@ features, cfgs and tuning.
   (`target_arch`, `target_feature`). `--print target-spec-json` ignores `-C target-cpu` and
   `-C target-feature`: it prints the spec file's own features. Only features rustc reports are
   compared, and not those that code turns on for itself (`#[target_feature(enable)]`, assembly).
-- Today's `_board-flags` passes the plain CPU, which is too high for hard-float code on rpi3 and rpi4.
+- **In this tree** the baselines are in `build/bsp/raspberry-pi.kdl` and the profiles in
+  `build/profiles.kdl`, both KDL. An image for several boards is built for the oldest board's
+  baseline. Recording and comparing features is not implemented.
 - Each target multiplies the packages. Packages are keyed by their resolved settings, and
   `vesper.lock` records the hash of these, so changing one profile rebuilds only what uses it.
 
@@ -239,7 +241,7 @@ platform "raspberry-pi" {
 
 ## What already makes this easy
 
-- **No code is compiled per board.** A board set only chooses `target-cpu`; the device tree
+- **No code is compiled per board.** A board set only chooses the baseline flags; the device tree
   tells the boards apart.
 - **The nucleus has no board code.** The interrupt controller and secondary-core start are
   privileged components loaded by device tree (`kernel/nucleus/src/platform.rs`,
@@ -276,7 +278,8 @@ platform "raspberry-pi" {
 
 Everything up to step 6 happens in this repo, each step useful by itself.
 
-0. **Build:** the `build/` directory, with `alruna` in place of `_board-flags` and `_cross-build`.
+0. **Build** (done): the `build/` directory, with `alruna` in place of the Justfile's `_board-flags`
+   and `_cross-build`.
 1. **Untangle:** remove the upward dependencies, gather the interfaces in one tree, drop the symlinks.
 2. **Describe:** component metadata in the ELF, the archive, Kickstart reading it, assembly that only packs.
 3. **Free the components of the build:** variants as above, each component's own settings in the

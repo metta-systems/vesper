@@ -67,7 +67,8 @@ just device
 
 One image boots on a Raspberry Pi 3, 4 and 5: it finds the board's hardware in the device
 tree the firmware passes. It is built for a board set, by default `rpi3+rpi4+rpi5`, compiled
-for the oldest core of the set; `just boards=rpi4+rpi5 device` builds for a smaller set.
+for the baseline of its oldest board (`build/bsp/raspberry-pi.kdl`); `just boards=rpi4+rpi5 device`
+builds for a smaller set.
 
 On the device boot SD card you'll need a configuration file instructing RasPi to launch in
 64-bit mode, from where the kernel is linked:

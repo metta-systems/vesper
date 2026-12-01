@@ -7,7 +7,8 @@ rust_std        := '-Zbuild-std=compiler_builtins,core,alloc -Zbuild-std-feature
 
 # The board set an image is built for: `rpi3`, `rpi4` and `rpi5` joined by `+` (for example
 # `rpi4+rpi5`). One image boots on every board of its set: the device tree the firmware passes
-# says which it is on. The code is built for the oldest core of the set (`_board-flags`).
+# says which it is on. The code is built for the baseline of the oldest board of the set
+# (build/bsp/raspberry-pi.kdl).
 # Recipes taking a `board` argument take a set;
 # `just boards=rpi5 build` (or VESPER_BOARDS) changes the default.
 boards            := env('VESPER_BOARDS', 'rpi3+rpi4+rpi5')
@@ -25,14 +26,11 @@ spi_panel_dtb     := justfile_directory() / 'targets/spi-panel-test.dtb'
 # (`just firmware-framebuffer-dtb` remakes it from targets/overlays/firmware-framebuffer.dts)
 firmware_fb_dtb   := justfile_directory() / 'targets/firmware-framebuffer-test.dtb'
 
-nucleus_link    := 'linker/nucleus.ld'
-init_link       := 'linker/kickstart.ld'
-user_link       := 'userspace/runtime/user.ld'
-test_link       := 'linker/test.ld'
-chainboot_link  := 'bin/chainboot/src/link.ld'
-privileged_link := 'linker/privileged.ld'
-cpu_start_link  := 'linker/cpu-start.ld'
+# The build tool (`_alruna` builds it): the boards' baselines and the build profiles (linker
+# script, target, flags of each kind of crate) are in its configs
+alruna          := target_root / 'debug/alruna' + ' --bsp build/bsp/raspberry-pi.kdl --profiles build/profiles.kdl'
 
+# The host tests' and lints' rustflags; the cross-built crates' are in build/profiles.kdl
 fixed_rustflags := '-D warnings -Z macro-backtrace'
 # More rustflags for every cross-built crate, e.g. `just extra_rustflags='--cfg test_boot_panic' boot-board-test debug_kernel`
 extra_rustflags := ''
@@ -40,10 +38,6 @@ extra_rustflags := ''
 # pointers kept, e.g. `just stacktrace=on boot-board-test debug_kernel`
 stacktrace := 'off'
 stacktrace_rustflags := if stacktrace == 'on' { ' --cfg stacktrace -C force-frame-pointers=yes' } else if stacktrace == 'off' { '' } else { error('stacktrace is on or off, not ' + stacktrace) }
-# Privileged (EL1) components: position-independent, linked at 0 and relocated by kickstart
-pie_rustflags   := '-C relocation-model=pie -C link-arg=--pie'
-# Device tests run in QEMU (rpi3) with the test linker script; the recipes add the board set's flags
-device_test_rustflags := fixed_rustflags + ' -C link-arg=--script=' + test_link
 
 # Sort components alphabetically!
 # EL0 userspace components, linked with the userspace runtime's user.ld
@@ -58,11 +52,6 @@ fp_target       := 'aarch64-metta-none-hardfloat'
 # (VESPER_FP_COMPONENTS): FP code in an unlisted component fails the build.
 fp_binaries := fp_components + ' midi-synth-fp'
 export VESPER_FP_COMPONENTS := fp_binaries
-# The profile overrides `midi-synth-fp` builds with: opt-level 3, where rustc's vectorizers run
-synth_fp_opt := '--config profile.release.package.vesper-synth.opt-level=3 --config profile.release.package.midi-synth.opt-level=3'
-# The profile overrides the FP components build with: opt-level 3 for the compositor and its
-# drawing code, where rustc's vectorizers run
-fp_opt := '--config profile.release.package.metta-compositor-core.opt-level=3 --config profile.release.package.compositor.opt-level=3'
 # Privileged components every kickstart image bundles (see kernel/kickstart/image.compdl)
 privileged_components := 'irqchip-bcm2836 irqchip-gicv2'
 # Start-method components Kickstart picks one of by the device tree's `enable-method` (SMP)
@@ -178,37 +167,35 @@ _default:
 
 # === Low-level: cross-compile a single crate ===
 
-# The rustflags of the board set `board`: the oldest core's CPU
-_board-flags board=boards:
-    @echo '{{ if board =~ '^rpi[345](\+rpi[345])*$' { '-C target-cpu=' + (if board =~ 'rpi3' { 'cortex-a53' } else if board =~ 'rpi4' { 'cortex-a72' } else { 'cortex-a76' }) } else { error('a board set is rpi3, rpi4 and rpi5 joined by +, not ' + board) } }}'
+# Build the build tool
+_alruna:
+    @CARGO_TARGET_DIR="{{ target_root }}" cargo build -q -p alruna
 
-# Cross-build crates (space-separated) for a board set with a linker script, features and extra
-# rustflags, into the target directory of the image configuration `board` + `image_features`
-# (the features of the image they are bundled into, which may differ from their own). Crates
-# of a `debug_kernel` image get `--cfg debug_kernel`, for their own debug-only diagnostics.
-# `cargo_args` go to cargo itself (`_build-midi-synth-fp`'s profile overrides)
-_cross-build crates board=boards linker_script='' features='' rustflags='' image_features=features target_spec=target cargo_args='':
-    @"{{ just_executable() }}" _board-flags '{{ board }}' > /dev/null
-    CARGO_TARGET_DIR="{{ target_root / (board + (if image_features == '' { '' } else { '-' + replace(image_features, ',', '+') }) + profile_suffix) }}" \
-    RUSTFLAGS="{{ fixed_rustflags }} $("{{ just_executable() }}" _board-flags '{{ board }}'){{ if image_features =~ 'debug_kernel' { ' --cfg debug_kernel' } else { '' } }}{{ if linker_script != '' { ' -C link-arg=--script=' + linker_script } else { '' } }}{{ if rustflags != '' { ' ' + rustflags } else { '' } }}{{ if extra_rustflags != '' { ' ' + extra_rustflags } else { '' } }}{{ stacktrace_rustflags }}" \
-    cargo build -Zjson-target-spec --target='{{ justfile_directory() / 'targets' / target_spec + '.json' }}' \
-      {{ if features != '' { '--features=' + features } else { '' } }} \
-      {{ rust_std }} {{ cargo_args }} \
-      --profile {{ cargo_profile }} -p {{ replace(crates, ' ', ' -p ') }}
+# Build crates (space-separated) with alruna for a board set with a profile of
+# build/profiles.kdl and features, into the target directory of the image configuration
+# `board` + `image_features` (the features of the image they are bundled into, which may differ
+# from their own). Crates of a `debug_kernel` image get `--cfg debug_kernel`, for their own
+# debug-only diagnostics
+_alruna-build crates board profile features='' image_features=features: _alruna
+    {{ alruna }} build --boards '{{ board }}' --profile '{{ profile }}' \
+      --target-dir "{{ target_root / (board + (if image_features == '' { '' } else { '-' + replace(image_features, ',', '+') }) + profile_suffix) }}" \
+      --cargo-profile {{ cargo_profile }} --features '{{ features }}' \
+      --rustflags '{{ if image_features =~ 'debug_kernel' { '--cfg debug_kernel ' } else { '' } }}{{ extra_rustflags }}{{ stacktrace_rustflags }}' \
+      {{ crates }}
 
 # === Kernel (nucleus + kickstart -> kernel-<config>.bin) ===
 
 # Build the privileged components every kickstart image bundles (see kernel/kickstart/image.compdl)
-_build-privileged board=boards image_features='': (_cross-build privileged_components board privileged_link '' pie_rustflags image_features) (_build-cpu-start board image_features)
+_build-privileged board=boards image_features='': (_alruna-build privileged_components board 'privileged' '' image_features) (_build-cpu-start board image_features)
 
 # Build the start-method components every kickstart image bundles (position-independent,
 # called by Kickstart at EL2; see kernel/kickstart/image.compdl)
-_build-cpu-start board=boards image_features='': (_cross-build cpu_start_components board cpu_start_link '' pie_rustflags image_features)
+_build-cpu-start board=boards image_features='': (_alruna-build cpu_start_components board 'cpu-start' '' image_features)
 
 # Build the EL0 driver components the kickstart image bundles (with semihosting output under 'qemu')
 _build-drivers board=boards features='' image_features=features:
-    "{{ just_executable() }}" _cross-build '{{ driver_components }}' '{{ board }}' '{{ user_link }}' '{{ if features =~ "qemu" { "qemu" } else { "" } }}' '' '{{ image_features }}'
-    "{{ just_executable() }}" _cross-build '{{ fp_driver_components }}' '{{ board }}' '{{ user_link }}' '{{ if features =~ "qemu" { "qemu" } else { "" } }}' '' '{{ image_features }}' '{{ fp_target }}' '{{ fp_opt }}'
+    "{{ just_executable() }}" _alruna-build '{{ driver_components }}' '{{ board }}' user '{{ if features =~ "qemu" { "qemu" } else { "" } }}' '{{ image_features }}'
+    "{{ just_executable() }}" _alruna-build '{{ fp_driver_components }}' '{{ board }}' user-fp '{{ if features =~ "qemu" { "qemu" } else { "" } }}' '{{ image_features }}'
 
 # Build kernel for a board set (features: '' for hw, 'qemu' for emulation) into target/images/kernel-<config>.bin
 [group("build")]
@@ -216,7 +203,7 @@ build board=boards features='': (_build-kernel board features)
 
 alias b := build
 
-_build-kernel board features config=(board + (if features == '' { '' } else { '-' + replace(features, ',', '+') }) + profile_suffix): (_cross-build 'nucleus' board nucleus_link features) (_build-privileged board features) (_build-drivers board features) (_cross-build 'kickstart' board init_link features)
+_build-kernel board features config=(board + (if features == '' { '' } else { '-' + replace(features, ',', '+') }) + profile_suffix): (_alruna-build 'nucleus' board 'nucleus' features) (_build-privileged board features) (_build-drivers board features) (_alruna-build 'kickstart' board 'kickstart' features)
     @mkdir -p "{{ images_dir }}"
     {{ objcopy }} --strip-all -O binary "{{ target_root / config / target / image_profile / 'kickstart' }}" "{{ images_dir / 'kernel-' + config + '.bin' }}"
     @# TODO: print final binary size!
@@ -224,7 +211,7 @@ _build-kernel board features config=(board + (if features == '' { '' } else { '-
 
 # Build the EL0 userspace components (linked with the userspace runtime's user.ld) for the
 # image configuration `board` + `image_features`
-_build-components board=boards features='qemu' image_features=features: (_cross-build user_components board user_link features '' image_features) (_cross-build fp_components board user_link features '' image_features fp_target fp_opt)
+_build-components board=boards features='qemu' image_features=features: (_alruna-build user_components board 'user' features image_features) (_alruna-build fp_components board 'user-fp' features image_features)
 
 # === E2E test kernels (Kickstart images with test programs) ===
 
@@ -234,7 +221,7 @@ _build-components board=boards features='qemu' image_features=features: (_cross-
 # build them first (_build-endpoint-test …). `crate_features` are features of
 # `crate` alone, for a variant of its image (midi-test's `fp-mode`): the image
 # is then named `crate-crate_features-config`.
-_build-test-kernel crate board=boards features=test_kernel_features crate_features='' config=(board + (if features == '' { '' } else { '-' + replace(features, ',', '+') }) + profile_suffix) all_crate_features=(if crate_features == '' { features } else { features + ',' + crate_features }): (_cross-build 'nucleus' board nucleus_link features) (_build-privileged board features) (_build-drivers board features) (_cross-build crate board init_link all_crate_features '' features)
+_build-test-kernel crate board=boards features=test_kernel_features crate_features='' config=(board + (if features == '' { '' } else { '-' + replace(features, ',', '+') }) + profile_suffix) all_crate_features=(if crate_features == '' { features } else { features + ',' + crate_features }): (_alruna-build 'nucleus' board 'nucleus' features) (_build-privileged board features) (_build-drivers board features) (_alruna-build crate board 'kickstart' all_crate_features features)
     @mkdir -p "{{ images_dir }}"
     {{ objcopy }} --strip-all -O binary "{{ target_root / config / target / image_profile / crate }}" "{{ images_dir / crate + (if crate_features == '' { '' } else { '-' + replace(crate_features, ',', '+') }) + '-' + config + '.bin' }}"
     @echo "{{ok_label}} {{ crate }} built for {{ board }} [{{ features }}]"
@@ -309,25 +296,25 @@ _build-sdhci-test board=boards: (_build-components board 'qemu' test_kernel_feat
 _build-spi-test board=boards: (_build-components board 'qemu' test_kernel_features) (_build-test-kernel 'spi-test' board)
 
 # Build display-test's programs: its display_v1 probe and the log server, for the image configuration `board` + `image_features`; only display-test bundles the probe, so it is not in `user_components`
-_build-display-probe board=boards features='qemu' image_features=features: (_cross-build 'display-test-probe log-server' board user_link features '' image_features)
+_build-display-probe board=boards features='qemu' image_features=features: (_alruna-build 'display-test-probe log-server' board 'user' features image_features)
 
 # Build the display-test e2e kernel (the PL011, the log server, the mailbox and fb components, and a probe program calling fb through display_v1)
 _build-display-test board=boards: (_build-components board 'qemu' test_kernel_features) (_build-display-probe board 'qemu' test_kernel_features) (_build-test-kernel 'display-test' board)
 
 # Build every-test's programs: the echo_v1 exporter and the client importing it via every, for the image configuration `board` + `image_features`; only every-test bundles them, so they are not in `user_components`
-_build-every-programs board=boards features='qemu' image_features=features: (_cross-build 'every-echo every-client' board user_link features '' image_features)
+_build-every-programs board=boards features='qemu' image_features=features: (_alruna-build 'every-echo every-client' board 'user' features image_features)
 
 # Build the every-test e2e kernel (three programs exporting echo_v1 and a client importing it via every max 2)
 _build-every-test board=boards: (_build-components board 'qemu' test_kernel_features) (_build-every-programs board 'qemu' test_kernel_features) (_build-test-kernel 'every-test' board)
 
 # Build placement-test's program: an unpinned spinner, for the image configuration `board` + `image_features`; only placement-test bundles it, so it is not in `user_components`
-_build-placement-programs board=boards features='qemu' image_features=features: (_cross-build 'placement-spinner' board user_link features '' image_features)
+_build-placement-programs board=boards features='qemu' image_features=features: (_alruna-build 'placement-spinner' board 'user' features image_features)
 
 # Build the placement-test e2e kernel (five unpinned spinners the idle cores' dispatchers pull from the boot core)
 _build-placement-test board=boards: (_build-components board 'qemu' test_kernel_features) (_build-placement-programs board 'qemu' test_kernel_features) (_build-test-kernel 'placement-test' board)
 
 # Build layout-test's program: the display_layout_v1 client, for the image configuration `board` + `image_features`; only layout-test bundles it, so it is not in `user_components`
-_build-layout-programs board=boards features='qemu' image_features=features: (_cross-build 'layout-client' board user_link features '' image_features)
+_build-layout-programs board=boards features='qemu' image_features=features: (_alruna-build 'layout-client' board 'user' features image_features)
 
 # Build the layout-test e2e kernel (the compositor on the framebuffer, and the layout client as an arranger and as a reader)
 _build-layout-test board=boards: (_build-components board 'qemu' test_kernel_features) (_build-layout-programs board 'qemu' test_kernel_features) (_build-test-kernel 'layout-test' board)
@@ -339,7 +326,7 @@ _build-compositor-test board=boards: (_build-components board 'qemu' test_kernel
 _build-window-events-test board=boards: (_build-components board 'qemu' test_kernel_features) (_build-test-kernel 'window-events-test' board)
 
 # Build log-test's programs: the probe and the log server, for the image configuration `board` + `image_features`; only log-test bundles the probe, so it is not in `user_components`
-_build-log-probe board=boards features='qemu' image_features=features: (_cross-build 'log-probe log-server' board user_link features '' image_features)
+_build-log-probe board=boards features='qemu' image_features=features: (_alruna-build 'log-probe log-server' board 'user' features image_features)
 
 # Build the log-test e2e kernel: the PL011 driver, the log server and a probe whose Threads overflow a stack and panic
 _build-log-test board=boards: (_build-components board 'qemu' test_kernel_features) (_build-log-probe board 'qemu' test_kernel_features) (_build-test-kernel 'log-test' board)
@@ -372,17 +359,17 @@ firmware-framebuffer-dtb:
     fdtoverlay -i "{{ rpi5_dtb }}" -o "{{ firmware_fb_dtb }}" "{{ target_root / 'firmware-framebuffer.dtbo' }}"
 
 # Build midi-test's programs: the player, the MIDI synthesiser and the log server, with the trimmed SoundFont and the song they bundle, for the image configuration `board` + `image_features`; only midi-test bundles the player, so it is not in `user_components`
-_build-midi-player board=boards features='qemu' image_features=features: (_cross-build 'midi-player midi-synth log-server' board user_link features '' image_features)
+_build-midi-player board=boards features='qemu' image_features=features: (_alruna-build 'midi-player midi-synth log-server' board 'user' features image_features)
 
 # Build the midi-test e2e kernel: the MIDI synthesiser, a player program with the test song (Bach's Prelude in C, with the bank trimmed to it, both in userspace/midi-synth/fixtures), audio-test's drivers, the mailbox, the PL011 and the log server; no Wood, compositor or USB
 _build-midi-test board=boards: (_build-components board 'qemu' test_kernel_features) (_build-midi-player board 'qemu' test_kernel_features) (_build-test-kernel 'midi-test' board)
 
 # Build the MIDI synthesiser with the f64 engine, `midi-synth-fp` (AUDIO-20): the
 # midi-synth package with `fp-mode`, for the hard-float target, an FP component (`fp_binaries`).
-# The two synthesiser crates build at opt-level 3 (`synth_fp_opt`): the workspace's 's' keeps
+# The two synthesiser crates build at opt-level 3 (the `synth-fp` profile): the workspace's 's' keeps
 # rustc's vectorizers off, and fat LTO optimises at the linked crate's level, so midi-synth needs
 # it too (`_synth-fp-vectorized` checks the result)
-_build-midi-synth-fp board=boards features='qemu' image_features=features crate_features=(features + (if features == '' { '' } else { ',' }) + 'fp-mode'): (_cross-build 'midi-synth' board user_link crate_features '' image_features fp_target synth_fp_opt)
+_build-midi-synth-fp board=boards features='qemu' image_features=features crate_features=(features + (if features == '' { '' } else { ',' }) + 'fp-mode'): (_alruna-build 'midi-synth' board 'synth-fp' crate_features image_features)
 
 # Build midi-test with `midi-synth-fp` in place of the integer synthesiser (its `fp-mode`
 # feature): target/images/midi-test-fp-mode-<config>.bin
@@ -392,7 +379,7 @@ _build-midi-fp-test board=boards: (_build-components board 'qemu' test_kernel_fe
 # its music, with the trimmed SoundFont it bundles, and the log server that writes their lines to
 # the UART, for the image configuration `board` + `image_features`; only wood-test bundles them,
 # so they are not in `user_components`
-_build-wood board=boards features='qemu' image_features=features: _wood-soundfont (_cross-build 'wood midi-synth log-server' board user_link features '' image_features)
+_build-wood board=boards features='qemu' image_features=features: _wood-soundfont (_alruna-build 'wood midi-synth log-server' board 'user' features image_features)
 
 # Build the wood-test e2e kernel: compositor-test's components plus Wood, the Room Doom engine in a window of its own
 _build-wood-test board=boards: (_build-components board 'qemu' test_kernel_features) (_build-wood board 'qemu' test_kernel_features) (_build-test-kernel 'wood-test' board)
@@ -453,7 +440,7 @@ boot-board-test features='': (_build-board-test-hw boards features) chainofcomma
     target/debug/chainofcommand {{ chainofcommand_args }} --kernel "{{ images_dir / 'board-test-' + boards + (if features == '' { '' } else { '-' + replace(features, ',', '+') }) + profile_suffix + '.bin' }}"
 
 # Build panel-test's programs: its display_v1 probe and the log server, for the image configuration `board` + `image_features`; only panel-test bundles the probe, so it is not in `user_components`
-_build-panel-probe board=boards features='' image_features=features: (_cross-build 'panel-test-probe log-server' board user_link features '' image_features)
+_build-panel-probe board=boards features='' image_features=features: (_alruna-build 'panel-test-probe log-server' board 'user' features image_features)
 
 # Build panel-test for the boards (no QEMU, no semihosting): only the SPI panel's chain, the spi component, the ILI9341 panel driver with what they need and a probe drawing through its display_v1, their lines on the UART through the log server
 _build-panel-test-hw board=boards features='': (_build-components board '' features) (_build-panel-probe board '' features) (_build-test-kernel 'panel-test' board features)
@@ -500,7 +487,7 @@ boot-wood-test: _build-wood-test-hw chainofcommand
 [group("build")]
 build-chainboot board=boards features='': (_build-chainboot board features)
 
-_build-chainboot board features config=(board + (if features == '' { '' } else { '-' + replace(features, ',', '+') }) + profile_suffix): (_cross-build 'chainboot' board chainboot_link features)
+_build-chainboot board features config=(board + (if features == '' { '' } else { '-' + replace(features, ',', '+') }) + profile_suffix): (_alruna-build 'chainboot' board 'chainboot' features)
     @mkdir -p "{{ images_dir }}"
     {{ objcopy }} --strip-all -O binary "{{ target_root / config / target / image_profile / 'chainboot' }}" "{{ images_dir / 'chainboot-' + config + '.bin' }}"
     @just _audit-chainboot-exclusives "{{ target_root / config / target / image_profile / 'chainboot' }}"
@@ -783,18 +770,18 @@ test: _test-device _test-chainboot test-host _test-debug-console _test-key-table
 alias t := test
 
 # Run device crate tests in QEMU (rpi3) --verbose
-_test-device: (_cross-build 'nucleus' boards nucleus_link 'qemu') (_build-privileged boards 'qemu') (_build-drivers boards 'qemu')
-    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" RUSTFLAGS="{{ device_test_rustflags }} $("{{ just_executable() }}" _board-flags '{{ boards }}')" \
+_test-device: (_alruna-build 'nucleus' boards 'nucleus' 'qemu') (_build-privileged boards 'qemu') (_build-drivers boards 'qemu')
+    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ boards }}' --profile test -- \
     cargo test --tests {{ target_json }} --features=qemu {{ rust_std }} \
-      --workspace --exclude=chainofcommand --exclude=makesd --exclude=fp-scan --exclude=vesper-image-build --exclude=metta-meddle --exclude=meddler --exclude=chainboot --exclude=sf2-trim --exclude=wad-music --exclude=vesper-synth
+      --workspace --exclude=chainofcommand --exclude=alruna --exclude=makesd --exclude=fp-scan --exclude=vesper-image-build --exclude=metta-meddle --exclude=meddler --exclude=chainboot --exclude=sf2-trim --exclude=wad-music --exclude=vesper-synth
 
-    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" RUSTFLAGS="{{ device_test_rustflags }} $("{{ just_executable() }}" _board-flags '{{ boards }}')" \
+    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ boards }}' --profile test -- \
     cargo test --doc {{ target_json }} --features=qemu {{ rust_std }} \
-    --workspace --exclude=chainofcommand --exclude=makesd --exclude=fp-scan --exclude=vesper-image-build --exclude=metta-meddle --exclude=meddler --exclude=chainboot --exclude=sf2-trim --exclude=wad-music --exclude=vesper-synth --exclude=vesper-boot-uart
+    --workspace --exclude=chainofcommand --exclude=alruna --exclude=makesd --exclude=fp-scan --exclude=vesper-image-build --exclude=metta-meddle --exclude=meddler --exclude=chainboot --exclude=sf2-trim --exclude=wad-music --exclude=vesper-synth --exclude=vesper-boot-uart
 
 # Run one nucleus integration test binary in QEMU (rpi3)
-_test-nucleus test features='qemu':
-    RUSTFLAGS="{{ device_test_rustflags }} $("{{ just_executable() }}" _board-flags '{{ boards }}')" \
+_test-nucleus test features='qemu': _alruna
+    {{ alruna }} run --boards '{{ boards }}' --profile test -- \
     cargo test -p nucleus --test {{ test }} {{ target_json }} \
       --features={{ features }} {{ rust_std }}
 
@@ -1277,8 +1264,8 @@ _test-shell: (build boards 'qemu')
     @echo "{{ ok_label }} shell answered help, the LED commands, an unknown command and end, and drew in a window of the compositor"
 
 # Run chainboot tests in QEMU (rpi3) with its own linker script
-_test-chainboot:
-    RUSTFLAGS="{{ fixed_rustflags }} $("{{ just_executable() }}" _board-flags '{{ boards }}') -C link-arg=--script={{ chainboot_link }}" \
+_test-chainboot: _alruna
+    {{ alruna }} run --boards '{{ boards }}' --profile chainboot -- \
     cargo test {{ target_json }} --features=qemu {{ rust_std }} \
       -p chainboot
 
@@ -1299,7 +1286,7 @@ _test-runner binary_path:
 # log server, Wood's music synthesiser, chainboot protocol and chainofcommand.
 # Run the host-side tests natively
 [group("test")]
-test-host: _test-object-host _test-platform-host _test-meddle _test-usb-host _test-input-host _test-compositor-host _test-dispatcher-host _test-log-host _test-vesper-synth _test-chainboot-host _test-makesd-host _test-fp-scan-host
+test-host: _test-object-host _test-platform-host _test-meddle _test-usb-host _test-input-host _test-compositor-host _test-dispatcher-host _test-log-host _test-vesper-synth _test-chainboot-host _test-alruna-host _test-makesd-host _test-fp-scan-host
 
 # Run one opt-in (`host-tests`) integration test natively (currently AArch64 hosts); the firmware's device trees are pulled first, for the devicetree test
 _host-test package test features='host-tests': _firmware
@@ -1332,6 +1319,10 @@ _test-dispatcher-host: (_host-test 'root-dispatcher' 'policy')
 # Run the log server's host tests: the line header, the client's buffer set, line cutting and the server's output line
 _test-log-host: (_host-test 'log-server' 'protocol')
 
+# Run alruna's unit tests: the BSP and profile configs, the order of rustflags and cargo's arguments
+_test-alruna-host:
+    cargo test -p alruna
+
 # Run makesd's unit tests: the KDL config, FAT volumes read back (long names, directories, reproducible, FAT32 by request) and the MBR's bytes
 _test-makesd-host:
     cargo test -p makesd
@@ -1356,12 +1347,13 @@ _profile-synth:
 # === Lints ===
 
 # Cross-clippy the workspace for a board with a feature set
-_cross-clippy board=boards features='':
-    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" RUSTFLAGS="{{ fixed_rustflags }} $("{{ just_executable() }}" _board-flags '{{ board }}'){{ if features =~ 'debug_kernel' { ' --cfg debug_kernel' } else { '' } }}{{ if extra_rustflags != '' { ' ' + extra_rustflags } else { '' } }}{{ stacktrace_rustflags }}" \
+_cross-clippy board=boards features='': _alruna
+    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ board }}' --profile lint \
+      --rustflags '{{ if features =~ 'debug_kernel' { '--cfg debug_kernel ' } else { '' } }}{{ extra_rustflags }}{{ stacktrace_rustflags }}' -- \
     cargo clippy {{ target_json }} \
       {{ if features != '' { '--features=' + features } else { '' } }} \
       {{ rust_std }} \
-      --workspace --exclude=chainofcommand --exclude=makesd --exclude=fp-scan --exclude=vesper-image-build --exclude=metta-meddle --exclude=meddler --exclude=sf2-trim --exclude=wad-music \
+      --workspace --exclude=chainofcommand --exclude=alruna --exclude=makesd --exclude=fp-scan --exclude=vesper-image-build --exclude=metta-meddle --exclude=meddler --exclude=sf2-trim --exclude=wad-music \
       -- --deny warnings --allow deprecated
 
 # The images the workspace clippy's build scripts embed (the kernel, the components, log-test's, panel-test's, display-test's, every-test's, placement-test's and midi-test's programs, Wood)
@@ -1372,8 +1364,8 @@ _clippy-artifacts: (build boards 'qemu') (_build-components boards 'qemu') (_bui
 clippy: _clippy-artifacts (_cross-clippy boards '') (_cross-clippy 'rpi5' '') (_cross-clippy boards 'noserial') (_cross-clippy boards 'qemu') (_cross-clippy boards 'noserial,qemu') (_cross-clippy boards 'jtag') (_cross-clippy boards 'noserial,jtag') (build boards 'qemu,debug_kernel') (_cross-clippy boards 'debug_kernel') (_cross-clippy boards 'qemu,debug_kernel') (_cross-clippy boards 'qemu,fp_trap_test') (_cross-clippy boards 'mmu') (_clippy-fp boards '') (_clippy-fp boards 'qemu') _clippy-host
 
 # Cross-clippy the FP/SIMD components for the hard-float target they are built for
-_clippy-fp board=boards features='':
-    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" RUSTFLAGS="{{ fixed_rustflags }} $("{{ just_executable() }}" _board-flags '{{ board }}')" \
+_clippy-fp board=boards features='': _alruna
+    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ board }}' --profile lint -- \
     cargo clippy -Zjson-target-spec --target='{{ justfile_directory() / 'targets' / fp_target + '.json' }}' \
       {{ if features != '' { '--features=' + features } else { '' } }} \
       {{ rust_std }} -p {{ replace(fp_components, ' ', ' -p ') }} \
@@ -1417,12 +1409,13 @@ _clippy-log-host: (_host-clippy 'log-server' 'protocol')
 _clippy-coc: (_host-clippy 'vesper-chainboot-protocol' 'chainboot_protocol')
     cargo clippy -p vesper-image-build -- --deny warnings --allow deprecated # FIXME Shouldn't be here!
     cargo clippy -p chainofcommand --all-targets -- --deny warnings --allow deprecated
+    cargo clippy -p alruna --all-targets -- --deny warnings --allow deprecated
     cargo clippy -p makesd --all-targets -- --deny warnings --allow deprecated
     cargo clippy -p fp-scan --all-targets -- --deny warnings --allow deprecated
 
 # Cross-clippy only the USB stack crates (controller, core, host library, HID) for a board with a feature set
-_cross-clippy-usb board=boards features='':
-    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" RUSTFLAGS="{{ fixed_rustflags }} $("{{ just_executable() }}" _board-flags '{{ board }}')" \
+_cross-clippy-usb board=boards features='': _alruna
+    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ board }}' --profile lint -- \
     cargo clippy {{ target_json }} \
       {{ if features != '' { '--features=' + features } else { '' } }} \
       {{ rust_std }} \
@@ -1433,8 +1426,8 @@ _cross-clippy-usb board=boards features='':
 _clippy-usb: (_cross-clippy-usb boards '') (_cross-clippy-usb boards 'qemu') _clippy-usb-host
 
 # Cross-clippy only the log crates (the log server component, its log_v1 interface crates, the client library, libserial-trace, which sends through it, and log-test's probe) for a board with a feature set
-_cross-clippy-log board=boards features='':
-    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" RUSTFLAGS="{{ fixed_rustflags }} $("{{ just_executable() }}" _board-flags '{{ board }}')" \
+_cross-clippy-log board=boards features='': _alruna
+    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ board }}' --profile lint -- \
     cargo clippy {{ target_json }} \
       {{ if features != '' { '--features=' + features } else { '' } }} \
       {{ rust_std }} \
@@ -1445,8 +1438,8 @@ _cross-clippy-log board=boards features='':
 _clippy-log: (_cross-clippy-log boards '') (_cross-clippy-log boards 'qemu') _clippy-log-host
 
 # Cross-clippy only Wood (the Room engine's Vesper program) for a board with a feature set
-_cross-clippy-wood board=boards features='':
-    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" RUSTFLAGS="{{ fixed_rustflags }} $("{{ just_executable() }}" _board-flags '{{ board }}')" \
+_cross-clippy-wood board=boards features='': _alruna
+    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ board }}' --profile lint -- \
     cargo clippy {{ target_json }} \
       {{ if features != '' { '--features=' + features } else { '' } }} \
       {{ rust_std }} \
@@ -1457,8 +1450,8 @@ _cross-clippy-wood board=boards features='':
 _clippy-wood: (_cross-clippy-wood boards '') (_cross-clippy-wood boards 'qemu')
 
 # Cross-clippy only the audio crates (the clock manager, DMA and PWM audio components, their interface crates and the audio test client) for a board with a feature set
-_cross-clippy-audio board=boards features='':
-    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" RUSTFLAGS="{{ fixed_rustflags }} $("{{ just_executable() }}" _board-flags '{{ board }}')" \
+_cross-clippy-audio board=boards features='': _alruna
+    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ board }}' --profile lint -- \
     cargo clippy {{ target_json }} \
       {{ if features != '' { '--features=' + features } else { '' } }} \
       {{ rust_std }} \
@@ -1469,27 +1462,27 @@ _cross-clippy-audio board=boards features='':
 _clippy-audio: (_cross-clippy-audio boards '') (_cross-clippy-audio boards 'qemu') (_host-clippy 'cprman-bcm2835' 'cprman') (_host-clippy 'dma-bcm2835' 'dma') (_host-clippy 'spi-bcm2835' 'spi') (_host-clippy 'audio-pwm-bcm2835' 'pwm') (_host-clippy 'audio-pwm-bcm2835' 'stream')
 
 # Lint Wood's music synthesiser: the library, the MIDI synthesiser component and midi-test's player (with and without `qemu`) for the target, the library and the component with `fp-mode` for the hard-float target, their host tests (also with `fp-mode`), the bank-trimming tool (sf2-trim) and Wood's song export (wad-music)
-_clippy-vesper-synth: (_host-clippy 'vesper-synth' 'synth') (_host-clippy 'midi-synth' 'session') (_host-clippy 'vesper-synth' 'synth' 'host-tests,fp-mode') (_host-clippy 'midi-synth' 'session' 'host-tests,fp-mode') (_host-clippy 'midi-player' 'song')
-    RUSTFLAGS="{{ fixed_rustflags }} $("{{ just_executable() }}" _board-flags '{{ boards }}')" \
+_clippy-vesper-synth: _alruna (_host-clippy 'vesper-synth' 'synth') (_host-clippy 'midi-synth' 'session') (_host-clippy 'vesper-synth' 'synth' 'host-tests,fp-mode') (_host-clippy 'midi-synth' 'session' 'host-tests,fp-mode') (_host-clippy 'midi-player' 'song')
+    {{ alruna }} run --boards '{{ boards }}' --profile lint -- \
     cargo clippy {{ target_json }} {{ rust_std }} -p vesper-synth -p midi-synth -p midi-synth-server -p midi-synth-client -p midi-player \
       -- --deny warnings --allow deprecated
-    RUSTFLAGS="{{ fixed_rustflags }} $("{{ just_executable() }}" _board-flags '{{ boards }}')" \
+    {{ alruna }} run --boards '{{ boards }}' --profile lint -- \
     cargo clippy {{ target_json }} {{ rust_std }} -p midi-synth -p midi-player --features qemu \
       -- --deny warnings --allow deprecated
-    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" RUSTFLAGS="{{ fixed_rustflags }} $("{{ just_executable() }}" _board-flags '{{ boards }}')" \
+    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ boards }}' --profile lint -- \
     cargo clippy -Zjson-target-spec --target='{{ justfile_directory() / 'targets' / fp_target + '.json' }}' {{ rust_std }} \
       -p vesper-synth -p midi-synth --features midi-synth/fp-mode,midi-synth/qemu \
       -- --deny warnings --allow deprecated
     RUSTFLAGS="{{ fixed_rustflags }}" cargo clippy -p sf2-trim -p wad-music --all-targets -- --deny warnings --allow deprecated
 
 # Check that Wood's music synthesiser calls no soft-float routine in its target build (AUDIO-9: integer only): the vesper-synth library, and the linked MIDI synthesiser component, which must hold none of them; the core library is checked too, to show the pattern finds them
-_synth-no-float: (_cross-build 'midi-synth' boards user_link '')
+_synth-no-float: (_alruna-build 'midi-synth' boards 'user')
     #!/usr/bin/env bash
     set -euo pipefail
     # A dev build of its own: its core keeps the float code that shows the
     # pattern works (a release core with LTO references none).
     export CARGO_TARGET_DIR="{{ target_root / 'synth-no-float' }}"
-    RUSTFLAGS="{{ fixed_rustflags }} $("{{ just_executable() }}" _board-flags '{{ boards }}')" \
+    {{ alruna }} run --boards '{{ boards }}' --profile lint -- \
       cargo build {{ target_json }} {{ rust_std }} -p vesper-synth
     artifacts="$CARGO_TARGET_DIR/{{ target }}/debug"
     pattern='^__(add|sub|mul|div|neg|pow)[sdt]f[23]$|^__(fix|fixuns)[sdt]f[sdt]i$|^__float(un)?[sdt]i[sdt]f$|^__(extend|trunc)[sdt]f[sdt]f2$|^__(eq|ne|lt|le|gt|ge|un|cmp)[sdt]f2$|^__powi[sdt]f2$'

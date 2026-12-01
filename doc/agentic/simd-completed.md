@@ -67,8 +67,8 @@ contract, and the history in version control.
 
 ## P-SIMD-3: build side
 
-- [x] Target: `targets/aarch64-metta-none-hardfloat.json`; `_cross-build` takes the
-  target spec, and `_build-components` builds `fp_components` (`fp-worker`) with it.
+- [x] Target: `targets/aarch64-metta-none-hardfloat.json`; the `user-fp` build profile
+  names it, and `_build-components` builds `fp_components` (`fp-worker`) with it.
   Linted by `_clippy-fp` in `just clippy`.
 - [x] `tools/fp-scan`: encoding classes (bits 27:26, SVE, FPCR/FPSR), `$d` data skipped,
   hits with their symbol; library and binary. Host tests in `just _test-fp-scan-host`.
