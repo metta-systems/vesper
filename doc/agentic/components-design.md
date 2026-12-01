@@ -130,7 +130,7 @@ Maintainer direction, 2026-10-12. `property` accepts only a whitelist of tags kn
 
 #### COMPONENTS-26: PCI host bridges
 
-2026-11-13. The outbound memory windows of every enabled PCI host bridge (`device_type = "pci"`, its `ranges`) become device Untypeds like the register ranges. A driver whose manifest entry says `pci_host = true` receives them (`DriverInit::pci`), with its node's parsed outbound and inbound (`dma-ranges`) windows, the first register range of its MSI controller when `msi-parent` names another node, and the first register range and specifier of every reset its node's `resets` names; it pulses those resets itself. MSIs are set up from the start. Where another controller turns each MSI vector into its own interrupt line (the BCM2712 MIP), the driver gets only the last vector's line, for a self-test that raises it from software.
+2026-11-13. The outbound memory windows of every enabled PCI host bridge (`device_type = "pci"`, its `ranges`) become device Untypeds like the register ranges. A driver whose manifest entry says `pci-host #true` receives them (`DriverInit::pci`), with its node's parsed outbound and inbound (`dma-ranges`) windows, the first register range of its MSI controller when `msi-parent` names another node, and the first register range and specifier of every reset its node's `resets` names; it pulses those resets itself. MSIs are set up from the start. Where another controller turns each MSI vector into its own interrupt line (the BCM2712 MIP), the driver gets only the last vector's line, for a self-test that raises it from software.
 
 #### COMPONENTS-27: PCI child drivers
 
@@ -140,9 +140,9 @@ Maintainer direction, 2026-10-12. `property` accepts only a whitelist of tags kn
 
 The shell is the first EL0 component without a device node. It ports the commands of `userspace/shell.rs` the maintainer marked: `help`, `led on`, `led off` (through the mailbox), `draw` (the former `disp`: it paints some static graphics, text and shapes, and the first time releases an extra Thread of the shell that keeps rendering lava blobs, metaballs, continuously) and `end`. `feats`, `mmu`, `map` and `trap` are not ported. It lives in `userspace/shell/`. The sections below are the maintainer's decisions of 2026-10-13 unless dated otherwise.
 
-#### COMPONENTS-28: `[[component]]` loading
+#### COMPONENTS-28: component loading
 
-Kickstart loads the `[[component]]` entries of its image (today only test builders load them), with their imports. An entry can ask for extra Threads, since the shell needs one for background framebuffer rendering.
+Kickstart loads the `component` entries of its image (today only test builders load them), with their imports. An entry can ask for extra Threads, since the shell needs one for background framebuffer rendering.
 
 #### COMPONENTS-29: console wiring
 
@@ -156,7 +156,7 @@ A component that imports `fb_v1` receives, in `DriverInit::map_window`, its seco
 
 #### COMPONENTS-31: fonts as resources
 
-The boot image carries a `[[resource]]` entry, a new kind of image content that Kickstart wires up; a component names the resources it maps in a `resources = [...]` list of its manifest entry. Kickstart maps each read-only at `libimage::RESOURCE_BASE` (page-aligned, one after another) and reports `(base, len)` in `DriverInit::resources` in that order. (The maintainer expected the shell to name the font in `uses`; the manifest list is the current form, pending that decision: N-COMPONENTS-3.)
+The boot image carries a `resource` entry, a new kind of image content that Kickstart wires up; a component names the resources it maps in the `resources` list of its manifest entry. Kickstart maps each read-only at `libimage::RESOURCE_BASE` (page-aligned, one after another) and reports `(base, len)` in `DriverInit::resources` in that order. (The maintainer expected the shell to name the font in `uses`; the manifest list is the current form, pending that decision: N-COMPONENTS-3.)
 
 #### COMPONENTS-32: the surface window
 
@@ -173,3 +173,13 @@ Ported from the kernel-era display code; a more flexible type may follow.
 #### COMPONENTS-35: write-combining mappings for device Frames
 
 Provided by the [MEMORY-4](memory-design.md#memory-4-frame-memory-attributes): `fb` carves the framebuffer Frames with a `WriteCombining` ceiling.
+
+### Image manifests
+
+#### COMPONENTS-36: component declaration lists
+
+2026-12-01. An image's manifest is a component declaration list, `image.compdl`, in KDL: an ordered list of `driver`, `program`, `component`, `resource`, `nucleus`, `privileged` and `cpu-start` entries. A program names its binary (`program "shell" { binary "shell" }`), or a binary holds the programs that run it, which share its interfaces (`binary "every-echo" { program "echo_a"; program "echo_b" }`): the second form is for many instances of one binary. `schemas/component-list.schema.kdl`, in the KDL Schema language, says what a list may hold; `libs/image-build` checks every list against it when it builds an image, and its host tests check every list in the repository.
+
+#### COMPONENTS-37: include directories
+
+2026-12-01. Paths in a list are relative and never contain `..`: each is looked for in the list's own directory, then in the include directories given to the image build, in order, as with `-I` of `meddler`. The build scripts give the repository root.

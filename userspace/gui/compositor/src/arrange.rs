@@ -3,7 +3,7 @@
 //!
 //! Any client reads. A set function first checks the layout bit of the key's
 //! badge (`libdevice_driver::LAYOUT_BADGE`, set by Kickstart for a client
-//! whose manifest entry says `layout = true`), then works on the state under a
+//! whose manifest entry says `layout #true`), then works on the state under a
 //! turn. An output turns itself when `display_v1.describe` listed the turn;
 //! otherwise it stands upright and the compositor turns its pixels while
 //! drawing (MULTI-DISPLAY-5). Every change goes through `State::apply_layout`,

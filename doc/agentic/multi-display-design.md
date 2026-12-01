@@ -47,7 +47,7 @@ with its own back buffer. A window spanning two outputs is composed into both.
 ## MULTI-DISPLAY-4: arrangement through `display_layout_v1`, not persisted
 
 2026-11-24. Arrangement comes from a runtime API, `display_layout_v1`, obtained
-through `compositor_v1`. Any client may read it. Writes need `layout = true` on
+through `compositor_v1`. Any client may read it. Writes need `layout #true` on
 the client's manifest entry. Not persisted: every boot starts from a row of
 outputs in discovery order, unrotated.
 
@@ -156,7 +156,7 @@ flowchart LR
     panel["panel-ili9341"] -- "display_v1: flush" --> comp
     panel -- "spi_v1" --> spi["spi"]
     comp -- "compositor_v1" --> client["clients"]
-    client -- "display_layout_v1 (read; write if layout = true)" --> comp
+    client -- "display_layout_v1 (read; write if layout #true)" --> comp
 ```
 
 Each output is one `display_v1` instance. The compositor keeps an **output
@@ -437,7 +437,7 @@ installs `pipe_v1` keys:
 ## compositor_v1, new:
     ## Install the keys of display_layout_v1, one per function in declaration
     ## order, in the lent table from `first_slot`, badged with the caller's
-    ## badge. A caller whose manifest entry says `layout = true` may set; any
+    ## badge. A caller whose manifest entry says `layout #true` may set; any
     ## other gets not_permitted from the set functions.
     display_layout(card32 first_slot) lends (key_table into)
         installs (display_layout_v1)
@@ -466,7 +466,7 @@ local interface display_layout_v1
                  rotation rotation, card32 width_mm, card32 height_mm)
         raises (no_output);
 
-    ## Arrangement (layout = true only).
+    ## Arrangement (layout #true only).
     set_position(card32 id, int32 x, int32 y)
         raises (no_output, not_permitted, overlaps);
     set_rotation(card32 id, rotation rotation)
@@ -494,8 +494,8 @@ local interface display_layout_v1
 - **The write gate.** Kickstart badges `compositor_v1` keys with the base of the
   client's shared area, which is page-aligned. It sets bit 0 of that badge
   (`libdevice_driver::LAYOUT_BADGE`) for a client whose manifest entry has
-  `layout = true`:
-  - in image-build, a new field `layout` on `[[component]]` and `[[driver]]`;
+  `layout #true`:
+  - in image-build, a new field `layout` on `program` and `driver`;
   - in libimage, `DriverImage.layout`;
   - in Kickstart, `badge | LAYOUT_BADGE` for that client's `compositor_v1`
     imports only.
@@ -521,7 +521,7 @@ local interface display_layout_v1
   meantime.
 - **Clients.** The shell's prompt has `layout`, `layout turn <id>
   <0|90|180|270>` and `layout move <id> <x> <y>`, and the production image
-  gives the shell `layout = true`. layout-test (QEMU) loads one client twice:
+  gives the shell `layout #true`. layout-test (QEMU) loads one client twice:
   - the arranger turns and moves the framebuffer, through the software turn;
   - the reader is refused every change.
 - **Layout EventCount.** When the compositor changes the layout, it advances an
@@ -539,12 +539,12 @@ local interface display_layout_v1
 
 ## Kickstart and Meddle
 
-- Image-build: a manifest entry's `exports = ["dir", ...]` names
+- Image-build: a manifest entry's `exports "dir" ...` names
   further directories whose interfaces the component exports. Every output
   exports `display_v1`, so `display_v1.if` lives in `drivers/display/interfaces`
   instead of in one driver's own directory. Those directories are also searched
   for imports.
-- Image-build: a `layout = true` manifest field (above).
+- Image-build: a `layout #true` manifest field (above).
 - Meddle and Kickstart: `via every` (MULTI-DISPLAY-11).
   - The syntax is `uses X via every max N { ... }`, with `every` and `max`
     contextual like `device` and `parent`. The maximum is written out, because

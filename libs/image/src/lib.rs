@@ -213,7 +213,7 @@ pub struct ComponentImage {
     pub fp_simd: bool,
 }
 
-/// Where a bundled resource (a `[[resource]]` data file) is mapped in the
+/// Where a bundled resource (a `resource` data file) is mapped in the
 /// component that names it.
 #[derive(Debug, Clone, Copy)]
 pub struct ResourceMapping {
@@ -232,9 +232,9 @@ pub const RESOURCE_BASE: u64 = 0x3c00_0000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Extra {
     Nothing,
-    /// The `VideoCore` memory Untypeds (`video_memory = true`)
+    /// The `VideoCore` memory Untypeds (`video-memory #true`)
     VideoMemory,
-    /// What a PCI host bridge driver needs (`pci_host = true`): its node's
+    /// What a PCI host bridge driver needs (`pci-host #true`): its node's
     /// windows, the device memory behind them, its MSI controller and its
     /// resets (`libdevice_driver::PciHost`)
     PciHost,
@@ -253,7 +253,7 @@ pub struct DriverImage {
     /// Device tree `compatible` strings the driver serves
     pub compatible: &'static [&'static str],
     /// Full paths of device tree nodes the driver serves besides
-    /// (`nodes = [...]`), for nodes without `compatible` such as a function
+    /// (`nodes "..." ...`), for nodes without `compatible` such as a function
     /// behind a PCI bridge
     pub nodes: &'static [&'static str],
     /// Budget each instance's Time receives
@@ -264,18 +264,18 @@ pub struct DriverImage {
     /// interrupts
     pub extra: Extra,
     /// Whether the instance is attached to the PL011 driver's serial channel
-    /// (`serial = true`; see `libserial-channel`)
+    /// (`serial #true`; see `libserial-channel`)
     pub serial: bool,
     /// Whether the instance may arrange the compositor's outputs
-    /// (`layout = true`): Kickstart badges its `compositor_v1` keys with
+    /// (`layout #true`): Kickstart badges its `compositor_v1` keys with
     /// `libdevice_driver::LAYOUT_BADGE`, and the `display_layout_v1` keys the
     /// compositor installs for it carry the same badge
     pub layout: bool,
     /// Whether the instance gets a read-only copy of the device tree at
     /// `libdevice_driver::DEVICE_TREE_VA` and the path of its node
-    /// (`device_tree = true`), to read the properties of its node itself
+    /// (`device-tree #true`), to read the properties of its node itself
     pub device_tree: bool,
-    /// Whether the program is the root dispatcher (`dispatcher = true`): the
+    /// Whether the program is the root dispatcher (`dispatcher #true`): the
     /// Scheduler binds its Thread rather than the loader starting it
     pub dispatcher: bool,
     /// The priority level the root dispatcher gives the Thread at the

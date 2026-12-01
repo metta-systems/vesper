@@ -7,7 +7,7 @@
 //! a third-party endpoint component.
 //!
 //! The boot Thread is a trusted `EL1t` builder/supervisor. It loads bundled
-//! userspace components (see `image.toml`), each into its own
+//! userspace components (see `image.compdl`), each into its own
 //! `AddressSpace` that maps only that component's image, its guarded stacks
 //! and its init page:
 //!
@@ -25,7 +25,7 @@
 //! semihosting exit status are the result (`just _test-endpoint`).
 
 mod components {
-    //! Bundled userspace components (generated from `image.toml`).
+    //! Bundled userspace components (generated from `image.compdl`).
     include!(concat!(env!("OUT_DIR"), "/components.rs"));
 }
 

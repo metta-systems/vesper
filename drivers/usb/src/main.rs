@@ -23,7 +23,7 @@
 //! split transactions: its pipes carry the hub and port as their route.
 //!
 //! Progress is traced on the log channel when the image has a log server, else
-//! on the serial channel when the component has one (`serial = true` in its
+//! on the serial channel when the component has one (`serial #true` in its
 //! manifest entry), and on the semihosting console under QEMU. What is traced:
 //! the root port's first status and the wait for a device, each enumeration's
 //! control transfers and outcome, each device and hub found, Status Change

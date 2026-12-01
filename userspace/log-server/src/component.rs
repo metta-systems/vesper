@@ -103,7 +103,7 @@ struct Serial {
 
 impl Serial {
     /// The serial channel Kickstart attached, if the image gives this
-    /// component one (`serial = true`).
+    /// component one (`serial #true`).
     fn attach(init: &DriverInit) -> Option<Self> {
         let keys = init.serial;
         if keys.transmit_submitted == 0 {

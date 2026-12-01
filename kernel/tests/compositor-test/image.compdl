@@ -1,0 +1,73 @@
+// What compositor-test bundles (see vesper-image-build): the DWC2 host controller
+// component, loaded by Kickstart once per enabled `brcm,bcm2708-usb` node, the
+// USB core, the USB HID component that claims the keyboard and mouse from it, the
+// mailbox and fb components the compositor draws through, and the compositor,
+// which owns the display and is the single consumer of the HID component's input
+// stream. The PL011 driver's serial channel belongs to the compositor, so what it
+// routes shows on the UART. The core, the HID component and the compositor are
+// programs: Kickstart starts them at boot,
+// without a device tree node.
+
+// The compositor and the USB components import the log server's log_v1, which
+// this image does not bundle: the imports stay unlinked.
+interfaces "userspace/log-server/interfaces"
+
+driver "mailbox" {
+    binary "mailbox"
+    interfaces "drivers/mailbox/interfaces"
+}
+
+driver "fb" {
+    binary "fb"
+    interfaces "drivers/fb/interfaces"
+    exports "drivers/display/interfaces"
+    video-memory #true
+}
+
+driver "usb" {
+    binary "usb-hcd-dwc2"
+    interfaces "drivers/usb-hcd-dwc2/interfaces"
+}
+
+driver "uart" {
+    binary "uart-pl011"
+}
+
+program "usb_core" {
+    binary "usb-core"
+    interfaces "drivers/usb/interfaces"
+}
+
+program "usb_hid" {
+    binary "usb-hid"
+    interfaces "drivers/usb-hid/interfaces"
+}
+
+program "compositor" {
+    binary "compositor"
+    interfaces "userspace/gui/compositor/interfaces"
+    serial #true
+    memory 33554432
+}
+
+// The shell's `draw` started by itself: a window of the compositor with the
+// shell's scene and the lava lamp, so the board shows a window to move the
+// cursor over. `memory` leaves room for the table the window's Frames are lent
+// into.
+program "draw_demo" {
+    binary "draw-demo"
+    interfaces "userspace/shell/demo-interfaces"
+    memory 131072
+    resources "font"
+}
+
+// The 8x8 console font the scene's text is drawn with (see
+// kernel/kickstart/image.compdl).
+resource "font" file="kernel/kickstart/resources/font8x8.bin"
+
+// The root dispatcher: Kickstart binds it once every other program and driver
+// is loaded, and registers the boot Thread with it.
+program "dispatcher" {
+    binary "root-dispatcher"
+    dispatcher #true
+}

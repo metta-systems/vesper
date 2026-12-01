@@ -955,7 +955,7 @@ Built 2026-10-28 after AUDIO-10, in P-AUDIO-5; checked in QEMU, not on the board
 
 - **The component** `userspace/midi-synth` (binary `midi-synth`, instance
   `midi_synth` in wood-test): a program with no imports, a 4 MiB RAM Untyped (one 2 MiB
-  Frame of heap, a TLSF as Wood's) and the trimmed SC-55 as its `[[resource]]`
+  Frame of heap, a TLSF as Wood's) and the trimmed SC-55 as its `resource`
   (`target/wood/sc55-doom1.sf2`, written by `just _wood-soundfont`, which `build-wood`
   runs first). At start it parses the bank from the resource mapping (zones on the heap,
   samples read in place), then says the exports can be served; its Thread then sleeps.

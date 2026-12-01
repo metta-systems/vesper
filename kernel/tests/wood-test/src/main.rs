@@ -3,7 +3,7 @@
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
 #![cfg_attr(feature = "qemu", feature(format_args_nl))]
 
-//! wood-test: the platform (kernel/kickstart/platform.toml: the PL011, the
+//! wood-test: the platform (kernel/kickstart/platform.compdl: the PL011, the
 //! mailbox, power and fb components, the SD controller, the gpio component,
 //! the clock manager, the DMA controller, the DWC2 or the PCIe root complex and
 //! xHCI controller, the USB core, the USB HID component and the root
@@ -37,7 +37,7 @@
 // The bundled IWAD is a 4 MiB resource.
 #[allow(clippy::large_include_file)]
 mod components {
-    //! Bundled userspace components (generated from `image.toml`).
+    //! Bundled userspace components (generated from `image.compdl`).
     include!(concat!(env!("OUT_DIR"), "/components.rs"));
 }
 

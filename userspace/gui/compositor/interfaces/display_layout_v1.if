@@ -8,7 +8,7 @@
 ## keys in a client's table, badged as the client's `compositor_v1` keys are.
 ##
 ## Any client reads the layout. Only a client whose manifest entry says
-## `layout = true` arranges it: the set functions refuse any other with
+## `layout #true` arranges it: the set functions refuse any other with
 ## `not_permitted`. The layout is not kept: every boot starts from a row of the
 ## outputs, the largest scanout output first, none turned.
 ##
@@ -27,7 +27,7 @@ local interface display_layout_v1
 
     ## There is no output `index` or `id`, or no window `window` of the caller.
     exception no_output {}
-    ## The caller may read the layout but not arrange it (`layout = true`).
+    ## The caller may read the layout but not arrange it (`layout #true`).
     exception not_permitted {}
     ## The output's viewport would overlap another output's.
     exception overlaps {}

@@ -5,7 +5,7 @@
 //! `spi_v1` (see `interfaces/spi_v1.if`), polled.
 //!
 //! Kickstart loads it for the `brcm,bcm2835-spi` node and gives it a copy of
-//! the device tree (`device_tree = true`), from which it reads its node's
+//! the device tree (`device-tree #true`), from which it reads its node's
 //! chip selects (`cs-gpios`). At start it releases every chip select, routes
 //! the node's pin group (MISO, MOSI and SCLK on ALT0) and learns the core
 //! clock's fastest rate from the firmware: each transaction's divisor is

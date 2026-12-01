@@ -2,7 +2,7 @@
 
 The midi-synth session tests (`tests/session.rs`), midi-test's player
 (`userspace/tests/audio/midi-player/tests/song.rs`) and the midi-test image
-(`kernel/tests/midi-test/image.toml`) play one song with one bank:
+(`kernel/tests/midi-test/image.compdl`) play one song with one bank:
 
 | File | What | Source | License |
 |---|---|---|---|

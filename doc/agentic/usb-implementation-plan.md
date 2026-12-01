@@ -49,7 +49,7 @@ P-USB-6 (xHCI on the Raspberry Pi 4) and P-USB-7 (DWC2 follow-ups). See
   databook's DMA-mode NAK retry for non-periodic channels and the `OddFrm`
   targeting are untested in QEMU, whose controller has no translator.
 - [ ] Bring `usb-core` and the controller into the Raspberry Pi 3 boot image
-  (`kernel/kickstart/image.toml`) with the shell, which holds the serial channel the
+  (`kernel/kickstart/image.compdl`) with the shell, which holds the serial channel the
   trace uses; only one program gets a serial channel today.
 - [ ] Verify on a real Raspberry Pi 3 once P-USB-8's DMA check has passed there.
 

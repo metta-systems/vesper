@@ -7,8 +7,15 @@
 //! - [`bundle_components`] emits the components a manifest lists as
 //!   page-aligned segments in a `.components` link section plus their
 //!   `libimage::ComponentImage` descriptions.
+//!
+//! [`manifest`] documents the manifest: a component declaration list,
+//! `image.compdl`.
+
+mod manifest;
+mod schema;
 
 use {
+    crate::manifest::Manifest,
     goblin::elf::{
         Elf,
         header::EM_AARCH64,
@@ -426,173 +433,28 @@ fn out_dir() -> PathBuf {
 /// Load the image manifest `manifest` (a path relative to the building
 /// crate), with its includes merged, and register it and them for rebuilds.
 ///
-/// A manifest describes what an image embeds: a `[nucleus]` table naming the
-/// nucleus binary, and `[[component]]` entries for bundled userspace
-/// components. Binaries are cargo binary names, located by [`find_artifact`].
-/// See [`read_manifest`] for `include`.
-fn load_manifest(manifest: &str) -> (PathBuf, toml::Table) {
-    let path = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default()).join(manifest);
-    let table = read_manifest(&path);
-    (path, table)
-}
-
-/// The arrays of entries an included manifest contributes.
-const INCLUDED_KINDS: [&str; 3] = ["driver", "component", "resource"];
-
-/// The manifest at `path` with the fragments its top-level `include = [...]`
-/// names merged in, each registered for rebuilds.
-///
-/// A fragment holds entries several images share (the platform's drivers):
-/// its `[[driver]]`, `[[component]]` and `[[resource]]` entries come before
-/// the including manifest's own, in include order, and its top-level
-/// `interfaces` directories before the manifest's. Its relative paths (an
-/// entry's `interfaces`, a resource's `file`, the top-level `interfaces`)
-/// are relative to the fragment and are made absolute before merging.
-/// A fragment cannot include further fragments or carry `[nucleus]`,
-/// `[[privileged]]` or `[[cpu_start]]`, and no two drivers or components, nor two resources, of
-/// the merged manifest can share a name.
-fn read_manifest(path: &Path) -> toml::Table {
-    let mut table = parse_manifest(path);
-    let Some(includes) = table.remove("include") else {
-        return table;
-    };
-    let includes = includes
-        .as_array()
-        .unwrap_or_else(|| panic!("{}: `include` lists manifest paths", path.display()))
-        .clone();
-    let directory = path.parent().unwrap_or(Path::new("."));
-
-    let mut merged = toml::Table::new();
-    for include in &includes {
-        let fragment_path = directory.join(
-            include
-                .as_str()
-                .unwrap_or_else(|| panic!("{}: `include` lists manifest paths", path.display())),
-        );
-        let fragment = parse_manifest(&fragment_path);
-        for key in ["include", "nucleus", "privileged", "cpu_start"] {
-            assert!(
-                !fragment.contains_key(key),
-                "{}: an included manifest cannot have `{key}`",
-                fragment_path.display()
-            );
-        }
-        let fragment = rebased_fragment(&fragment_path, fragment);
-        for (key, value) in fragment {
-            append_array(&mut merged, &fragment_path, key, value);
-        }
-    }
-    for key in INCLUDED_KINDS.into_iter().chain(["interfaces"]) {
-        if let Some(own) = table.remove(key) {
-            append_array(&mut merged, path, key.to_string(), own);
-        }
-    }
-    table.extend(merged);
-    check_unique_names(path, &table);
-    table
-}
-
-/// Parse the manifest file at `path` and register it for rebuilds.
-fn parse_manifest(path: &Path) -> toml::Table {
-    rerun_if_changed(path);
-    let text = fs::read_to_string(path)
-        .unwrap_or_else(|error| panic!("cannot read manifest {}: {error}", path.display()));
-    text.parse()
-        .unwrap_or_else(|error| panic!("invalid manifest {}: {error}", path.display()))
-}
-
-/// The fragment at `path` with its relative paths made absolute.
-fn rebased_fragment(path: &Path, mut fragment: toml::Table) -> toml::Table {
-    let directory = path.parent().unwrap_or(Path::new("."));
-    let rebase = |value: &mut toml::Value| {
-        if let Some(relative) = value.as_str() {
-            *value = toml::Value::String(directory.join(relative).display().to_string());
-        }
-    };
-    for (key, value) in &mut fragment {
-        let Some(entries) = value.as_array_mut() else {
-            panic!("{}: `{key}` must be an array", path.display());
-        };
-        for entry in entries {
-            match key.as_str() {
-                "interfaces" => rebase(entry),
-                "driver" | "component" | "resource" => {
-                    for field in ["interfaces", "file"] {
-                        if let Some(value) = entry.get_mut(field) {
-                            rebase(value);
-                        }
-                    }
-                    if let Some(exports) =
-                        entry.get_mut("exports").and_then(toml::Value::as_array_mut)
-                    {
-                        exports.iter_mut().for_each(rebase);
-                    }
-                }
-                _ => panic!(
-                    "{}: an included manifest cannot have `{key}`",
-                    path.display()
-                ),
-            }
-        }
-    }
-    fragment
-}
-
-/// Append the array `value` to `merged[key]`.
-fn append_array(merged: &mut toml::Table, path: &Path, key: String, value: toml::Value) {
-    let toml::Value::Array(entries) = value else {
-        panic!("{}: `{key}` must be an array", path.display());
-    };
-    match merged
-        .entry(key)
-        .or_insert_with(|| toml::Value::Array(Vec::new()))
-    {
-        toml::Value::Array(existing) => existing.extend(entries),
-        _ => unreachable!("only arrays are merged"),
-    }
-}
-
-/// Panic if two drivers or components, or two resources, of the merged
-/// manifest at `path` share a name.
-fn check_unique_names(path: &Path, table: &toml::Table) {
-    let names = |kinds: &[&str]| -> Vec<String> {
-        kinds
-            .iter()
-            .filter_map(|kind| table.get(*kind).and_then(toml::Value::as_array))
-            .flatten()
-            .filter_map(|entry| entry.get("name").and_then(toml::Value::as_str))
-            .map(str::to_string)
-            .collect()
-    };
-    for group in [&["driver", "component"][..], &["resource"][..]] {
-        let mut seen = names(group);
-        seen.sort();
-        if let Some([name, _]) = seen.windows(2).find_map(|pair| {
-            <&[String; 2]>::try_from(pair)
-                .ok()
-                .filter(|[first, second]| first == second)
-        }) {
-            panic!(
-                "{}: `{name}` is named twice (including the fragments it includes)",
-                path.display(),
-            );
-        }
-    }
+/// `include` lists the directories (also relative to the building crate) its
+/// paths are looked for in after its own directory, as `-I` of `meddler`.
+/// Binaries are cargo binary names, located by [`find_artifact`].
+fn load_manifest(manifest: &str, include: &[&str]) -> (PathBuf, Manifest) {
+    let directory = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default());
+    let path = directory.join(manifest);
+    let include: Vec<PathBuf> = include.iter().map(|base| directory.join(base)).collect();
+    let manifest = Manifest::read(&path, &include);
+    (path, manifest)
 }
 
 // ─── Nucleus ────────────────────────────────────────────────────────────
 
 /// Generate `$OUT_DIR/kernel_sections.rs` for the nucleus named by the
-/// manifest's `[nucleus] binary`: the section blobs, their metadata, and
-/// `KERNEL: libimage::KernelImage`.
-pub fn generate_kernel(manifest: &str) {
-    let (manifest_path, table) = load_manifest(manifest);
-    let binary = table
-        .get("nucleus")
-        .and_then(|nucleus| nucleus.get("binary"))
-        .and_then(toml::Value::as_str)
-        .unwrap_or_else(|| panic!("{}: expected [nucleus] binary", manifest_path.display()));
-    let path = find_artifact(binary);
+/// manifest's `nucleus` entry: the section blobs, their metadata, and
+/// `KERNEL: libimage::KernelImage`. `include` is as for [`bundle_components`].
+pub fn generate_kernel(manifest: &str, include: &[&str]) {
+    let (manifest_path, manifest) = load_manifest(manifest, include);
+    let binary = manifest
+        .nucleus
+        .unwrap_or_else(|| panic!("{}: expected a `nucleus`", manifest_path.display()));
+    let path = find_artifact(&binary);
     let image = ElfImage::read(&path);
     assert!(
         image.load_sections.iter().any(|section| section.executable),
@@ -752,7 +614,7 @@ pub struct PrivilegedElf {
 /// the operation table every one exports and the section naming what it serves.
 #[derive(Debug, Clone, Copy)]
 pub struct PieKind {
-    /// The manifest key of its entries (`[[privileged]]`)
+    /// The manifest key of its entries (`privileged`)
     pub manifest_key: &'static str,
     /// The exported operation table
     pub ops_symbol: &'static str,
@@ -777,7 +639,7 @@ pub const INTERRUPT_CONTROLLERS: PieKind = PieKind {
 
 /// Start-method components (`libcpu-start`): served by `enable-method`.
 pub const START_METHODS: PieKind = PieKind {
-    manifest_key: "cpu_start",
+    manifest_key: "cpu-start",
     ops_symbol: "CPU_START_OPS",
     list_section: ".cpu_start_enable_method",
     link_script: "linker/cpu-start.ld",
@@ -924,60 +786,40 @@ impl PrivilegedElf {
     }
 }
 
-/// Bundle the `[[privileged]]` entries of `manifest` (relative to the crate)
+/// Bundle the `privileged` entries of `manifest` (relative to the crate)
 /// into `$OUT_DIR/privileged.rs`: one `pub static <NAME>:
 /// libimage::PrivilegedImage` per component plus `pub static PRIVILEGED:
 /// &[&PrivilegedImage]`, empty when the manifest lists none.
 ///
-/// Each entry names the component (`name`, an identifier) and its cargo
-/// `binary`, built with `linker/privileged.ld` as a PIE.
-pub fn bundle_privileged(manifest: &str) {
-    bundle_pie(manifest, INTERRUPT_CONTROLLERS);
+/// Each entry names the component (an identifier) and its cargo `binary`,
+/// built with `linker/privileged.ld` as a PIE. `include` is as for
+/// [`bundle_components`].
+pub fn bundle_privileged(manifest: &str, include: &[&str]) {
+    bundle_pie(manifest, include, INTERRUPT_CONTROLLERS);
 }
 
-/// Bundle the `[[cpu_start]]` entries of `manifest` (relative to the crate) into
+/// Bundle the `cpu-start` entries of `manifest` (relative to the crate) into
 /// `$OUT_DIR/cpu_start.rs`: one `pub static <NAME>: libimage::PrivilegedImage` per
 /// start-method component, whose `compatible` lists the `enable-method` values it
 /// implements, plus `pub static CPU_START: &[&PrivilegedImage]`, empty when the manifest
 /// lists none.
 ///
-/// Each entry names the component (`name`, an identifier) and its cargo `binary`, built
-/// with `linker/cpu-start.ld` as a PIE.
-pub fn bundle_cpu_start(manifest: &str) {
-    bundle_pie(manifest, START_METHODS);
+/// Each entry names the component (an identifier) and its cargo `binary`, built with
+/// `linker/cpu-start.ld` as a PIE. `include` is as for [`bundle_components`].
+pub fn bundle_cpu_start(manifest: &str, include: &[&str]) {
+    bundle_pie(manifest, include, START_METHODS);
 }
 
 /// Bundle the manifest entries of `kind` into `$OUT_DIR/<kind.output>`.
-fn bundle_pie(manifest: &str, kind: PieKind) {
-    let (manifest_path, table) = load_manifest(manifest);
+fn bundle_pie(manifest: &str, include: &[&str], kind: PieKind) {
+    let (_, manifest) = load_manifest(manifest, include);
     let out = out_dir();
     let key = kind.manifest_key;
 
     let mut components = Vec::new();
-    let entries = table
-        .get(key)
-        .and_then(toml::Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    for entry in &entries {
-        let field = |field_key: &str| {
-            entry
-                .get(field_key)
-                .and_then(toml::Value::as_str)
-                .unwrap_or_else(|| {
-                    panic!(
-                        "{}: a [[{key}]] entry has no {field_key}",
-                        manifest_path.display()
-                    )
-                })
-        };
-        let name = field("name");
-        assert!(
-            name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
-            "{}: [[{key}]] component name `{name}` must be an identifier",
-            manifest_path.display()
-        );
-        let binary = field("binary");
+    for PieEntry { name, binary, .. } in
+        manifest.pie_entries.iter().filter(|entry| entry.key == key)
+    {
         let image = PrivilegedElf::read_kind(&find_artifact(binary), kind);
         let stem = name.to_uppercase();
 
@@ -1030,72 +872,54 @@ fn bundle_pie(manifest: &str, kind: PieKind) {
 
 // ─── Components ─────────────────────────────────────────────────────────
 
-/// One `[[component]]` entry of a bundling manifest.
+/// A `privileged` or `cpu-start` manifest entry.
+struct PieEntry {
+    /// Its [`PieKind::manifest_key`]
+    key: String,
+    name: String,
+    binary: String,
+}
+
+/// One `component`, `program` or `driver` entry of a bundling manifest.
 #[derive(Debug)]
 struct ManifestEntry {
     /// Rust identifier stem for the generated statics
     name: String,
     /// Cargo binary name; the ELF is located by [`find_artifact`]
     binary: String,
-    /// Whether the component is an active actor (`active = true`): it gets
-    /// an entry where the loader may start its Threads. Components are passive
-    /// by default — they only export procedures and get no entry.
+    /// Whether the component is an active actor (`active #true`, and every
+    /// program and driver): it gets an entry where the loader may start its
+    /// Threads. Components are passive by default — they only export
+    /// procedures and get no entry.
     active: bool,
     /// Entry symbol of an active component (default `_start`)
     entry: Option<String>,
-    /// The component's interface directory (`interfaces = "..."`, relative
+    /// The component's interface directory (`interfaces "..."`, relative
     /// to the manifest): one `<name>_vN.if` per exported interface and an
     /// `imports.if` of the functions it calls
     interfaces: Option<PathBuf>,
-    /// Further directories of interfaces the component exports (`exports =
-    /// ["...", ...]`, relative to the manifest): an interface several
+    /// Further directories of interfaces the component exports (`exports
+    /// "..." ...`, relative to the manifest): an interface several
     /// components export (`display_v1`) lives in a directory of its own, and
     /// every `.if` there but an `imports.if` counts as exported
     exports: Vec<PathBuf>,
-    /// What Kickstart gives the one instance of a program it starts at boot
-    /// (a component with `program = true`); `None` for components test builders load
+    /// What Kickstart gives the one instance of a program it starts at boot;
+    /// `None` for components test builders load
     program: Option<Settings>,
-    /// The `[[resource]]` entries the component maps read-only
-    /// (`resources = [...]`), by name
+    /// The `resource` entries the component maps read-only
+    /// (`resources "..." ...`), by name
     resources: Vec<String>,
     /// The component executes FP/SIMD on purpose to show that it traps
-    /// (`expects_fp_trap = true`, fp-trap-test's probe): its FP hits are
+    /// (`expects-fp-trap #true`, fp-trap-test's probe): its FP hits are
     /// allowed and it stays integer-only. See [`fp_simd_flag`].
     expects_fp_trap: bool,
 }
 
-/// A `[[resource]]` manifest entry: a data file bundled into the boot image
+/// A `resource` manifest entry: a data file bundled into the boot image
 /// that Kickstart maps read-only into the components naming it.
 struct ResourceEntry {
     name: String,
     file: PathBuf,
-}
-
-/// The `[[resource]]` entries of a parsed manifest at `path`.
-fn read_resources(path: &Path, table: &toml::Table) -> Vec<ResourceEntry> {
-    let entries = table
-        .get("resource")
-        .and_then(toml::Value::as_array)
-        .map_or(&[][..], Vec::as_slice);
-    entries
-        .iter()
-        .map(|entry| {
-            let field = |key: &str| entry.get(key).and_then(toml::Value::as_str);
-            let name = field("name")
-                .unwrap_or_else(|| panic!("{}: a resource has no name", path.display()));
-            assert!(
-                name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
-                "{}: resource name `{name}` must be an identifier",
-                path.display()
-            );
-            let file = field("file")
-                .unwrap_or_else(|| panic!("{}: resource `{name}` has no file", path.display()));
-            ResourceEntry {
-                name: name.to_string(),
-                file: path.parent().unwrap_or(Path::new(".")).join(file),
-            }
-        })
-        .collect()
 }
 
 /// What Kickstart gives each instance of a driver or program.
@@ -1111,30 +935,30 @@ struct Settings {
     memory_bits: u8,
     /// What the instance receives beyond its node's registers and interrupts,
     /// as the `libimage::Extra` variant's name: `VideoMemory` for
-    /// `video_memory = true`, `PciHost` for `pci_host = true`
+    /// `video-memory #true`, `PciHost` for `pci-host #true`
     extra: &'static str,
     /// Whether the instance is attached to the PL011 driver's serial channel
-    /// (`serial = true`)
+    /// (`serial #true`)
     serial: bool,
     /// Whether the instance may arrange the compositor's outputs
-    /// (`layout = true`)
+    /// (`layout #true`)
     layout: bool,
     /// Whether the instance gets a read-only copy of the device tree and the
-    /// path of its node (`device_tree = true`)
+    /// path of its node (`device-tree #true`)
     device_tree: bool,
-    /// Whether the program is the root dispatcher (`dispatcher = true`):
+    /// Whether the program is the root dispatcher (`dispatcher #true`):
     /// Kickstart binds its Thread to the root Scheduler instead of starting it
     dispatcher: bool,
     /// Full paths of device tree nodes a driver serves besides its
-    /// `compatible` strings (`nodes = [...]`)
+    /// `compatible` strings (`nodes "..." ...`)
     nodes: Vec<String>,
     /// The cores every Thread of the component may run on, as a
-    /// `libdevice_driver::CoreSet` mask (`cores = [...]`, SMP-33); it
+    /// `libdevice_driver::CoreSet` mask (`cores 1 2`, SMP-33); it
     /// overrides what the binary declares. `None` keeps the declarations
     cores: Option<u64>,
 }
 
-/// A `[[driver]]` manifest entry: an active component plus what Kickstart
+/// A `driver` manifest entry: an active component plus what Kickstart
 /// gives each instance.
 struct DriverEntry {
     component: ManifestEntry,
@@ -1145,263 +969,6 @@ struct DriverEntry {
 const DEFAULT_DRIVER_BUDGET_NS: u64 = u64::MAX;
 /// Default size of a driver's RAM Untyped.
 const DEFAULT_DRIVER_MEMORY: u64 = 64 * 1024;
-
-/// The settings of the driver or program `name` from its manifest `entry`.
-fn settings_of(path: &Path, kind: &str, name: &str, entry: &toml::Value) -> Settings {
-    let number = |key: &str| entry.get(key).and_then(toml::Value::as_integer);
-    let budget_ns = number("budget_ns").map_or(DEFAULT_DRIVER_BUDGET_NS, |budget| {
-        u64::try_from(budget)
-            .unwrap_or_else(|_| panic!("{}: {kind} `{name}` has a negative budget", path.display()))
-    });
-    let memory = number("memory").map_or(DEFAULT_DRIVER_MEMORY, |memory| {
-        u64::try_from(memory)
-            .unwrap_or_else(|_| panic!("{}: {kind} `{name}` has negative memory", path.display()))
-    });
-    assert!(
-        memory.is_power_of_two() && memory >= 4096,
-        "{}: {kind} `{name}` memory must be a power of two of at least 4096 bytes",
-        path.display()
-    );
-    let switch = |key: &str| {
-        entry
-            .get(key)
-            .and_then(toml::Value::as_bool)
-            .unwrap_or(false)
-    };
-    let extra = match (switch("video_memory"), switch("pci_host")) {
-        (false, false) => "Nothing",
-        (true, false) => "VideoMemory",
-        (false, true) => "PciHost",
-        (true, true) => panic!(
-            "{}: {kind} `{name}` asks for both video_memory and pci_host",
-            path.display()
-        ),
-    };
-    Settings {
-        budget_ns,
-        memory_bits: u8::try_from(memory.trailing_zeros()).unwrap_or(u8::MAX),
-        extra,
-        serial: entry
-            .get("serial")
-            .and_then(toml::Value::as_bool)
-            .unwrap_or(false),
-        layout: entry
-            .get("layout")
-            .and_then(toml::Value::as_bool)
-            .unwrap_or(false),
-        device_tree: entry
-            .get("device_tree")
-            .and_then(toml::Value::as_bool)
-            .unwrap_or(false),
-        dispatcher: entry
-            .get("dispatcher")
-            .and_then(toml::Value::as_bool)
-            .unwrap_or(false),
-        nodes: entry
-            .get("nodes")
-            .and_then(toml::Value::as_array)
-            .map_or(&[][..], Vec::as_slice)
-            .iter()
-            .map(|node_path| {
-                node_path
-                    .as_str()
-                    .filter(|node_path| node_path.starts_with('/'))
-                    .unwrap_or_else(|| {
-                        panic!(
-                            "{}: {kind} `{name}` nodes must be full device tree paths",
-                            path.display()
-                        )
-                    })
-                    .to_string()
-            })
-            .collect(),
-        cores: entry.get("cores").map(|cores| {
-            cores
-                .as_array()
-                .unwrap_or_else(|| {
-                    panic!(
-                        "{}: {kind} `{name}` cores must be a list of core numbers",
-                        path.display()
-                    )
-                })
-                .iter()
-                .map(|core| {
-                    core.as_integer()
-                        .and_then(|core| u32::try_from(core).ok())
-                        .filter(|&core| core < u64::BITS)
-                        .unwrap_or_else(|| {
-                            panic!(
-                                "{}: {kind} `{name}` cores must be logical cores 0 to 63",
-                                path.display()
-                            )
-                        })
-                })
-                .fold(0, |mask, core| mask | (1 << core))
-        }),
-    }
-}
-
-/// The `[[driver]]` entries of a parsed manifest at `path`.
-fn read_drivers(path: &Path, table: &toml::Table) -> Vec<DriverEntry> {
-    let entries = table
-        .get("driver")
-        .and_then(toml::Value::as_array)
-        .map_or(&[][..], Vec::as_slice);
-    entries
-        .iter()
-        .map(|entry| {
-            let text = |key: &str| {
-                entry
-                    .get(key)
-                    .and_then(toml::Value::as_str)
-                    .map(str::to_string)
-            };
-            let name =
-                text("name").unwrap_or_else(|| panic!("{}: a driver has no name", path.display()));
-            assert!(
-                name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
-                "{}: driver name `{name}` must be an identifier",
-                path.display()
-            );
-            DriverEntry {
-                settings: settings_of(path, "driver", &name, entry),
-                component: ManifestEntry {
-                    binary: text("binary").unwrap_or_else(|| {
-                        panic!("{}: driver `{name}` has no binary", path.display())
-                    }),
-                    entry: None,
-                    interfaces: interface_directory(path, entry),
-                    exports: export_directories(path, entry),
-                    active: true,
-                    program: None,
-                    resources: Vec::new(),
-                    expects_fp_trap: false,
-                    name,
-                },
-            }
-        })
-        .collect()
-}
-
-/// The `[[component]]` entries of a parsed manifest at `path`. An entry with
-/// `program = true` is a program: Kickstart starts one instance of it at
-/// boot, like a driver without a device tree node.
-fn read_components(path: &Path, table: &toml::Table) -> Vec<ManifestEntry> {
-    let entries = table
-        .get("component")
-        .and_then(toml::Value::as_array)
-        .map_or(&[][..], Vec::as_slice);
-    entries
-        .iter()
-        .map(|entry| {
-            let field = |key: &str| {
-                entry
-                    .get(key)
-                    .and_then(toml::Value::as_str)
-                    .map(str::to_string)
-            };
-            let name = field("name")
-                .unwrap_or_else(|| panic!("{}: a component has no name", path.display()));
-            assert!(
-                name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
-                "{}: component name `{name}` must be an identifier",
-                path.display()
-            );
-            let active = entry
-                .get("active")
-                .and_then(toml::Value::as_bool)
-                .unwrap_or(false);
-            let program = entry
-                .get("program")
-                .and_then(toml::Value::as_bool)
-                .unwrap_or(false)
-                .then(|| settings_of(path, "program", &name, entry));
-            assert!(
-                program.is_none() || active,
-                "{}: program `{name}` must be `active`",
-                path.display()
-            );
-            ManifestEntry {
-                binary: field("binary").unwrap_or_else(|| {
-                    panic!("{}: component `{name}` has no binary", path.display())
-                }),
-                entry: field("entry"),
-                interfaces: interface_directory(path, entry),
-                exports: export_directories(path, entry),
-                active,
-                program,
-                resources: entry
-                    .get("resources")
-                    .and_then(toml::Value::as_array)
-                    .map_or(&[][..], Vec::as_slice)
-                    .iter()
-                    .map(|resource| {
-                        resource
-                            .as_str()
-                            .unwrap_or_else(|| {
-                                panic!("{}: `{name}` resources are names", path.display())
-                            })
-                            .to_string()
-                    })
-                    .collect(),
-                expects_fp_trap: entry
-                    .get("expects_fp_trap")
-                    .and_then(toml::Value::as_bool)
-                    .unwrap_or(false),
-                name,
-            }
-        })
-        .collect()
-}
-
-/// The manifest's top-level `interfaces`, relative to the manifest at `path`:
-/// directories searched for the interfaces the image's components import
-/// from an exporter the image does not bundle. Such an import stays unlinked
-/// at boot (the component's call reports it not granted); a component that
-/// can live without the exporter (the log server, for one) imports it in
-/// every image this way.
-fn searched_interface_directories(path: &Path, table: &toml::Table) -> Vec<PathBuf> {
-    table
-        .get("interfaces")
-        .and_then(toml::Value::as_array)
-        .map_or(&[][..], Vec::as_slice)
-        .iter()
-        .map(|directory| {
-            let directory = directory
-                .as_str()
-                .unwrap_or_else(|| panic!("{}: `interfaces` lists directories", path.display()));
-            path.parent().unwrap_or(Path::new(".")).join(directory)
-        })
-        .collect()
-}
-
-/// The `interfaces` directory of a manifest `entry`, relative to the
-/// manifest at `path`.
-fn interface_directory(path: &Path, entry: &toml::Value) -> Option<PathBuf> {
-    let directory = entry.get("interfaces").and_then(toml::Value::as_str)?;
-    Some(path.parent().unwrap_or(Path::new(".")).join(directory))
-}
-
-/// The `exports` directories of a manifest `entry`, relative to the manifest
-/// at `path`: none when absent.
-fn export_directories(path: &Path, entry: &toml::Value) -> Vec<PathBuf> {
-    entry
-        .get("exports")
-        .map(|exports| {
-            exports
-                .as_array()
-                .unwrap_or_else(|| panic!("{}: `exports` lists directories", path.display()))
-        })
-        .map_or(&[][..], Vec::as_slice)
-        .iter()
-        .map(|directory| {
-            let directory = directory
-                .as_str()
-                .unwrap_or_else(|| panic!("{}: `exports` lists directories", path.display()));
-            path.parent().unwrap_or(Path::new(".")).join(directory)
-        })
-        .collect()
-}
 
 /// Panic with the rendered diagnostics of a Meddle `failure`.
 fn meddle_failure(failure: &libmeddle::Failure) -> ! {
@@ -1524,7 +1091,7 @@ fn page_padded(mut data: Vec<u8>) -> Vec<u8> {
     data
 }
 
-/// Bundle the `[[component]]` and `[[driver]]` entries of `manifest`
+/// Bundle the `component`, `program` and `driver` entries of `manifest`
 /// (relative to the crate) into
 /// `$OUT_DIR/components.rs`.
 ///
@@ -1536,28 +1103,36 @@ fn page_padded(mut data: Vec<u8>) -> Vec<u8> {
 /// the strings of its `.driver_compatible` section, the device tree paths its
 /// entry's `nodes` names, its first Thread's
 /// priority (`.entry_priority`), the entries and
-/// priorities of its `.driver_threads` section, its `budget_ns` and its
+/// priorities of its `.driver_threads` section, its `budget-ns` and its
 /// `memory` size, all listed in
 /// `pub static DRIVERS: &[&DriverImage]`, followed by the programs: a
-/// `[[component]]` entry with `program = true` (and `budget_ns`, `memory`,
-/// `video_memory` like a driver's) gets a `DriverImage` with no `compatible`
+/// `program` entry (with `budget-ns`, `memory`,
+/// `video-memory` like a driver's) gets a `DriverImage` with no `compatible`
 /// strings, which Kickstart loads once without a device tree node. The
 /// bundling image's linker
 /// script must place `.components` page-aligned inside its retained image.
-pub fn bundle_components(manifest: &str) {
-    bundle_components_replacing(manifest, &[]);
+///
+/// `include` lists the directories (relative to the crate) that the paths in
+/// the manifest and the lists it includes are looked for in, after the list's
+/// own directory.
+pub fn bundle_components(manifest: &str, include: &[&str]) {
+    bundle_components_replacing(manifest, include, &[]);
 }
 
-/// [`bundle_components`], with the `[[component]]` entries whose binary is
+/// [`bundle_components`], with the `component` and `program` entries whose binary is
 /// the first of a pair of `replacements` bundling the second instead: one
 /// manifest for an image and its variant (midi-test with the `fp-mode`
 /// synthesiser, `midi-synth-fp` in place of `midi-synth`).
-pub fn bundle_components_replacing(manifest: &str, replacements: &[(&str, &str)]) {
-    let (manifest_path, table) = load_manifest(manifest);
+pub fn bundle_components_replacing(
+    manifest: &str,
+    include: &[&str],
+    replacements: &[(&str, &str)],
+) {
+    let (_, manifest) = load_manifest(manifest, include);
     let out = out_dir();
 
     let mut bundled = Vec::new();
-    let mut components = read_components(&manifest_path, &table);
+    let mut components = manifest.components;
     for component in &mut components {
         if let Some((_, replacement)) = replacements
             .iter()
@@ -1566,13 +1141,13 @@ pub fn bundle_components_replacing(manifest: &str, replacements: &[(&str, &str)]
             component.binary = (*replacement).to_string();
         }
     }
-    let driver_entries = read_drivers(&manifest_path, &table);
-    let resources = read_resources(&manifest_path, &table);
+    let driver_entries = manifest.drivers;
+    let resources = manifest.resources;
     let interface_directories: Vec<PathBuf> = components
         .iter()
         .chain(driver_entries.iter().map(|driver| &driver.component))
         .flat_map(|entry| entry.interfaces.iter().chain(&entry.exports).cloned())
-        .chain(searched_interface_directories(&manifest_path, &table))
+        .chain(manifest.interfaces)
         .collect();
     let fp_components = fp_components();
     let mut programs = Vec::new();
@@ -1716,7 +1291,7 @@ fn component_context(
             .find(|resource| resource.name == *name)
             .unwrap_or_else(|| {
                 panic!(
-                    "{}: names the resource `{name}`, which no [[resource]] defines",
+                    "{}: names the resource `{name}`, which no `resource` entry defines",
                     component.binary
                 )
             });
@@ -1796,12 +1371,9 @@ fn component_context(
 #[cfg(test)]
 mod tests {
     use {
-        super::{DriverThread, export_directories, fp_simd_flag, parse_threads, read_manifest},
+        super::{DriverThread, fp_simd_flag, parse_threads},
         fp_scan::{FpClass, Hit},
-        std::{
-            fs,
-            path::{Path, PathBuf},
-        },
+        std::path::Path,
     };
 
     /// A `.driver_threads` record is 24 bytes: the entry, the priority and
@@ -1839,193 +1411,6 @@ mod tests {
         parse_threads(&[0; 16], Path::new("probe"));
     }
 
-    /// A fresh directory for one test's manifests, holding `files` (path
-    /// relative to it, contents).
-    fn manifests(test: &str, files: &[(&str, &str)]) -> PathBuf {
-        let directory =
-            std::env::temp_dir().join(format!("vesper-image-build-{}-{test}", std::process::id()));
-        // A leftover from an earlier run, if any; absent is fine.
-        drop(fs::remove_dir_all(&directory));
-        for (path, contents) in files {
-            let path = directory.join(path);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, contents).unwrap();
-        }
-        directory
-    }
-
-    /// The `field` of every entry of `kind` in `table`.
-    fn fields(table: &toml::Table, kind: &str, field: &str) -> Vec<String> {
-        table[kind]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|entry| entry[field].as_str().unwrap().to_string())
-            .collect()
-    }
-
-    const FRAGMENT: &str = r#"
-interfaces = ["../log/interfaces"]
-
-[[driver]]
-name = "uart"
-binary = "uart-pl011"
-
-[[driver]]
-name = "xhci"
-binary = "usb-hcd-xhci"
-interfaces = "../drivers/xhci/interfaces"
-exports = ["../drivers/shared/interfaces"]
-
-[[component]]
-name = "dispatcher"
-binary = "root-dispatcher"
-
-[[resource]]
-name = "font"
-file = "font.bin"
-"#;
-
-    #[test]
-    fn included_entries_come_first_with_their_paths_rebased() {
-        let directory = manifests(
-            "merge",
-            &[
-                ("platform/platform.toml", FRAGMENT),
-                (
-                    "image/image.toml",
-                    r#"
-include = ["../platform/platform.toml"]
-interfaces = ["own/interfaces"]
-
-[nucleus]
-binary = "nucleus"
-
-[[driver]]
-name = "audio"
-binary = "audio-pwm"
-interfaces = "audio/interfaces"
-
-[[component]]
-name = "wood"
-binary = "wood"
-
-[[resource]]
-name = "wad"
-file = "doom1.wad"
-"#,
-                ),
-            ],
-        );
-        let table = read_manifest(&directory.join("image/image.toml"));
-        // The fragment's directory as the include path names it.
-        let platform = directory.join("image").join("../platform");
-
-        assert!(!table.contains_key("include"));
-        assert_eq!(table["nucleus"]["binary"].as_str(), Some("nucleus"));
-        assert_eq!(fields(&table, "driver", "name"), ["uart", "xhci", "audio"]);
-        assert_eq!(fields(&table, "component", "name"), ["dispatcher", "wood"]);
-        assert_eq!(fields(&table, "resource", "name"), ["font", "wad"]);
-
-        // The fragment's paths are absolute, under its own directory; the
-        // image's own stay relative to the image's manifest.
-        let interfaces = table["driver"].as_array().unwrap();
-        assert_eq!(
-            interfaces[1]["interfaces"].as_str().map(Path::new),
-            Some(platform.join("../drivers/xhci/interfaces").as_path())
-        );
-        assert_eq!(
-            interfaces[2]["interfaces"].as_str(),
-            Some("audio/interfaces")
-        );
-        // A fragment's `exports` are rebased as its `interfaces` are.
-        let exports = interfaces[1]["exports"].as_array().unwrap();
-        assert_eq!(
-            exports
-                .iter()
-                .map(|value| value.as_str().map(Path::new))
-                .collect::<Vec<_>>(),
-            [Some(
-                platform.join("../drivers/shared/interfaces").as_path()
-            )]
-        );
-        assert_eq!(
-            fields(&table, "resource", "file"),
-            [
-                platform.join("font.bin").display().to_string(),
-                "doom1.wad".to_string()
-            ]
-        );
-        let searched: Vec<&str> = table["interfaces"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|directory| directory.as_str().unwrap())
-            .collect();
-        assert_eq!(
-            searched,
-            [
-                platform
-                    .join("../log/interfaces")
-                    .display()
-                    .to_string()
-                    .as_str(),
-                "own/interfaces"
-            ]
-        );
-    }
-
-    #[test]
-    fn a_manifest_without_include_is_unchanged() {
-        let directory = manifests("plain", &[("image.toml", FRAGMENT)]);
-        let table = read_manifest(&directory.join("image.toml"));
-        assert_eq!(fields(&table, "driver", "name"), ["uart", "xhci"]);
-        assert_eq!(fields(&table, "resource", "file"), ["font.bin"]);
-    }
-
-    #[test]
-    #[should_panic(expected = "`uart` is named twice")]
-    fn a_name_both_included_and_own_fails() {
-        let directory = manifests(
-            "duplicate",
-            &[
-                ("platform.toml", FRAGMENT),
-                (
-                    "image.toml",
-                    "include = [\"platform.toml\"]\n[[component]]\nname = \"uart\"\nbinary = \"shell\"\n",
-                ),
-            ],
-        );
-        read_manifest(&directory.join("image.toml"));
-    }
-
-    #[test]
-    #[should_panic(expected = "cannot have `include`")]
-    fn a_fragment_cannot_include_further() {
-        let directory = manifests(
-            "nested",
-            &[
-                ("inner.toml", FRAGMENT),
-                ("platform.toml", "include = [\"inner.toml\"]\n"),
-                ("image.toml", "include = [\"platform.toml\"]\n"),
-            ],
-        );
-        read_manifest(&directory.join("image.toml"));
-    }
-
-    #[test]
-    #[should_panic(expected = "cannot have `nucleus`")]
-    fn a_fragment_cannot_name_the_nucleus() {
-        let directory = manifests(
-            "nucleus",
-            &[
-                ("platform.toml", "[nucleus]\nbinary = \"nucleus\"\n"),
-                ("image.toml", "include = [\"platform.toml\"]\n"),
-            ],
-        );
-        read_manifest(&directory.join("image.toml"));
-    }
-
     fn hit() -> Hit {
         Hit {
             address: 0x40_0000,
@@ -2050,30 +1435,6 @@ file = "doom1.wad"
             "{error}"
         );
         assert_eq!(fp_simd_flag("plain", &[], false, false), Ok(false));
-    }
-
-    #[test]
-    fn export_directories_are_relative_to_the_manifest_and_optional() {
-        let manifest = Path::new("/images/test/image.toml");
-        let entry: toml::Value =
-            toml::from_str(r#"exports = ["../../drivers/display/interfaces", "/abs/interfaces"]"#)
-                .unwrap();
-        assert_eq!(
-            export_directories(manifest, &entry),
-            [
-                Path::new("/images/test/../../drivers/display/interfaces").to_path_buf(),
-                PathBuf::from("/abs/interfaces"),
-            ]
-        );
-        let none: toml::Value = toml::from_str(r#"interfaces = "own""#).unwrap();
-        assert!(export_directories(manifest, &none).is_empty());
-    }
-
-    #[test]
-    #[should_panic(expected = "`exports` lists directories")]
-    fn exports_must_be_a_list() {
-        let entry: toml::Value = toml::from_str(r#"exports = "one""#).unwrap();
-        export_directories(Path::new("image.toml"), &entry);
     }
 
     #[test]

@@ -1,0 +1,21 @@
+// What driver-test bundles (see vesper-image-build): the probe driver, loaded
+// by Kickstart once per enabled device tree node it serves. Its interface
+// directory declares the echo_v1 interface it exports and the imports.if
+// wiring the instances to each other.
+
+driver "probe" {
+    binary "driver-probe"
+    interfaces "userspace/tests/driver/probe/interfaces"
+    // Its priority checks are of one core's dispatcher: the urgent Thread must
+    // wake on time beside the spinners on the same core. Unpinned, the idle cores
+    // pull the spinners (SMP-36), and under `-icount` their spinning there takes
+    // turns of virtual time from the urgent Thread's core.
+    cores 0
+}
+
+// The root dispatcher: Kickstart binds it once every other program and driver
+// is loaded, and registers the boot Thread with it.
+program "dispatcher" {
+    binary "root-dispatcher"
+    dispatcher #true
+}

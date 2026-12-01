@@ -404,7 +404,6 @@ prettyplease = { version = "0.3" }
 proc-macro2 = { version = "1.0" }
 quote = { version = "1.0" }
 syn = { version = "3", default-features = false, features = ["full", "parsing", "printing"] }
-toml = { version = "1.2" }
 #=======
 # mixed
 #=======

@@ -1,0 +1,26 @@
+// What log-test bundles (see vesper-image-build): the PL011 driver, the log
+// server holding its serial channel, the probe whose Threads overflow a stack
+// and panic, and the root dispatcher.
+
+driver "uart" {
+    binary "uart-pl011"
+}
+
+program "log_server" {
+    binary "log-server"
+    interfaces "userspace/log-server/interfaces"
+    serial #true
+}
+
+// Imports log_v1; links liblog_client, so its image exports the fault handler.
+program "log_probe" {
+    binary "log-probe"
+    interfaces "userspace/tests/log/probe/interfaces"
+}
+
+// The root dispatcher: Kickstart binds it once every other program and driver
+// is loaded, and registers the boot Thread with it.
+program "dispatcher" {
+    binary "root-dispatcher"
+    dispatcher #true
+}

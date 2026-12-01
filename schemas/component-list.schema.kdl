@@ -1,0 +1,238 @@
+// What a component declaration list (`*.compdl`) may hold, in the KDL Schema
+// language (https://github.com/kdl-org/kdl/blob/main/SCHEMA-SPEC.md).
+// libs/image-build checks every list against it when it builds an image, and
+// its tests check every list in the repository. It implements only the part of
+// the language used here (libs/image-build/src/schema.rs) and refuses a schema
+// that uses more.
+//
+// What the language cannot say is checked when the list is read: names are
+// unique identifiers, `memory` is a power of two, paths are relative without
+// `..` (they are looked for in the list's directory, then in the include
+// directories), and an included list names no nucleus, privileged or
+// start-method components and no further lists.
+
+document {
+    info {
+        title "Component declaration list" lang=en
+        description "The components, drivers, programs and resources a Vesper image bundles" lang=en
+    }
+
+    node include description="Lists whose entries come before this list's own" {
+        max 1
+        value {
+            type string
+            min 1
+        }
+    }
+    node interfaces description="Directories of the interfaces imported from exporters the image does not bundle" {
+        max 1
+        value {
+            type string
+            min 1
+        }
+    }
+    node nucleus description="The kernel image" {
+        max 1
+        children {
+            node ref="[id=\"binary\"]"
+        }
+    }
+    node privileged description="An interrupt-controller component (EL1)" {
+        value ref="[id=\"text\"]"
+        children {
+            node ref="[id=\"binary\"]"
+        }
+    }
+    node cpu-start description="A start-method component (EL2)" {
+        value ref="[id=\"text\"]"
+        children {
+            node ref="[id=\"binary\"]"
+        }
+    }
+    node driver description="A driver: Kickstart loads one instance per enabled device tree node it serves" {
+        value ref="[id=\"text\"]"
+        children {
+            node ref="[id=\"binary\"]"
+            node ref="[id=\"interfaces\"]"
+            node ref="[id=\"exports\"]"
+            node ref="[id=\"budget-ns\"]"
+            node ref="[id=\"memory\"]"
+            node ref="[id=\"cores\"]"
+            node ref="[id=\"nodes\"]"
+            node ref="[id=\"video-memory\"]"
+            node ref="[id=\"pci-host\"]"
+            node ref="[id=\"serial\"]"
+            node ref="[id=\"layout\"]"
+            node ref="[id=\"device-tree\"]"
+        }
+    }
+    node program description="A program: Kickstart starts one instance at boot" {
+        value ref="[id=\"text\"]"
+        children {
+            node ref="[id=\"binary\"]"
+            node ref="[id=\"interfaces\"]"
+            node ref="[id=\"exports\"]"
+            node ref="[id=\"entry\"]"
+            node ref="[id=\"resources\"]"
+            node ref="[id=\"expects-fp-trap\"]"
+            node ref="[id=\"budget-ns\"]"
+            node ref="[id=\"memory\"]"
+            node ref="[id=\"cores\"]"
+            node ref="[id=\"video-memory\"]"
+            node ref="[id=\"pci-host\"]"
+            node ref="[id=\"serial\"]"
+            node ref="[id=\"layout\"]"
+            node ref="[id=\"device-tree\"]"
+            node ref="[id=\"dispatcher\"]"
+        }
+    }
+    node binary description="A binary several programs run; its interfaces are theirs" {
+        value ref="[id=\"text\"]"
+        children {
+            node ref="[id=\"interfaces\"]"
+            node ref="[id=\"exports\"]"
+            node program description="One instance of the binary" {
+                min 1
+                value ref="[id=\"text\"]"
+                children {
+                    node ref="[id=\"entry\"]"
+                    node ref="[id=\"resources\"]"
+                    node ref="[id=\"expects-fp-trap\"]"
+                    node ref="[id=\"budget-ns\"]"
+                    node ref="[id=\"memory\"]"
+                    node ref="[id=\"cores\"]"
+                    node ref="[id=\"video-memory\"]"
+                    node ref="[id=\"pci-host\"]"
+                    node ref="[id=\"serial\"]"
+                    node ref="[id=\"layout\"]"
+                    node ref="[id=\"device-tree\"]"
+                    node ref="[id=\"dispatcher\"]"
+                }
+            }
+        }
+    }
+    node component description="A component the image's own code loads" {
+        value ref="[id=\"text\"]"
+        children {
+            node ref="[id=\"binary\"]"
+            node ref="[id=\"interfaces\"]"
+            node ref="[id=\"exports\"]"
+            node ref="[id=\"entry\"]"
+            node ref="[id=\"resources\"]"
+            node ref="[id=\"expects-fp-trap\"]"
+            node active description="Whether the loader may start its Threads (default: it only exports procedures)" {
+                max 1
+                value ref="[id=\"flag\"]"
+            }
+        }
+    }
+    node resource description="A data file mapped read-only into the components that name it" {
+        value ref="[id=\"text\"]"
+        prop file {
+            required #true
+            type string
+        }
+    }
+
+    definitions {
+        value id=text {
+            type string
+            min 1
+            max 1
+        }
+        value id=flag {
+            type boolean
+            min 1
+            max 1
+        }
+        node binary id=binary description="The cargo binary name" {
+            min 1
+            max 1
+            value ref="[id=\"text\"]"
+        }
+        node interfaces id=interfaces description="The component's interface directory" {
+            max 1
+            value ref="[id=\"text\"]"
+        }
+        node exports id=exports description="Directories of further interfaces it exports" {
+            max 1
+            value {
+                type string
+                min 1
+            }
+        }
+        node entry id=entry description="The entry symbol (default `_start`)" {
+            max 1
+            value ref="[id=\"text\"]"
+        }
+        node resources id=resources description="The resources it maps" {
+            max 1
+            value {
+                type string
+                min 1
+            }
+        }
+        node expects-fp-trap id=expects-fp-trap description="It executes FP/SIMD to show that it traps" {
+            max 1
+            value ref="[id=\"flag\"]"
+        }
+        node budget-ns id=budget-ns description="Nanoseconds of its Time (default: infinite)" {
+            max 1
+            value {
+                type number
+                min 1
+                max 1
+                ">=" 0
+            }
+        }
+        node memory id=memory description="Bytes of its RAM Untyped, a power of two (default 64 KiB)" {
+            max 1
+            value {
+                type number
+                min 1
+                max 1
+                ">=" 4096
+            }
+        }
+        node cores id=cores description="The logical cores its Threads may run on, over what the binary declares" {
+            max 1
+            value {
+                type number
+                min 1
+                ">=" 0
+                "<=" 63
+            }
+        }
+        node nodes id=nodes description="Device tree paths it serves besides its compatible strings" {
+            max 1
+            value {
+                type string
+                min 1
+            }
+        }
+        node video-memory id=video-memory description="It receives the VideoCore memory" {
+            max 1
+            value ref="[id=\"flag\"]"
+        }
+        node pci-host id=pci-host description="It receives a PCI host bridge's windows" {
+            max 1
+            value ref="[id=\"flag\"]"
+        }
+        node serial id=serial description="It holds the PL011 driver's serial channel" {
+            max 1
+            value ref="[id=\"flag\"]"
+        }
+        node layout id=layout description="It may arrange the compositor's outputs" {
+            max 1
+            value ref="[id=\"flag\"]"
+        }
+        node device-tree id=device-tree description="It gets a read-only copy of the device tree" {
+            max 1
+            value ref="[id=\"flag\"]"
+        }
+        node dispatcher id=dispatcher description="It is the root dispatcher" {
+            max 1
+            value ref="[id=\"flag\"]"
+        }
+    }
+}

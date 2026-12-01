@@ -1,0 +1,63 @@
+// What window-events-test bundles (see vesper-image-build): compositor-test's
+// DWC2 host controller component, USB core, USB HID component (it claims the
+// keyboard and the mouse), mailbox and fb components, PL011 driver and
+// compositor, which holds the serial channel and traces what it routes, plus
+// window-events, a client of the compositor that checks the events its windows
+// receive and ends the run with the result, and the root dispatcher.
+
+// The compositor and the USB components import the log server's log_v1, which
+// this image does not bundle: the imports stay unlinked.
+interfaces "userspace/log-server/interfaces"
+
+driver "mailbox" {
+    binary "mailbox"
+    interfaces "drivers/mailbox/interfaces"
+}
+
+driver "fb" {
+    binary "fb"
+    interfaces "drivers/fb/interfaces"
+    exports "drivers/display/interfaces"
+    video-memory #true
+}
+
+driver "usb" {
+    binary "usb-hcd-dwc2"
+    interfaces "drivers/usb-hcd-dwc2/interfaces"
+}
+
+driver "uart" {
+    binary "uart-pl011"
+}
+
+program "usb_core" {
+    binary "usb-core"
+    interfaces "drivers/usb/interfaces"
+}
+
+program "usb_hid" {
+    binary "usb-hid"
+    interfaces "drivers/usb-hid/interfaces"
+}
+
+program "compositor" {
+    binary "compositor"
+    interfaces "userspace/gui/compositor/interfaces"
+    serial #true
+    memory 33554432
+}
+
+// Two windows, A and B, whose events the program checks. `memory` leaves room
+// for the table their surfaces' Frames are lent into.
+program "window_events" {
+    binary "window-events"
+    interfaces "userspace/tests/compositor/events/interfaces"
+    memory 131072
+}
+
+// The root dispatcher: Kickstart binds it once every other program and driver
+// is loaded, and registers the boot Thread with it.
+program "dispatcher" {
+    binary "root-dispatcher"
+    dispatcher #true
+}

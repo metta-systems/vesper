@@ -26,7 +26,7 @@
 //! UART what the compositor routes as the mouse moves and keys are pressed.
 
 mod components {
-    //! Bundled userspace components (generated from `image.toml`).
+    //! Bundled userspace components (generated from `image.compdl`).
     include!(concat!(env!("OUT_DIR"), "/components.rs"));
 }
 

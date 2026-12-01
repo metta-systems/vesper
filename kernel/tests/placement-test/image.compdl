@@ -1,0 +1,18 @@
+// What placement-test bundles (see vesper-image-build): four copies of a
+// program whose one unpinned Thread spins, which Kickstart starts on the boot
+// core, and the root dispatcher, whose idle cores pull them until each core
+// has one (SMP-36).
+
+binary "placement-spinner" {
+    program "spin_a"
+    program "spin_b"
+    program "spin_c"
+    program "spin_d"
+}
+
+// The root dispatcher: Kickstart binds it once every other program and driver
+// is loaded, and registers the boot Thread with it.
+program "dispatcher" {
+    binary "root-dispatcher"
+    dispatcher #true
+}

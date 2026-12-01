@@ -41,7 +41,7 @@
 // - scheduler (invokes process upcall key)
 
 mod components {
-    //! Bundled driver components (generated from `image.toml`).
+    //! Bundled driver components (generated from `image.compdl`).
     include!(concat!(env!("OUT_DIR"), "/components.rs"));
 }
 

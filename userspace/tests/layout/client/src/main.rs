@@ -4,7 +4,7 @@
 #![cfg_attr(feature = "qemu", feature(format_args_nl))]
 
 //! layout-test's client, loaded twice: as `arranger`, whose manifest entry
-//! says `layout = true`, and as `reader`, whose does not.
+//! says `layout #true`, and as `reader`, whose does not.
 //!
 //! Each asks the compositor for the keys of `display_layout_v1`
 //! (`compositor_v1.display_layout`) and reads the layout: one output, the

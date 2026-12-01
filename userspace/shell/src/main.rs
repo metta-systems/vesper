@@ -6,8 +6,8 @@
 
 //! The shell: a command prompt on the serial console.
 //!
-//! Kickstart loads it as a program (a `[[component]]` with a `priority`) and
-//! attaches it to the PL011 driver's serial channel (`serial = true`): the
+//! Kickstart loads it as a program (a `program` manifest entry) and
+//! attaches it to the PL011 driver's serial channel (`serial #true`): the
 //! channel's control page and data area are mapped at the addresses
 //! `libserial-channel` fixes, and its `EventCount`s are in `DriverInit::serial`.
 //! The shell echoes what it receives, collects lines (`shell::LineEditor`),
@@ -52,7 +52,7 @@ mod program {
     /// `Failure::status` of the layout's own refusals; `detail` says which.
     const LAYOUT_REFUSED: u64 = 0x4000;
     /// `detail` of a layout refusal: no such display, not allowed (the
-    /// shell's manifest entry lacks `layout = true`), it would overlap
+    /// shell's manifest entry lacks `layout #true`), it would overlap
     /// another, or the display failed to turn.
     const NO_OUTPUT: u64 = 1;
     const LAYOUT_NOT_PERMITTED: u64 = 2;
@@ -117,7 +117,7 @@ mod program {
             let keys = init.serial;
             assert_ne!(
                 keys.transmit_submitted, 0,
-                "the shell has no serial channel: its manifest entry needs `serial = true`"
+                "the shell has no serial channel: its manifest entry needs `serial #true`"
             );
             // SAFETY: Kickstart mapped the control page read/write at
             // `CONTROL_VA` for this component's lifetime.

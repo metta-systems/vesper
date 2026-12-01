@@ -15,7 +15,7 @@ Not decisions to make now and not planned work; revisit only if the project need
 - **N-COMPONENTS-2: per-client mailbox policy.** `mailbox_v1.property` applies one fixed tag whitelist to every client. Different rules per client (for example clock and power setters for `cprman` only, memory tags for `vcsm`) would key the policy on the caller's badge (`DriverInit::area_for_badge`).
 - **N-COMPONENTS-3: resources named in `uses`.** declare the boot-image resources a component
   maps in its `imports.if` as `uses resource font;`, in place of the
-  `resources = [...]` list of its manifest entry. Meddle's `uses` parser, AST
+  `resources` list of its manifest entry. Meddle's `uses` parser, AST
   and summary would carry the resource names (their order stays the index in
   `DriverInit::resources`), and image-build would read them from the imports
   file. Today the manifest list does the job.

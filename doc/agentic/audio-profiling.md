@@ -283,7 +283,7 @@ Wood spends ten times more on presenting a frame than on rendering it.
      `SLICE_NS = 10_000_000` (`userspace/dispatcher/src/main.rs:28`): 10 ms of
      wall time, not cycles.
    - **There are no priorities and no budget limits.** Every driver's budget is
-     `u64::MAX`, and `wood-test/image.toml` sets none. The kernel runs on one CPU.
+     `u64::MAX`, and `wood-test/image.compdl` sets none. The kernel runs on one CPU.
    - **Every wakeup preempts.** The dispatcher calls
      `configure_activation(ALL)`, and `make_runnable` raises an activation for
      every wakeup.

@@ -1,7 +1,7 @@
 [package]
 name = "wood-test"
 
-description = "Vesper end-to-end image: the platform (kernel/kickstart/platform.toml), the compositor and the shell's lava-lamp window, plus Wood, the Room Doom engine playing its demos in a window of its own, with its music and sound effects."
+description = "Vesper end-to-end image: the platform (kernel/kickstart/platform.compdl), the compositor and the shell's lava-lamp window, plus Wood, the Room Doom engine playing its demos in a window of its own, with its music and sound effects."
 
 authors = { workspace = true }
 categories = { workspace = true }

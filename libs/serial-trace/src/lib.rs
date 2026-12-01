@@ -8,7 +8,7 @@
 //! - on the component's log channel when it imports `log_v1` and the image
 //!   has a log server (`liblog-client`): never waits, a line that finds no
 //!   buffer free is dropped and counted;
-//! - on the serial channel when the component has one (`serial = true` in its
+//! - on the serial channel when the component has one (`serial #true` in its
 //!   manifest entry): waits for the driver to send each line;
 //! - otherwise in a backlog that the component hands to the program holding
 //!   the serial channel through an export of its own ([`drain`]).

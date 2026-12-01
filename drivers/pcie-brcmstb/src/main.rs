@@ -7,7 +7,7 @@
 //! Kickstart loads it for a `brcm,bcm2711-pcie` node (the Raspberry Pi 4's
 //! bridge, with the VL805 USB controller behind it) and a `brcm,bcm2712-pcie`
 //! node (the Raspberry Pi 5's enabled one, with RP1 behind it). As a PCI host
-//! bridge driver (`pci_host = true`) it receives its node's windows, the
+//! bridge driver (`pci-host #true`) it receives its node's windows, the
 //! device memory behind the outbound ones, and the registers of its MSI
 //! controller and reset controllers (`libdevice_driver::PciHost`).
 //!

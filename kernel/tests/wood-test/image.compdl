@@ -1,0 +1,87 @@
+// What wood-test bundles (see vesper-image-build): the platform
+// (kernel/kickstart/platform.compdl: the PL011, mailbox, power and fb drivers, the
+// SD controller, the gpio component, the clock manager, the DMA controller,
+// the DWC2 or PCIe and xHCI host controller, the USB core, the USB HID
+// component and the root dispatcher, each loaded where the board's device tree
+// has its node), plus the compositor with the shell's lava-lamp window, Wood,
+// the Room Doom engine, in a window of its own, with the shareware IWAD as its
+// resource, the PWM audio driver for Wood's sound effects, the MIDI synthesiser
+// component with its SoundFont for Wood's music, and the log server, which
+// holds the PL011's serial channel and writes the lines of the compositor,
+// Wood, the synthesiser, the audio driver, the SD controller, the PCIe root
+// complex and the USB components to the UART.
+include "kernel/kickstart/platform.compdl"
+
+// The PWM audio driver, loaded for the `brcm,bcm2835-pwm` node, which only the
+// test tree (`just _test-wood`) or the board's `pwm-2chan` overlay enable. Wood's
+// playback Thread is its client. Its trace goes to the log server.
+driver "audio" {
+    binary "audio-pwm-bcm2835"
+    interfaces "drivers/audio-pwm-bcm2835/interfaces"
+}
+
+program "compositor" {
+    binary "compositor"
+    interfaces "userspace/gui/compositor/interfaces"
+    memory 33554432
+}
+
+// The log server: the one holder of the PL011's serial channel. The
+// compositor, Wood, the MIDI synthesiser, the audio driver, the USB controller,
+// the USB core, the USB HID component and, on the Raspberry Pi 4 and 5, the SD
+// controller and the PCIe root complex import its log_v1 (up to 9 of the 16
+// clients an exporter can serve) and put their lines on its io-channel, never waiting;
+// it writes them to the UART with a timestamp and level, dropping and counting
+// what the UART cannot keep up with.
+program "log_server" {
+    binary "log-server"
+    interfaces "userspace/log-server/interfaces"
+    serial #true
+}
+
+// The shell's `draw` started by itself: a window of the compositor with the
+// shell's scene and the lava lamp, so the board shows a window to move the
+// cursor over. The lamp animates only while its window has the focus: Wood's
+// window, made later, takes it, so the lamp stays paused until a click gives
+// it back. `memory` leaves room for the table the window's Frames are lent
+// into.
+program "draw_demo" {
+    binary "draw-demo"
+    interfaces "userspace/shell/demo-interfaces"
+    memory 131072
+    resources "font"
+}
+
+// The 8x8 console font the scene's text is drawn with (see
+// kernel/kickstart/image.compdl).
+resource "font" file="kernel/kickstart/resources/font8x8.bin"
+
+// Wood: the Room engine, playing its demos until keys arrive, in a 640x400
+// window of the compositor. `memory` is a 16 MiB RAM Untyped: 2 MiB for the
+// engine's stack, 12 MiB of heap for the engine's zone and tables, and the
+// table its window's Frames are lent into (see userspace/wood/vesper).
+program "wood" {
+    binary "wood"
+    interfaces "userspace/wood/vesper/interfaces"
+    memory 16777216
+    resources "doom1_wad"
+}
+
+// The shareware Doom v1.9 IWAD (see userspace/wood/wad/README.md), which Wood
+// serves to the engine as `doom1.wad`.
+resource "doom1_wad" file="userspace/wood/wad/doom1.wad"
+
+// The MIDI synthesiser: Wood's music. Wood's playback Thread sends it the
+// engine's songs and pulls each period's rendered frames on midi_synth_v1's
+// io-channel. `memory` is a 4 MiB RAM Untyped for its 2 MiB heap (the bank's
+// zones and the song); the SoundFont stays in its resource mapping.
+program "midi_synth" {
+    binary "midi-synth"
+    interfaces "userspace/midi-synth/interfaces"
+    memory 4194304
+    resources "soundfont"
+}
+
+// The SC-55 SoundFont trimmed to the shareware IWAD's music (AUDIO-17): a
+// build artifact, written by `just _wood-soundfont` before the image.
+resource "soundfont" file="target/wood/sc55-doom1.sf2"

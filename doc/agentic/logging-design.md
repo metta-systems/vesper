@@ -70,11 +70,11 @@ question to the maintainer.
   (semihosting, the serial channel or the backlog). **Needs review (image-build
   extension):** an image must find the interface file of every import, so images that
   bundle a client but not the log server list the log server's interface directory in
-  a new top-level manifest key, `interfaces = ["…/userspace/log-server/interfaces"]`
-  (`libs/image-build`, `searched_interface_directories`): kernel/kickstart,
+  a top-level manifest entry, `interfaces "userspace/log-server/interfaces"`
+  (`libs/image-build`, `Manifest::interfaces`): kernel/kickstart,
   compositor-test, window-events-test and audio-test. Not chosen: a Kickstart default
-  log channel for every component; a manifest flag (`log = true`) replacing
-  `serial = true`.
+  log channel for every component; a manifest flag (`log #true`) replacing
+  `serial #true`.
 ### LOGGING-5: clients identify themselves by a prefix in the text
 
 2026-10-28. The client's own prefix in the text, as every line
@@ -187,11 +187,11 @@ Temporary debug-only leeway is not a safety or isolation guarantee. The existing
 
 ### Who can write to the UART
 
-- **One serial channel per image.** A component with `serial = true` in `image.toml`
+- **One serial channel per image.** A component with `serial #true` in `image.compdl`
   (`libs/image-build/src/lib.rs`, field `serial`) is attached to the first PL011
   instance's channel by Kickstart (`kernel/kickstart/src/drivers.rs`, section
   "Serial channel"; `kernel/kickstart/src/serial.rs`, `SerialChannelParts`): "the
-  first such program gets the first PL011 instance". A second `serial = true` component
+  first such program gets the first PL011 instance". A second `serial #true` component
   is ignored.
 - **The channel** (`libs/serial-channel`) is a control page with two `libio-channel`
   channels (`transmit`, `receive`, 32 slots each), a 4-page data area at fixed
@@ -264,7 +264,7 @@ No new kernel kind or operation is needed for any option here.
  | log_server: one Thread, round robin, one line per client     |
  | per pass, formats into 1 KiB serial buffers                  |
  +--------------------------------------------------------------+
-                 | libserial-channel transmit (serial = true)
+                 | libserial-channel transmit (serial #true)
                  v
              uart-pl011 -> PL011
 ```
@@ -318,7 +318,7 @@ The server's export `flush` only advances its `EventCount`.
 ### Clients in wood-test
 
 - **Compositor:** `uses log_v1` added to `userspace/gui/compositor/interfaces/imports.if`;
-  `serial = true` moved from it to `log_server` in `kernel/tests/wood-test/image.toml`.
+  `serial #true` moved from it to `log_server` in `kernel/tests/wood-test/image.compdl`.
 - **Wood:** `userspace/wood/vesper/src/logger.rs` is a `liblog_client::Logger`; both
   Threads log through it (`enabled()` is now true on the board).
 - **MIDI synthesiser:** `userspace/midi-synth/interfaces/imports.if` imports
@@ -490,14 +490,14 @@ probe whose second Thread overflows its stack and whose first Thread panics).
 | audio-test | audio driver | none (unlinked) |
 | usb-core-test, usb-hid-test, usb-test | `usb_core` / `input_trace` / none | none (the USB components' imports are unlinked) |
 | log-test | `log_server` | `log_probe` (overflows a stack, panics) |
-| production (`kernel/kickstart/image.toml`) | shell | none (the compositor's and the USB components' imports are unlinked) |
+| production (`kernel/kickstart/image.compdl`) | shell | none (the compositor's and the USB components' imports are unlinked) |
 
 ### Gaps
 
 - **Kernel: none.**
 - **Kickstart/Meddle:** no client-to-exporter signal in `channel` wiring (worked
   around with `flush`); `MAX_AREAS` = 8; exporters do not learn clients' names;
-  `serial = true` should be checked to name exactly one component.
+  `serial #true` should be checked to name exactly one component.
 - **image-build:** the top-level `interfaces` key (LOGGING-4) was added for unlinked imports.
 - **Out of scope:** the nucleus and Kickstart print nothing on the board's UART; a
   kernel panic on the board is silent.

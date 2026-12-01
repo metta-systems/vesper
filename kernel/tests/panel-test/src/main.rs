@@ -16,7 +16,7 @@
 //! then only waits.
 
 mod components {
-    //! Bundled userspace components (generated from `image.toml`).
+    //! Bundled userspace components (generated from `image.compdl`).
     include!(concat!(env!("OUT_DIR"), "/components.rs"));
 }
 

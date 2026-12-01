@@ -63,12 +63,12 @@ synth_fp_opt := '--config profile.release.package.vesper-synth.opt-level=3 --con
 # The profile overrides the FP components build with: opt-level 3 for the compositor and its
 # drawing code, where rustc's vectorizers run
 fp_opt := '--config profile.release.package.metta-compositor-core.opt-level=3 --config profile.release.package.compositor.opt-level=3'
-# Privileged components every kickstart image bundles (see kernel/kickstart/image.toml)
+# Privileged components every kickstart image bundles (see kernel/kickstart/image.compdl)
 privileged_components := 'irqchip-bcm2836 irqchip-gicv2'
 # Start-method components Kickstart picks one of by the device tree's `enable-method` (SMP)
 cpu_start_components := 'cpu-start-spin-table cpu-start-psci'
-# EL0 driver and program components the kickstart image bundles (see kernel/kickstart/image.toml
-# and the platform.toml it includes), and those of them built for the hard-float `fp_target`
+# EL0 driver and program components the kickstart image bundles (see kernel/kickstart/image.compdl
+# and the platform.compdl it includes), and those of them built for the hard-float `fp_target`
 driver_components := 'cprman-bcm2835 dma-bcm2835 fb-impl gpio-bcm2835 mailbox-impl panel-ili9341 pcie-brcmstb power-impl root-dispatcher sdhci shell spi-bcm2835 uart-pl011 usb-core usb-hcd-dwc2 usb-hcd-xhci usb-hid'
 fp_driver_components := 'compositor'
 
@@ -198,11 +198,11 @@ _cross-build crates board=boards linker_script='' features='' rustflags='' image
 
 # === Kernel (nucleus + kickstart -> kernel-<config>.bin) ===
 
-# Build the privileged components every kickstart image bundles (see kernel/kickstart/image.toml)
+# Build the privileged components every kickstart image bundles (see kernel/kickstart/image.compdl)
 _build-privileged board=boards image_features='': (_cross-build privileged_components board privileged_link '' pie_rustflags image_features) (_build-cpu-start board image_features)
 
 # Build the start-method components every kickstart image bundles (position-independent,
-# called by Kickstart at EL2; see kernel/kickstart/image.toml)
+# called by Kickstart at EL2; see kernel/kickstart/image.compdl)
 _build-cpu-start board=boards image_features='': (_cross-build cpu_start_components board cpu_start_link '' pie_rustflags image_features)
 
 # Build the EL0 driver components the kickstart image bundles (with semihosting output under 'qemu')
@@ -877,7 +877,7 @@ _test-placement: (_run-test-kernel 'placement-test' '_build-placement-test')
 # Boot placement-test on QEMU's raspi4b
 _test-placement-rpi4: (_run-test-kernel 'placement-test' '_build-placement-test' 'rpi4')
 
-# Boot layout-test: the compositor's display_layout_v1, read by a client and turned and moved by one with layout = true; the framebuffer turns in software
+# Boot layout-test: the compositor's display_layout_v1, read by a client and turned and moved by one with layout #true; the framebuffer turns in software
 _test-layout: (_run-test-kernel 'layout-test' '_build-layout-test')
 
 # Boot uart-test: the PL011 driver component's two Threads serve a client's transmit and receive IO channels in loopback by interrupts
@@ -1336,7 +1336,7 @@ _test-log-host: (_host-test 'log-server' 'protocol')
 _test-makesd-host:
     cargo test -p makesd
 
-# Run fp-scan's and image-build's unit tests: the FP/SIMD encoding classes, data in code, and the FP flag rule
+# Run fp-scan's and image-build's unit tests: the FP/SIMD encoding classes, data in code, the FP flag rule, and every component declaration list (`*.compdl`) against schemas/component-list.schema.kdl
 _test-fp-scan-host:
     cargo test -p fp-scan -p vesper-image-build
 

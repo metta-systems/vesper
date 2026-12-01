@@ -15,7 +15,7 @@
 //! is, each on a Scheduler and a Time of the same core.
 
 mod components {
-    //! Bundled userspace components (generated from `image.toml`).
+    //! Bundled userspace components (generated from `image.compdl`).
     include!(concat!(env!("OUT_DIR"), "/components.rs"));
 }
 
@@ -37,7 +37,7 @@ use {
 
 libboot::entry!(boot_main);
 
-/// How many spinners `image.toml` bundles.
+/// How many spinners `image.compdl` bundles.
 const SPINNERS: usize = 4;
 
 /// How many spinners the boot core keeps: the one it runs, as no other core

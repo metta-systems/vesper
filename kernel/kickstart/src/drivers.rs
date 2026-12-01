@@ -23,7 +23,7 @@
 //!   (`libdevicetree::fixed_clock_rate`);
 //! - the AMBA peripheral ID a `PrimeCell` node states in place of its ID
 //!   registers (`arm,primecell-periphid`, `libdevicetree::primecell_periphid`);
-//! - for a driver whose manifest entry says `video_memory = true`, the device
+//! - for a driver whose manifest entry says `video-memory #true`, the device
 //!   Untypeds over the `VideoCore` memory the firmware allocates framebuffers
 //!   in, outside every other Untyped (see `video_untypeds`);
 //! - a RAM Untyped, with its physical base and the bus address the node's
@@ -55,7 +55,7 @@
 //! Notification's MSI bit, the bit after its interrupts'. Then the Threads
 //! start.
 //!
-//! A program, a `[[component]]` manifest entry with `program = true`, is a driver
+//! A program, a `program` manifest entry, is a driver
 //! without a device tree node: one instance of it loads, with no register
 //! pages, interrupts or DMA view, and the import chains of its
 //! `interfaces/imports.if` start from a `compatible` step. Its further Threads
@@ -146,12 +146,12 @@ const SURFACE_INTERFACE: &str = "compositor_v1";
 /// The interface a PCI host bridge driver serves its children through.
 const PCI_INTERFACE: &str = "pci_v1";
 
-/// The `compatible` string of the serial driver a program with `serial = true`
+/// The `compatible` string of the serial driver a program with `serial #true`
 /// is attached to.
 const SERIAL_COMPATIBLE: &str = "arm,pl011";
 
 /// Most driver instances one boot loads: the platform's drivers and programs
-/// (kernel/kickstart/platform.toml) and an image's own, with room to grow.
+/// (kernel/kickstart/platform.compdl) and an image's own, with room to grow.
 pub const MAX_DRIVER_INSTANCES: usize = 32;
 
 /// Pages of each driver Thread's stack: 32 KiB (approved by the maintainer).
@@ -2247,7 +2247,7 @@ pub fn load_drivers(
                     && client_instance.driver.layout
                     && import.interface == SURFACE_INTERFACE
                 {
-                    // A client with `layout = true` may arrange the
+                    // A client with `layout #true` may arrange the
                     // compositor's outputs: its compositor_v1 keys say so.
                     area_base | LAYOUT_BADGE
                 } else {
@@ -2327,7 +2327,7 @@ pub fn load_drivers(
     }
 
     // ── Serial channel ──────────────────────────────────────────────────
-    // The program that asks for it (`serial = true`) is attached to the PL011
+    // The program that asks for it (`serial #true`) is attached to the PL011
     // driver's channel, before the driver's Threads start. There is no general
     // way to connect a client to a serial driver yet: the first such program
     // gets the first PL011 instance.

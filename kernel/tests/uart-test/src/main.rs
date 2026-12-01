@@ -26,7 +26,7 @@
 //! (`just _test-uart`, `just _test-uart-rpi4`).
 
 mod components {
-    //! Bundled userspace components (generated from `image.toml`).
+    //! Bundled userspace components (generated from `image.compdl`).
     include!(concat!(env!("OUT_DIR"), "/components.rs"));
 }
 
@@ -248,7 +248,7 @@ pub fn run() -> ! {
         let init = loaded.init;
         assert_eq!(init.interrupts().len(), 1, "{}: one interrupt", loaded.node);
         // Attach before the driver's Threads start, as Kickstart does for
-        // a program with `serial = true`.
+        // a program with `serial #true`.
         parts.attach_driver(builder, loaded.component);
     });
 

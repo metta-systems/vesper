@@ -5,7 +5,7 @@
 #![cfg_attr(all(target_os = "vesper", feature = "qemu"), feature(format_args_nl))]
 
 //! The log server component (`doc/agentic/logging-design.md`): the image's
-//! one holder of the PL011's serial channel (`serial = true`), writing the
+//! one holder of the PL011's serial channel (`serial #true`), writing the
 //! lines its clients put on their `log_v1` io-channels (see
 //! `interfaces/log_v1.if`).
 //!

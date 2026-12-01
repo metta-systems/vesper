@@ -34,7 +34,7 @@
 // The bundled SoundFont is a 2 MiB resource.
 #[allow(clippy::large_include_file)]
 mod components {
-    //! Bundled userspace components (generated from `image.toml`).
+    //! Bundled userspace components (generated from `image.compdl`).
     include!(concat!(env!("OUT_DIR"), "/components.rs"));
 }
 

@@ -7,14 +7,14 @@
 //!
 //! Kickstart loads the mailbox and fb components, the compositor with the
 //! framebuffer as its one output, and the layout client twice: `arranger`,
-//! whose manifest entry says `layout = true`, and `reader`. Both get the keys
+//! whose manifest entry says `layout #true`, and `reader`. Both get the keys
 //! of `display_layout_v1` from the compositor; the reader only reads the
 //! layout, and the arranger turns and moves the output and reads it back.
 //! This Thread installs a report key in each client's table, the arranger's
 //! signalling bit 0 and the reader's bit 1, and ends the run once both have.
 
 mod components {
-    //! Bundled userspace components (generated from `image.toml`).
+    //! Bundled userspace components (generated from `image.compdl`).
     include!(concat!(env!("OUT_DIR"), "/components.rs"));
 }
 
@@ -91,7 +91,7 @@ pub fn run() -> ! {
             .unwrap_or_else(|error| panic!("report Wait failed: {:?}", error.code()));
     }
     semi::println!(
-        "layout-test: ✅ any client reads the layout, and only the one with layout = true turns and moves outputs"
+        "layout-test: ✅ any client reads the layout, and only the one with layout #true turns and moves outputs"
     );
     cfg_if::cfg_if! {
         if #[cfg(feature = "qemu")] {

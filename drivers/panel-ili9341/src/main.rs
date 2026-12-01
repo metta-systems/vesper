@@ -9,7 +9,7 @@
 //!
 //! Kickstart loads it for the panel node, which sits on the SPI controller's
 //! node, links its `spi_v1` through that parent and gives it a copy of the
-//! device tree (`device_tree = true`). It reads its node: its chip select
+//! device tree (`device-tree #true`). It reads its node: its chip select
 //! (`reg`), its clock (`spi-max-frequency`), its D/C and reset lines
 //! (`dc-gpios`, `reset-gpios`), its backlight (the `gpios` of the node its
 //! `backlight` names), its resolution (`panel-timing`) and its size in mm.

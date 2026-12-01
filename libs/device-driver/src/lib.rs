@@ -282,14 +282,14 @@ pub const DATA_WINDOW_VA: u64 = 0x3a00_0000;
 pub const MAX_AREAS: usize = 16;
 
 /// The badge bit of a client allowed to arrange the compositor's outputs
-/// (`layout = true` on its manifest entry): Kickstart sets it on that client's
+/// (`layout #true` on its manifest entry): Kickstart sets it on that client's
 /// `compositor_v1` keys, above the base of the client's area. The base is
 /// page-aligned, so the bit never collides with it, and
 /// [`DriverInit::area_for_badge`] ignores it.
 pub const LAYOUT_BADGE: u64 = 1;
 
 /// The 2 MiB span where Kickstart maps a read-only copy of the device tree
-/// into a component whose manifest entry says `device_tree = true`
+/// into a component whose manifest entry says `device-tree #true`
 /// (`DriverInit::device_tree`): the component reads its own node's
 /// properties from it (`DriverInit::node_path`).
 pub const DEVICE_TREE_VA: u64 = 0x3600_0000;
@@ -633,7 +633,7 @@ impl Reset {
     }
 }
 
-/// What a PCI host bridge driver receives (manifest `pci_host = true`): its
+/// What a PCI host bridge driver receives (manifest `pci-host #true`): its
 /// node's windows, the device memory behind the outbound ones, its MSI
 /// controller and its resets. The registers of the MSI controller and of the
 /// reset controllers follow the node's own in [`DriverInit::regions`] and
@@ -964,14 +964,14 @@ pub struct DriverInit {
     /// `interfaces/imports.if`), each linked through its device tree node
     pub imports: [ImportRecord; MAX_IMPORTS],
     /// The keys of the serial channel Kickstart attached the component to, if
-    /// its manifest entry says `serial = true`
+    /// its manifest entry says `serial #true`
     pub serial: SerialKeys,
     /// What the component needs to map a framebuffer or surfaces, if it
     /// imports `fb_v1` or `compositor_v1`
     pub map_window: MapWindow,
     pub resource_count: u64,
     /// The bundled resources mapped read-only in the component, in the order
-    /// its manifest entry names them (`resources = [...]`)
+    /// its manifest entry names them (`resources "..." ...`)
     pub resources: [ResourceRecord; MAX_RESOURCES],
     /// The Scheduler and records of the root dispatcher
     pub dispatch: DispatchInit,
@@ -984,7 +984,7 @@ pub struct DriverInit {
     /// component
     pub pci: PciHost,
     /// Bytes of the device tree copy mapped read-only at [`DEVICE_TREE_VA`],
-    /// if the manifest entry says `device_tree = true` (zero: none)
+    /// if the manifest entry says `device-tree #true` (zero: none)
     pub device_tree_len: u64,
     /// The full path of the component's node (`/soc/spi@7e204000/panel@0`),
     /// NUL-padded; empty for a program, which has no node
@@ -1121,7 +1121,7 @@ impl DriverInit {
     };
 
     /// The device tree, as bytes, if the component asked for it
-    /// (`device_tree = true`): Kickstart maps a copy read-only at
+    /// (`device-tree #true`): Kickstart maps a copy read-only at
     /// [`DEVICE_TREE_VA`] for the component's lifetime.
     pub fn device_tree(&self) -> Option<&'static [u8]> {
         let len = usize::try_from(self.device_tree_len)

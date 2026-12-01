@@ -37,7 +37,7 @@ The contract no longer has a priority chain. Remove it everywhere in one slice; 
 
 - [x] Shared ABI (`libs/object/src/time.rs`): drop the chain, `DEFAULT_PRIORITY`/`LOWEST_PRIORITY`, Transfer's `x4` and Query's `x2` priority; drop the `PRIORITY_CHAIN_FULL` status and renumber the later statuses (`libs/object/src/syscall_status.rs`) with the literal ABI tests.
 - [x] Wrappers and kernel: `kernel/nucleus/src/objects/time.rs`, `kernel/nucleus/src/api/time.rs`, the boot Time's self-chain entry in Kickstart.
-- [x] Remove the manifest `priority` fields and their plumbing (`kernel/kickstart/image.toml`, `libs/image-build`, `kernel/kickstart/src/drivers.rs`); drivers keep their `budget_ns`.
+- [x] Remove the manifest `priority` fields and their plumbing (`kernel/kickstart/image.compdl`, `libs/image-build`, `kernel/kickstart/src/drivers.rs`); drivers keep their `budget_ns`.
 - [x] Update `doc/object_types/core/time.md` and the catalogue in `doc/object_types/README.md` from the code; fix the Time entries in `capabilities-completed.md`.
 - [x] Tests: Transfer and Merge conservation without priorities, per-core rejection, infinite budgets, reserved-word rejection, literal status values.
 
