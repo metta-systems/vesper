@@ -256,10 +256,8 @@ platform "raspberry-pi" {
 
 ## What the split has to untangle
 
-1. **Upward dependencies:** `libs/log-client` on `userspace/log-server`; `kernel/nucleus` on
-   `userspace/tests/fp-trap/protocol`; `libs/component-loader` on `kernel/nucleus` (an EL0 loader
-   needs it without); `userspace/gui/compositor` on `userspace/tests/driver/protocol`;
-   `libs/serial-trace` on `userspace/runtime`.
+1. **Upward dependencies:** `libs/component-loader` on `kernel/nucleus` (an EL0 loader
+   needs it without); `libs/serial-trace` on `userspace/runtime`.
 2. **Kickstart's Broadcom knowledge:** `WITHHELD` and `SHARES_KERNEL_PAGES` (`privileged.rs`), the
    sdhci list, `brcm_pins`, the DMA channel mask and the MSI offset (`drivers.rs`). They move into
    component metadata or the platform list.

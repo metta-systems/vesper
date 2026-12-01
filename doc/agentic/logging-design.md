@@ -272,8 +272,8 @@ No new kernel kind or operation is needed for any option here.
 ### `log_v1` (`userspace/log-server/interfaces/log_v1.if`)
 
 `local interface log_v1` with `channel 2;`, `badged;` and one function, `flush()`. The
-protocol constants and pure logic live in the `log-server` library
-(`userspace/log-server/src/lib.rs`, host-tested in `tests/protocol.rs`): the channel
+protocol constants and pure logic live in `liblog-protocol`
+(`libs/log-protocol`, host-tested in `tests/protocol.rs`): the channel
 type (`LogChannel`, 64 slots per FIFO so every buffer can be in flight), `LINE_BYTES`
 256, `BUFFERS` 32, `Header` encode/decode, `FreeBuffers`, `LineWriter` (cuts at a
 character boundary, drops trailing line ends) and `format_line`.
@@ -434,7 +434,7 @@ No kernel change was needed (option a/b of the request: an existing userspace pa
   Thread's stack (`thread_stacks`, bottom and top), so the line names both;
   `MAX_IMPORTS` went from 32 to 28 to keep the record in its page (Wood, the largest
   importer, has 17).
-- The line, built by `log_server::report::FaultReport` (host-tested):
+- The line, built by `liblog_protocol::report::FaultReport` (host-tested):
   `FAULT: <component> thread <n>: <cause> at pc 0x…, far 0x…, sp 0x…, esr 0x…`. A data
   abort with a translation fault whose address lies in the stack region
   (`STACK_REGION`, 2 MiB, every non-stack page unmapped) is `stack overflow (guard

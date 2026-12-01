@@ -1,6 +1,6 @@
 #![no_std]
 
-//! What the log server and its clients agree on (`interfaces/log_v1.if`), and
+//! What the log server (`userspace/log-server`) and its clients agree on (`log_v1.if`), and
 //! the pure parts of both sides, host-tested in `tests/protocol.rs`:
 //!
 //! - the channel's layout: [`CHANNEL_PAGES`] data pages cut into

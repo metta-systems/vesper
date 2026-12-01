@@ -10,18 +10,12 @@
 
 use {libdevice_driver::local_key, libobject::RawKey};
 
-/// Slot of the probe's table holding the report key.
-pub const REPORT_SLOT: u32 = 250;
+pub use libdevice_driver::{REPORT_SLOT, report_key};
 
 /// The probe's compatible strings, by index (`DriverInit::compatible_index`).
 pub const PL011: u64 = 0;
 pub const AUX: u64 = 1;
 pub const AUX_UART: u64 = 2;
-
-/// The report key, in the table the probe's own table key `table` names.
-pub fn report_key(table: u64) -> RawKey {
-    local_key(table, REPORT_SLOT)
-}
 
 /// Slot of a client's table holding a key to the table itself with only
 /// `INSTALL | LEND`, which mailbox-test installs for the client to lend to

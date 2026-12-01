@@ -21,6 +21,8 @@ qemu = ["libuser/qemu"]
 [dependencies]
 libdevice-driver = { workspace = true }
 libio-channel = { workspace = true }
+# The channel's layout and the line header.
+liblog-protocol = { workspace = true }
 # The fault handler's export, Return key and sleep.
 libobject = { workspace = true }
 # libqemu's semihosting print macros expand to ::libprint::format_cstr().
@@ -28,8 +30,6 @@ libprint = { workspace = true }
 libuser = { workspace = true }
 log = { workspace = true }
 log-interface-client = { workspace = true }
-# The channel's layout and the line header.
-log-server = { workspace = true }
 
 [lib]
 name = "liblog_client"

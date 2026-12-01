@@ -37,7 +37,7 @@
 //!
 //! [`FAULT_HANDLER_EXPORT`]: libdevice_driver::FAULT_HANDLER_EXPORT
 
-pub use log_server::Level;
+pub use liblog_protocol::Level;
 use {
     core::{
         cell::UnsafeCell,
@@ -47,6 +47,10 @@ use {
     },
     libdevice_driver::{INIT_VA, STACK_REGION, STACK_REGION_BYTES, driver_init},
     libio_channel::{Consumer, NoEvent, Packet, Producer},
+    liblog_protocol::{
+        BUFFERS, CHANNEL_PAGES, CHANNEL_SLOTS, FreeBuffers, Header, LINE_BYTES, LINE_LEN,
+        LineWriter, buffer_of, buffer_record, channel_at, report::FaultReport,
+    },
     libobject::{
         EventCountKey, RawKey,
         export::{self, PpcResult},
@@ -55,15 +59,11 @@ use {
         thread::ThreadReturnKey,
     },
     log_interface_client::log_v1::{Bindings, CHANNEL_PAGES as DECLARED_PAGES, Client},
-    log_server::{
-        BUFFERS, CHANNEL_PAGES, CHANNEL_SLOTS, FreeBuffers, Header, LINE_BYTES, LINE_LEN,
-        LineWriter, buffer_of, buffer_record, channel_at, report::FaultReport,
-    },
 };
 
 const _: () = assert!(
     DECLARED_PAGES == CHANNEL_PAGES,
-    "log_v1.if and log-server agree"
+    "log_v1.if and liblog-protocol agree"
 );
 
 /// The component's end of its `log_v1` channel.

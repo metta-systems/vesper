@@ -13,6 +13,7 @@ members = [
   "kernel/tests/fault-test",
   "kernel/tests/fp-bench",
   "kernel/tests/fp-test",
+  "kernel/tests/fp-trap-protocol",
   "kernel/tests/fp-trap-test",
   "kernel/tests/irq-test",
   "kernel/tests/preempt-test",
@@ -137,6 +138,7 @@ members = [
   "libs/local-irq",
   "libs/locking",
   "libs/log",
+  "libs/log-protocol",
   "libs/machine",
   "libs/mapping",
   "libs/meddle",
@@ -185,7 +187,6 @@ members = [
   "userspace/tests/fp/protocol",
   "userspace/tests/fp/worker",
   "userspace/tests/fp-trap/probe",
-  "userspace/tests/fp-trap/protocol",
   "userspace/tests/hello",
   "userspace/tests/irq/protocol",
   "userspace/tests/mailbox/client",
@@ -274,7 +275,7 @@ endpoint-protocol = { path = "userspace/tests/endpoint/protocol" }
 fault-protocol = { path = "userspace/tests/fault/protocol" }
 fp-scan = { path = "tools/fp-scan" }
 fp-test-protocol = { path = "userspace/tests/fp/protocol" }
-fp-trap-protocol = { path = "userspace/tests/fp-trap/protocol" }
+fp-trap-protocol = { path = "kernel/tests/fp-trap-protocol" }
 irq-protocol = { path = "userspace/tests/irq/protocol" }
 mailbox-impl = { path = "drivers/mailbox" }
 kickstart = { path = "kernel/kickstart" }
@@ -367,11 +368,11 @@ vesper-synth = { path = "userspace/synth" }
 midi-synth = { path = "userspace/midi-synth" }
 midi-synth-client = { path = "userspace/midi-synth/client" }
 midi-synth-server = { path = "userspace/midi-synth/server" }
-log-server = { path = "userspace/log-server" }
 log-interface = { path = "userspace/log-server/server" }
 log-interface-client = { path = "userspace/log-server/client" }
 libheap = { path = "libs/heap", package = "vesper-heap" }
 liblog-client = { path = "libs/log-client", package = "vesper-log-client" }
+liblog-protocol = { path = "libs/log-protocol", package = "vesper-log-protocol" }
 # static_assertions = { version = "1.1.0" }
 tock-registers = { version = "0.12" }
 usize_conversions = { version = "0.2" }

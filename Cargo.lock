@@ -758,7 +758,6 @@ dependencies = [
  "compositor-server",
  "display",
  "display-client",
- "driver-protocol",
  "input-client",
  "metta-compositor-core",
  "metta-meddle-runtime",
@@ -2555,6 +2554,7 @@ dependencies = [
  "log-interface",
  "vesper-device-driver",
  "vesper-io-channel",
+ "vesper-log-protocol",
  "vesper-objects",
  "vesper-print",
  "vesper-serial-channel",
@@ -5648,12 +5648,19 @@ version = "0.0.1"
 dependencies = [
  "log",
  "log-interface-client",
- "log-server",
  "vesper-device-driver",
  "vesper-io-channel",
+ "vesper-log-protocol",
  "vesper-objects",
  "vesper-print",
  "vesper-user-runtime",
+]
+
+[[package]]
+name = "vesper-log-protocol"
+version = "0.0.1"
+dependencies = [
+ "vesper-io-channel",
 ]
 
 [[package]]

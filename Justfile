@@ -366,10 +366,10 @@ _build-midi-test board=boards: (_build-components board 'qemu' test_kernel_featu
 
 # Build the MIDI synthesiser with the f64 engine, `midi-synth-fp` (AUDIO-20): the
 # midi-synth package with `fp-mode`, for the hard-float target, an FP component (`fp_binaries`).
-# The two synthesiser crates build at opt-level 3 (the `synth-fp` profile): the workspace's 's' keeps
+# The two synthesiser crates build at opt-level 3 (the `user-fp` profile): the workspace's 's' keeps
 # rustc's vectorizers off, and fat LTO optimises at the linked crate's level, so midi-synth needs
 # it too (`_synth-fp-vectorized` checks the result)
-_build-midi-synth-fp board=boards features='qemu' image_features=features crate_features=(features + (if features == '' { '' } else { ',' }) + 'fp-mode'): (_alruna-build 'midi-synth' board 'synth-fp' crate_features image_features)
+_build-midi-synth-fp board=boards features='qemu' image_features=features crate_features=(features + (if features == '' { '' } else { ',' }) + 'fp-mode'): (_alruna-build 'midi-synth' board 'user-fp' crate_features image_features)
 
 # Build midi-test with `midi-synth-fp` in place of the integer synthesiser (its `fp-mode`
 # feature): target/images/midi-test-fp-mode-<config>.bin
@@ -1317,7 +1317,7 @@ _test-compositor-host: (_host-test 'metta-compositor-core' 'compositor_core')
 _test-dispatcher-host: (_host-test 'root-dispatcher' 'policy')
 
 # Run the log server's host tests: the line header, the client's buffer set, line cutting and the server's output line
-_test-log-host: (_host-test 'log-server' 'protocol')
+_test-log-host: (_host-test 'vesper-log-protocol' 'protocol')
 
 # Run alruna's unit tests: the BSP and profile configs, the order of rustflags and cargo's arguments
 _test-alruna-host:
@@ -1403,7 +1403,7 @@ _clippy-input-host: (_host-clippy 'vesper-input-event' 'input_event')
 _clippy-compositor-host: (_host-clippy 'metta-compositor-core' 'compositor_core')
 
 # Lint the log server's host tests with their native host harness
-_clippy-log-host: (_host-clippy 'log-server' 'protocol')
+_clippy-log-host: (_host-clippy 'vesper-log-protocol' 'protocol')
 
 # Clippy for the host tools (chainofcommand and its protocol crate's host tests, vesper-image-build)
 _clippy-coc: (_host-clippy 'vesper-chainboot-protocol' 'chainboot_protocol')
@@ -1431,7 +1431,7 @@ _cross-clippy-log board=boards features='': _alruna
     cargo clippy {{ target_json }} \
       {{ if features != '' { '--features=' + features } else { '' } }} \
       {{ rust_std }} \
-      -p log-server -p log-interface -p log-interface-client -p vesper-log-client -p vesper-serial-trace -p log-probe \
+      -p log-server -p vesper-log-protocol -p log-interface -p log-interface-client -p vesper-log-client -p vesper-serial-trace -p log-probe \
       -- --deny warnings --allow deprecated --allow clippy::map_unwrap_or --allow clippy::doc_markdown
 
 # Lint just the log crates: the target build with and without `qemu`, and their host tests (much shorter than `clippy`)

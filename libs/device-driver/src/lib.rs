@@ -1312,6 +1312,15 @@ pub fn local_key(table: u64, slot: u32) -> RawKey {
     RawKey::new(KeySlot(guard_bits | slot), 1)
 }
 
+/// Slot of a component's table where a test kernel installs a Notification key,
+/// which the component signals to report; other images leave it empty.
+pub const REPORT_SLOT: u32 = 250;
+
+/// The report key, in the table the component's own table key `table` names.
+pub fn report_key(table: u64) -> RawKey {
+    local_key(table, REPORT_SLOT)
+}
+
 /// The sizes (`size_bits`) of the aligned chunks that carve a Untyped's
 /// watermark forward from `from` to `to`, both multiples of 16 bytes with
 /// `from <= to` (offsets from the block's base).

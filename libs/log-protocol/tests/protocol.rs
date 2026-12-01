@@ -6,7 +6,7 @@ mod tests {
     use {
         core::fmt::Write,
         libio_channel::IoRec,
-        log_server::{
+        liblog_protocol::{
             BUFFERS, FreeBuffers, Header, LINE_BYTES, LINE_LEN, Level, LineWriter,
             OUTPUT_LINE_BYTES, buffer_of, buffer_record, format_line,
             report::{Cause, FaultReport},

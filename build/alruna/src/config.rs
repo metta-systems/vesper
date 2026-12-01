@@ -270,7 +270,7 @@ mod tests {
             compositor.target,
             "targets/aarch64-metta-none-hardfloat.json"
         );
-        assert_eq!(compositor.cargo_config.len(), 2);
+        assert_eq!(compositor.cargo_config.len(), 4);
         assert!(profiles.profile("lint").unwrap().rustflags.is_empty());
         profiles.profile("none").unwrap_err();
     }

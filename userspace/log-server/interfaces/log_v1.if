@@ -10,7 +10,7 @@
 ## free buffer (without its line end) and puts a packet of one record naming
 ## it. The packet's value word is the line's header: its level, its timestamp,
 ## whether it was cut and how many lines the client dropped before it (the
-## `log-server` crate encodes it). The server writes each line to the UART with
+## `liblog-protocol` crate encodes it). The server writes each line to the UART with
 ## a timestamp and level prefix, in the order the client put them, and hands
 ## the packet back: a packet back is a buffer free to reuse. Nobody waits on
 ## the channel's `EventCount`: the client takes packets back when it next logs.

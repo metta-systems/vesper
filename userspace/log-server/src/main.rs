@@ -11,7 +11,7 @@
 //!
 //! Its one Thread takes, in turn, at most one line from each client's channel
 //! (so a client that floods gets no more of the UART than the others),
-//! formats it with its timestamp and level ([`log_server::format_line`]),
+//! formats it with its timestamp and level ([`liblog_protocol::format_line`]),
 //! gathers the lines in buffers of the serial channel's data area and hands
 //! them to the PL011 driver. A buffer holding a client's last line (a panic
 //! or a fault) goes back only once the driver sent it, so the client can wait

@@ -14,10 +14,9 @@
 
 use {
     crate::shared::{self, wake},
-    driver_protocol::report_key,
     input_client::input_v1::{Client, Error, Exception},
     libcompositor_core::{events::Outbox, router::Output},
-    libdevice_driver::DriverInit,
+    libdevice_driver::{DriverInit, report_key},
     libio_channel::{IoRec, NoEvent, Packet},
     libmeddle_runtime::DataArea,
     libobject::{CapError, EventCountKey, NotificationKey, RawKey},

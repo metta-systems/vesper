@@ -4,21 +4,21 @@
 use {
     libdevice_driver::{DriverInit, INIT_VA, driver_init},
     libio_channel::{Consumer, DataArea, IoRec, NoEvent, Packet, Producer},
+    liblog_protocol::{
+        CHANNEL_PAGES, CHANNEL_SLOTS, Header, LINE_BYTES, Level, OUTPUT_LINE_BYTES, buffer_of,
+        buffer_record, channel_at, format_line,
+    },
     libobject::{
         CapError, EventCountKey, RawKey, export::init_return_key, thread::ThreadReturnKey,
     },
     libserial_channel::{CONTROL_VA, DATA_AREA_VA, DATA_PAGES, SLOTS, SerialChannel},
     libuser::semihosting as semi,
     log_interface::log_v1::{CHANNEL_PAGES as DECLARED_PAGES, LogV1},
-    log_server::{
-        CHANNEL_PAGES, CHANNEL_SLOTS, Header, LINE_BYTES, Level, OUTPUT_LINE_BYTES, buffer_of,
-        buffer_record, channel_at, format_line,
-    },
 };
 
 const _: () = assert!(
     DECLARED_PAGES == CHANNEL_PAGES,
-    "log_v1.if and the crate agree"
+    "log_v1.if and liblog-protocol agree"
 );
 
 libuser::entry!(main);
@@ -264,7 +264,7 @@ fn main(_init_va: u64) -> ! {
     let mut line = [0_u8; 64];
     let text = {
         use core::fmt::Write;
-        let mut writer = log_server::LineWriter::new(&mut line);
+        let mut writer = liblog_protocol::LineWriter::new(&mut line);
         let _written = write!(
             writer,
             "log-server: {count} clients, serial output {}",

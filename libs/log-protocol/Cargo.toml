@@ -1,0 +1,35 @@
+[package]
+name = "vesper-log-protocol"
+
+description = "What the log server and its clients agree on: the log_v1 channel's layout, the line header, the client's buffer set and the output line."
+
+authors = { workspace = true }
+categories = { workspace = true }
+documentation = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+readme = { workspace = true }
+repository = { workspace = true }
+version = { workspace = true }
+
+publish = false
+
+[features]
+# The host tests (`just _test-log-host`) need nothing extra; the feature keeps
+# them on the shared `_host-test` recipe.
+host-tests = []
+
+[dependencies]
+libio-channel = { workspace = true }
+
+[lib]
+name = "liblog_protocol"
+test = false
+harness = false
+
+[[test]]
+name = "protocol"
+required-features = ["host-tests"]
+
+[lints]
+workspace = true

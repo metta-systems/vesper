@@ -28,18 +28,12 @@ profile user {
     linker-script "userspace/runtime/user.ld"
 }
 // EL0 components for an AddressSpace that allows FP/SIMD. opt-level 3, where rustc's vectorizers
-// run, for the compositor and its drawing code
-// TODO: unify these two into just user-fp profile!
+// run, for the compositor, its drawing code and the synthesiser (`midi-synth-fp`)
 profile user-fp {
     target "targets/aarch64-metta-none-hardfloat.json"
     linker-script "userspace/runtime/user.ld"
     cargo-config "profile.release.package.metta-compositor-core.opt-level=3"
     cargo-config "profile.release.package.compositor.opt-level=3"
-}
-// `midi-synth-fp`, the same for the synthesiser
-profile synth-fp {
-    target "targets/aarch64-metta-none-hardfloat.json"
-    linker-script "userspace/runtime/user.ld"
     cargo-config "profile.release.package.vesper-synth.opt-level=3"
     cargo-config "profile.release.package.midi-synth.opt-level=3"
 }
