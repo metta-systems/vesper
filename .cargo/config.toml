@@ -5,3 +5,10 @@ rustflags = ["-Zunstable-options", "--jobs-frontend=8"]
 
 [target.aarch64-metta-none-eabi]
 runner = "just _test-runner"
+
+# Broken for cross-builds:
+# [unstable]
+# codegen-backend = true
+#
+# [profile.dev]
+# codegen-backend = "cranelift"
