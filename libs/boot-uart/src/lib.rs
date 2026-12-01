@@ -25,25 +25,13 @@ pub mod pl011;
 
 use libdevicetree::{BootHardware, Soc, UartClock};
 
-/// Whether the image is built for boards with `soc` (the board set's
-/// `board_rpiN` flags).
-#[must_use]
-pub const fn built_for(soc: Soc) -> bool {
-    match soc {
-        Soc::Bcm2837 => cfg!(board_rpi3),
-        Soc::Bcm2711 => cfg!(board_rpi4),
-        Soc::Bcm2712 => cfg!(board_rpi5),
-    }
-}
-
 /// The boot console hardware of the board this core's type points to, when the
-/// device tree cannot be read and the image is built for that board: a guess,
-/// to say what went wrong.
+/// device tree cannot be read: a guess, to say what went wrong.
 #[must_use]
 pub fn guess_boot_hardware() -> Option<(Soc, BootHardware)> {
     use aarch64_cpu::registers::{MIDR_EL1, Read};
     let soc = Soc::from_cpu_part(MIDR_EL1.read(MIDR_EL1::PartNum))?;
-    built_for(soc).then(|| (soc, soc.fallback_boot_hardware()))
+    Some((soc, soc.fallback_boot_hardware()))
 }
 
 /// Use `hardware`'s mailbox (if it has one) and UART from now on, `uart` as the

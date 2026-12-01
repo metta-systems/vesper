@@ -7,8 +7,8 @@ rust_std        := '-Zbuild-std=compiler_builtins,core,alloc -Zbuild-std-feature
 
 # The board set an image is built for: `rpi3`, `rpi4` and `rpi5` joined by `+` (for example
 # `rpi4+rpi5`). One image boots on every board of its set: the device tree the firmware passes
-# says which it is on. The code is built for the oldest core of the set (`_board-flags`), with
-# a `board_rpiN` cfg for each board in it. Recipes taking a `board` argument take a set;
+# says which it is on. The code is built for the oldest core of the set (`_board-flags`).
+# Recipes taking a `board` argument take a set;
 # `just boards=rpi5 build` (or VESPER_BOARDS) changes the default.
 boards            := env('VESPER_BOARDS', 'rpi3+rpi4+rpi5')
 rpi3_dtb          := justfile_directory() / 'targets/bcm2710-rpi-3-b-plus.dtb'
@@ -178,9 +178,9 @@ _default:
 
 # === Low-level: cross-compile a single crate ===
 
-# The rustflags of the board set `board`: the oldest core's CPU, a `board_rpiN` cfg per board
+# The rustflags of the board set `board`: the oldest core's CPU
 _board-flags board=boards:
-    @echo '{{ if board =~ '^rpi[345](\+rpi[345])*$' { '-C target-cpu=' + (if board =~ 'rpi3' { 'cortex-a53' } else if board =~ 'rpi4' { 'cortex-a72' } else { 'cortex-a76' }) + (if board =~ 'rpi3' { ' --cfg board_rpi3' } else { '' }) + (if board =~ 'rpi4' { ' --cfg board_rpi4' } else { '' }) + (if board =~ 'rpi5' { ' --cfg board_rpi5' } else { '' }) } else { error('a board set is rpi3, rpi4 and rpi5 joined by +, not ' + board) } }}'
+    @echo '{{ if board =~ '^rpi[345](\+rpi[345])*$' { '-C target-cpu=' + (if board =~ 'rpi3' { 'cortex-a53' } else if board =~ 'rpi4' { 'cortex-a72' } else { 'cortex-a76' }) } else { error('a board set is rpi3, rpi4 and rpi5 joined by +, not ' + board) } }}'
 
 # Cross-build crates (space-separated) for a board set with a linker script, features and extra
 # rustflags, into the target directory of the image configuration `board` + `image_features`
