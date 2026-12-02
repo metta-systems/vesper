@@ -22,7 +22,7 @@
 //! backlight on.
 //!
 //! Then it serves `display_v1` as a flush output (see
-//! `drivers/display/interfaces/display_v1.if`): a client writes the screen in
+//! `interfaces/display/display_v1.if`): a client writes the screen in
 //! big-endian RGB565 in its data area, and `flush` sends a rectangle of it.
 //! The panel has one mode, turns itself (`rotate`, the controller's MADCTL)
 //! and has no memory of its own to hand out (`frames` is unsupported). Calls

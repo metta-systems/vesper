@@ -46,6 +46,7 @@ cpu-start "psci" {
 program "compositor" {
     binary "compositor"
     interfaces "userspace/gui/compositor/interfaces"
+    exports "interfaces/compositor"
     memory 33554432
 }
 

@@ -70,7 +70,7 @@ question to the maintainer.
   (semihosting, the serial channel or the backlog). **Needs review (image-build
   extension):** an image must find the interface file of every import, so images that
   bundle a client but not the log server list the log server's interface directory in
-  a top-level manifest entry, `interfaces "userspace/log-server/interfaces"`
+  a top-level manifest entry, `interfaces "interfaces/log"`
   (`libs/image-build`, `Manifest::interfaces`): kernel/kickstart,
   compositor-test, window-events-test and audio-test. Not chosen: a Kickstart default
   log channel for every component; a manifest flag (`log #true`) replacing
@@ -269,7 +269,7 @@ No new kernel kind or operation is needed for any option here.
              uart-pl011 -> PL011
 ```
 
-### `log_v1` (`userspace/log-server/interfaces/log_v1.if`)
+### `log_v1` (`interfaces/log/log_v1.if`)
 
 `local interface log_v1` with `channel 2;`, `badged;` and one function, `flush()`. The
 protocol constants and pure logic live in `liblog-protocol`

@@ -7,7 +7,7 @@
 
 // The spi component imports the log server's log_v1, which this image does not
 // bundle: the import stays unlinked and its trace goes to semihosting.
-interfaces "userspace/log-server/interfaces"
+interfaces "interfaces/log"
 
 driver "uart" {
     binary "uart-pl011"
@@ -16,17 +16,19 @@ driver "uart" {
 driver "mailbox" {
     binary "mailbox"
     interfaces "drivers/mailbox/interfaces"
+    exports "interfaces/mailbox"
 }
 
 driver "gpio" {
     binary "gpio-bcm2835"
-    interfaces "drivers/gpio-bcm2835/interfaces"
+    exports "interfaces/gpio"
 }
 
 // The SPI0 bus: reads its chip selects (`cs-gpios`) from its device tree copy.
 driver "spi" {
     binary "spi-bcm2835"
     interfaces "drivers/spi-bcm2835/interfaces"
+    exports "interfaces/spi"
     device-tree #true
 }
 

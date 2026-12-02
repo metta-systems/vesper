@@ -894,14 +894,13 @@ struct ManifestEntry {
     active: bool,
     /// Entry symbol of an active component (default `_start`)
     entry: Option<String>,
-    /// The component's interface directory (`interfaces "..."`, relative
-    /// to the manifest): one `<name>_vN.if` per exported interface and an
-    /// `imports.if` of the functions it calls
+    /// The component's own interface directory (`interfaces "..."`, relative
+    /// to the manifest): an `imports.if` of the functions it calls, and a
+    /// `<name>_vN.if` per interface only it exports
     interfaces: Option<PathBuf>,
-    /// Further directories of interfaces the component exports (`exports
-    /// "..." ...`, relative to the manifest): an interface several
-    /// components export (`display_v1`) lives in a directory of its own, and
-    /// every `.if` there but an `imports.if` counts as exported
+    /// The directories of shared interfaces the component exports (`exports
+    /// "..." ...`, relative to the manifest, `interfaces/<name>`): every
+    /// `.if` there but an `imports.if` counts as exported
     exports: Vec<PathBuf>,
     /// What Kickstart gives the one instance of a program it starts at boot;
     /// `None` for components test builders load

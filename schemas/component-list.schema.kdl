@@ -150,11 +150,11 @@ document {
             max 1
             value ref="[id=\"text\"]"
         }
-        node interfaces id=interfaces description="The component's interface directory" {
+        node interfaces id=interfaces description="The component's own interface directory: its imports.if, and interfaces only it exports" {
             max 1
             value ref="[id=\"text\"]"
         }
-        node exports id=exports description="Directories of further interfaces it exports" {
+        node exports id=exports description="Directories of the shared interfaces it exports (interfaces/<name>)" {
             max 1
             value {
                 type string

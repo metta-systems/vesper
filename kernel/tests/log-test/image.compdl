@@ -8,7 +8,7 @@ driver "uart" {
 
 program "log_server" {
     binary "log-server"
-    interfaces "userspace/log-server/interfaces"
+    exports "interfaces/log"
     serial #true
 }
 

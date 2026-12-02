@@ -7,17 +7,19 @@
 
 // The controller and the core import the log server's log_v1, which this image
 // does not bundle: the imports stay unlinked.
-interfaces "userspace/log-server/interfaces"
+interfaces "interfaces/log"
 
 // The mailbox component, through which the controller's power domain is switched on.
 driver "mailbox" {
     binary "mailbox"
     interfaces "drivers/mailbox/interfaces"
+    exports "interfaces/mailbox"
 }
 
 driver "usb" {
     binary "usb-hcd-dwc2"
     interfaces "drivers/usb-hcd-dwc2/interfaces"
+    exports "interfaces/usb_hcd"
 }
 
 driver "uart" {
@@ -27,6 +29,7 @@ driver "uart" {
 program "usb_core" {
     binary "usb-core"
     interfaces "drivers/usb/interfaces"
+    exports "interfaces/usb"
     serial #true
 }
 

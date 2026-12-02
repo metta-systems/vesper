@@ -3,8 +3,8 @@
 #![cfg_attr(target_os = "vesper", no_std, no_main)]
 
 //! The framebuffer component: the Raspberry Pi's display behind `fb_v1` (see
-//! `interfaces/fb_v1.if`) and, as a scanout output, `display_v1` (see
-//! `drivers/display/interfaces/display_v1.if`).
+//! `interfaces/fb/fb_v1.if`) and, as a scanout output, `display_v1` (see
+//! `interfaces/display/display_v1.if`).
 //!
 //! Kickstart loads it for the framebuffer node (`brcm,bcm2708-fb`) and wires
 //! its import of `mailbox_v1` through the firmware node. Configuring the

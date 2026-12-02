@@ -6,7 +6,7 @@ the design and its decisions are in [ui-compositor-design.md](ui-compositor-desi
 
 ## P-UI-COMPOSITOR-0: documents and interface
 
-- [x] The three `ui-compositor-*` documents, and `compositor_v1.if` (`userspace/gui/compositor/interfaces`), a `local` interface with a `placement` window.
+- [x] The three `ui-compositor-*` documents, and `compositor_v1.if` (`interfaces/compositor`), a `local` interface with a `placement` window.
 
 ## P-UI-COMPOSITOR-1: pure routing library
 

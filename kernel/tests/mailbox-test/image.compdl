@@ -8,11 +8,12 @@
 
 // The fb component imports the log server's log_v1, which this image does not
 // bundle: the import stays unlinked and its trace goes to semihosting.
-interfaces "userspace/log-server/interfaces"
+interfaces "interfaces/log"
 
 driver "mailbox" {
     binary "mailbox"
     interfaces "drivers/mailbox/interfaces"
+    exports "interfaces/mailbox"
 }
 
 program "client" {
@@ -23,11 +24,13 @@ program "client" {
 driver "power" {
     binary "power"
     interfaces "drivers/power/interfaces"
+    exports "interfaces/power"
 }
 
 driver "fb" {
     binary "fb"
     interfaces "drivers/fb/interfaces"
+    exports "interfaces/fb"
     video-memory #true
 }
 

@@ -33,66 +33,64 @@ members = [
   "drivers/cpu-start-psci",
   # EL0 driver components
   "drivers/uart-pl011",
-  # Mailbox component and its Meddle-generated interface crates
   "drivers/mailbox",
-  "drivers/mailbox/client",
-  "drivers/mailbox/server",
-  # Power and framebuffer components and their generated interface crates
   "drivers/power",
-  "drivers/power/client",
-  "drivers/power/server",
   "drivers/fb",
-  "drivers/fb/client",
-  "drivers/fb/server",
   # USB pure protocol logic (host-testable)
   "drivers/usb/host",
   "drivers/usb",
   "drivers/usb/protocol",
-  "drivers/usb/server",
-  "drivers/usb/client",
   "drivers/usb-hid",
-  "drivers/usb-hid/client",
-  "drivers/usb-hid/server",
   "drivers/usb-hcd-dwc2",
-  "drivers/usb-hcd-dwc2/client",
-  "drivers/usb-hcd-dwc2/server",
   # xHCI host controller component (serves the same usb_hcd_v1)
   "drivers/usb-hcd-xhci",
-  # SD card component and its block_v1 interface crates
   "drivers/sdhost-bcm2835",
-  "drivers/sdhost-bcm2835/client",
-  "drivers/sdhost-bcm2835/server",
   # SDHCI card controller component (serves the same block_v1)
   "drivers/sdhci",
-  # PCIe root complex component and its pci_v1 interface crates
   "drivers/pcie-brcmstb",
-  "drivers/pcie-brcmstb/client",
-  "drivers/pcie-brcmstb/server",
-  # GPIO component and its gpio_v1 interface crates
   "drivers/gpio-bcm2835",
-  "drivers/gpio-bcm2835/client",
-  "drivers/gpio-bcm2835/server",
-  # Clock manager component and its clock_v1 interface crates
   "drivers/cprman-bcm2835",
-  "drivers/cprman-bcm2835/client",
-  "drivers/cprman-bcm2835/server",
-  # SPI0 bus component and its spi_v1 interface crates
   "drivers/spi-bcm2835",
-  "drivers/spi-bcm2835/client",
-  "drivers/spi-bcm2835/server",
-  # The display_v1 interface crates, exported by every display output
-  "drivers/display/client",
-  "drivers/display/server",
   # The ILI9341 SPI panel driver
   "drivers/panel-ili9341",
-  # DMA controller component and its dma_v1 interface crates
   "drivers/dma-bcm2835",
-  "drivers/dma-bcm2835/client",
-  "drivers/dma-bcm2835/server",
-  # PWM audio driver and its audio_v1 interface crates
   "drivers/audio-pwm-bcm2835",
-  "drivers/audio-pwm-bcm2835/client",
-  "drivers/audio-pwm-bcm2835/server",
+  # The shared interfaces: each directory holds the `.if` files and the
+  # Meddle-generated interface (server) and client crates
+  "interfaces/audio/client",
+  "interfaces/audio/server",
+  "interfaces/block/client",
+  "interfaces/block/server",
+  "interfaces/clock/client",
+  "interfaces/clock/server",
+  "interfaces/compositor/client",
+  "interfaces/compositor/server",
+  "interfaces/display/client",
+  "interfaces/display/server",
+  "interfaces/dma/client",
+  "interfaces/dma/server",
+  "interfaces/fb/client",
+  "interfaces/fb/server",
+  "interfaces/gpio/client",
+  "interfaces/gpio/server",
+  "interfaces/input/client",
+  "interfaces/input/server",
+  "interfaces/log/client",
+  "interfaces/log/server",
+  "interfaces/mailbox/client",
+  "interfaces/mailbox/server",
+  "interfaces/midi_synth/client",
+  "interfaces/midi_synth/server",
+  "interfaces/pci/client",
+  "interfaces/pci/server",
+  "interfaces/power/client",
+  "interfaces/power/server",
+  "interfaces/spi/client",
+  "interfaces/spi/server",
+  "interfaces/usb/client",
+  "interfaces/usb/server",
+  "interfaces/usb_hcd/client",
+  "interfaces/usb_hcd/server",
   "kernel/tests/audio-test",
   "kernel/tests/usb-test",
   "kernel/tests/sd-test",
@@ -199,8 +197,6 @@ members = [
   "userspace/tests/input/trace",
   "userspace/tests/compositor/events",
   "userspace/gui/compositor",
-  "userspace/gui/compositor/client",
-  "userspace/gui/compositor/server",
   "userspace/tests/irq/receiver",
   "userspace/dispatcher",
   "userspace/tests/preempt/spinner",
@@ -215,14 +211,10 @@ members = [
   # The integer SoundFont synthesiser and the bank-trimming host tool
   "userspace/synth",
   "userspace/synth/tools/sf2-trim",
-  # The MIDI synthesiser component and its midi_synth_v1 interface crates
+  # The MIDI synthesiser component
   "userspace/midi-synth",
-  "userspace/midi-synth/client",
-  "userspace/midi-synth/server",
-  # The log server component, its log_v1 interface crates and the client library
+  # The log server component and the client library
   "userspace/log-server",
-  "userspace/log-server/client",
-  "userspace/log-server/server",
   "libs/heap",
   "libs/log-client",
 ]
@@ -301,42 +293,42 @@ libmachine = { path = "libs/machine", package = "vesper-machine" }
 libmapping = { path = "libs/mapping", package = "vesper-mapping" }
 libmeddle = { path = "libs/meddle", package = "metta-meddle" }
 libmeddle-runtime = { path = "libs/meddle-runtime", package = "metta-meddle-runtime" }
-mailbox = { path = "drivers/mailbox/server" }
-mailbox-client = { path = "drivers/mailbox/client" }
-usb-hcd = { path = "drivers/usb-hcd-dwc2/server" }
-usb-hcd-client = { path = "drivers/usb-hcd-dwc2/client" }
-block = { path = "drivers/sdhost-bcm2835/server" }
-block-client = { path = "drivers/sdhost-bcm2835/client" }
-gpio = { path = "drivers/gpio-bcm2835/server" }
-gpio-client = { path = "drivers/gpio-bcm2835/client" }
-clock = { path = "drivers/cprman-bcm2835/server" }
-clock-client = { path = "drivers/cprman-bcm2835/client" }
-spi = { path = "drivers/spi-bcm2835/server" }
-spi-client = { path = "drivers/spi-bcm2835/client" }
-display = { path = "drivers/display/server" }
-display-client = { path = "drivers/display/client" }
+mailbox = { path = "interfaces/mailbox/server" }
+mailbox-client = { path = "interfaces/mailbox/client" }
+usb-hcd = { path = "interfaces/usb_hcd/server" }
+usb-hcd-client = { path = "interfaces/usb_hcd/client" }
+block = { path = "interfaces/block/server" }
+block-client = { path = "interfaces/block/client" }
+gpio = { path = "interfaces/gpio/server" }
+gpio-client = { path = "interfaces/gpio/client" }
+clock = { path = "interfaces/clock/server" }
+clock-client = { path = "interfaces/clock/client" }
+spi = { path = "interfaces/spi/server" }
+spi-client = { path = "interfaces/spi/client" }
+display = { path = "interfaces/display/server" }
+display-client = { path = "interfaces/display/client" }
 echo = { path = "userspace/tests/every/echo" }
 echo-client = { path = "userspace/tests/every/echo-client" }
-dma = { path = "drivers/dma-bcm2835/server" }
-dma-client = { path = "drivers/dma-bcm2835/client" }
-audio = { path = "drivers/audio-pwm-bcm2835/server" }
-audio-client = { path = "drivers/audio-pwm-bcm2835/client" }
+dma = { path = "interfaces/dma/server" }
+dma-client = { path = "interfaces/dma/client" }
+audio = { path = "interfaces/audio/server" }
+audio-client = { path = "interfaces/audio/client" }
 audio-pwm-bcm2835 = { path = "drivers/audio-pwm-bcm2835" }
-usb = { path = "drivers/usb/server" }
-usb-client = { path = "drivers/usb/client" }
+usb = { path = "interfaces/usb/server" }
+usb-client = { path = "interfaces/usb/client" }
 usb-core = { path = "drivers/usb" }
 usb-hid = { path = "drivers/usb-hid" }
-input = { path = "drivers/usb-hid/server" }
-input-client = { path = "drivers/usb-hid/client" }
-compositor-server = { path = "userspace/gui/compositor/server" }
-compositor-client = { path = "userspace/gui/compositor/client" }
+input = { path = "interfaces/input/server" }
+input-client = { path = "interfaces/input/client" }
+compositor-server = { path = "interfaces/compositor/server" }
+compositor-client = { path = "interfaces/compositor/client" }
 usb-host = { path = "drivers/usb/host", package = "vesper-usb-host" }
-power = { path = "drivers/power/server" }
-power-client = { path = "drivers/power/client" }
-fb = { path = "drivers/fb/server" }
-fb-client = { path = "drivers/fb/client" }
-pci = { path = "drivers/pcie-brcmstb/server" }
-pci-client = { path = "drivers/pcie-brcmstb/client" }
+power = { path = "interfaces/power/server" }
+power-client = { path = "interfaces/power/client" }
+fb = { path = "interfaces/fb/server" }
+fb-client = { path = "interfaces/fb/client" }
+pci = { path = "interfaces/pci/server" }
+pci-client = { path = "interfaces/pci/client" }
 fdt-rs = { version = "0.4", default-features = false }
 # libmemory = { path = "libs/memory", package = "vesper-memory" }
 libmmio = { path = "libs/mmio", package = "vesper-mmio" }
@@ -366,10 +358,10 @@ room = { path = "userspace/wood/room", default-features = false }
 snafu = { version = "0.9", default-features = false }
 vesper-synth = { path = "userspace/synth" }
 midi-synth = { path = "userspace/midi-synth" }
-midi-synth-client = { path = "userspace/midi-synth/client" }
-midi-synth-server = { path = "userspace/midi-synth/server" }
-log-interface = { path = "userspace/log-server/server" }
-log-interface-client = { path = "userspace/log-server/client" }
+midi-synth-client = { path = "interfaces/midi_synth/client" }
+midi-synth-server = { path = "interfaces/midi_synth/server" }
+log-interface = { path = "interfaces/log/server" }
+log-interface-client = { path = "interfaces/log/client" }
 libheap = { path = "libs/heap", package = "vesper-heap" }
 liblog-client = { path = "libs/log-client", package = "vesper-log-client" }
 liblog-protocol = { path = "libs/log-protocol", package = "vesper-log-protocol" }

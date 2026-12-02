@@ -6,23 +6,25 @@
 // The compositor, fb and the clients import interfaces of components this image
 // does not bundle (the log server's log_v1, the USB HID component's input_v1):
 // those imports stay unlinked.
-interfaces "userspace/log-server/interfaces" "drivers/usb-hid/interfaces"
+interfaces "interfaces/log" "interfaces/input"
 
 driver "mailbox" {
     binary "mailbox"
     interfaces "drivers/mailbox/interfaces"
+    exports "interfaces/mailbox"
 }
 
 driver "fb" {
     binary "fb"
     interfaces "drivers/fb/interfaces"
-    exports "drivers/display/interfaces"
+    exports "interfaces/fb" "interfaces/display"
     video-memory #true
 }
 
 program "compositor" {
     binary "compositor"
     interfaces "userspace/gui/compositor/interfaces"
+    exports "interfaces/compositor"
     memory 33554432
 }
 

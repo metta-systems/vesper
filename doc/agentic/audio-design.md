@@ -523,7 +523,7 @@ The decided options are drawn; each box below names the decision it rests on.
 
 ### `audio_v1` (written in P-AUDIO-3)
 
-`drivers/audio-pwm-bcm2835/interfaces/audio_v1.if`, a prototype edited in place: `local`,
+`interfaces/audio/audio_v1.if`, a prototype edited in place: `local`,
 `badged;` (the driver tells clients and their io-channels apart by the badge of their
 keys) and `channel 4;` (a control page and four data pages, 4096 frames, per client).
 
@@ -585,7 +585,7 @@ packet first leaves a silent period behind it, which counts as an underrun.
 
 ### `dma_v1` (written in P-AUDIO-2, AUDIO-1)
 
-`drivers/dma-bcm2835/interfaces/dma_v1.if`, a prototype edited in place. It is `local`
+`interfaces/dma/dma_v1.if`, a prototype edited in place. It is `local`
 and `badged;` (the driver tells clients apart by the badge of their keys) and declares
 `channel 1;`: Kickstart provisions an io-channel per client, and the driver advances its
 `EventCount` by one for every finished control block on the client's channels (a period

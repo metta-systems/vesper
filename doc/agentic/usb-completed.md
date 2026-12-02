@@ -4,7 +4,7 @@ Short markers of what is done, grouped by plan section. Each line says what exis
 
 ## P-USB-0: design and interfaces
 
-- [x] Interfaces `usb_hcd_v1` (`drivers/usb-hcd-dwc2/interfaces`), `usb_v1` (`drivers/usb/interfaces`) and `input_v1` (`drivers/usb-hid/interfaces`) parse under `meddler check`.
+- [x] Interfaces `usb_hcd_v1` (`interfaces/usb_hcd`), `usb_v1` (`interfaces/usb`) and `input_v1` (`interfaces/input`) parse under `meddler check`.
 
 ## P-USB-1: pure protocol logic
 

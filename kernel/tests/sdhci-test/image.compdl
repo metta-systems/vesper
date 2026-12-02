@@ -6,18 +6,20 @@
 
 // The controller imports the log server's log_v1, which this image does not
 // bundle: the import stays unlinked and its lines print on semihosting only.
-interfaces "userspace/log-server/interfaces"
+interfaces "interfaces/log"
 
 // The mailbox component, through which the controller may learn its base
 // clock.
 driver "mailbox" {
     binary "mailbox"
     interfaces "drivers/mailbox/interfaces"
+    exports "interfaces/mailbox"
 }
 
 driver "sd" {
     binary "sdhci"
     interfaces "drivers/sdhci/interfaces"
+    exports "interfaces/block"
     memory 131072
 }
 

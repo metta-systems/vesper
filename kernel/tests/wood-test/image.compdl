@@ -18,11 +18,13 @@ include "kernel/kickstart/platform.compdl"
 driver "audio" {
     binary "audio-pwm-bcm2835"
     interfaces "drivers/audio-pwm-bcm2835/interfaces"
+    exports "interfaces/audio"
 }
 
 program "compositor" {
     binary "compositor"
     interfaces "userspace/gui/compositor/interfaces"
+    exports "interfaces/compositor"
     memory 33554432
 }
 
@@ -35,7 +37,7 @@ program "compositor" {
 // what the UART cannot keep up with.
 program "log_server" {
     binary "log-server"
-    interfaces "userspace/log-server/interfaces"
+    exports "interfaces/log"
     serial #true
 }
 
@@ -78,6 +80,7 @@ resource "doom1_wad" file="userspace/wood/wad/doom1.wad"
 program "midi_synth" {
     binary "midi-synth"
     interfaces "userspace/midi-synth/interfaces"
+    exports "interfaces/midi_synth"
     memory 4194304
     resources "soundfont"
 }

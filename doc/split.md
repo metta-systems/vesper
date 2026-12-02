@@ -101,9 +101,9 @@ An interface private to one component's own parts can stay with it.
 
 - **No driver depends on the kernel.** Drivers use the SDK libraries, the userspace runtime and
   each other's interface crates.
-- **Interfaces are what ties drivers together**, and some live in the wrong place: `sdhci` takes
-  `block_v1` from `sdhost-bcm2835` and xHCI takes `usb_hcd_v1` and `pipe_v1` from DWC2, by
-  symlink; the USB core, HID and the compositor depend on driver crates for types.
+- **Interfaces are what ties drivers together.** The shared ones live in `interfaces/<name>/`,
+  each with its generated crates; the USB core, HID and the compositor still depend on driver
+  crates for types.
 - **Changes cross the lines often.** Of 120 recent code commits, 70 touched more than one of
   kernel, kernel libs, SDK, drivers and userspace. At least 29 touched the kernel side together
   with drivers or userspace. A repo per component would make most of those span several repos.
@@ -278,7 +278,8 @@ Everything up to step 6 happens in this repo, each step useful by itself.
 
 0. **Build** (done): the `build/` directory, with `alruna` in place of the Justfile's `_board-flags`
    and `_cross-build`.
-1. **Untangle:** remove the upward dependencies, gather the interfaces in one tree, drop the symlinks.
+1. **Untangle:** remove the upward dependencies; gather the interfaces in one tree and drop the
+   symlinks (done: `interfaces/`).
 2. **Describe:** component metadata in the ELF, the archive, Kickstart reading it, assembly that only packs.
 3. **Free the components of the build:** variants as above, each component's own settings in the
    component, Kickstart's board tables and the board names in imports out.

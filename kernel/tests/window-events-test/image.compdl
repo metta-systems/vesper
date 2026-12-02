@@ -7,23 +7,25 @@
 
 // The compositor and the USB components import the log server's log_v1, which
 // this image does not bundle: the imports stay unlinked.
-interfaces "userspace/log-server/interfaces"
+interfaces "interfaces/log"
 
 driver "mailbox" {
     binary "mailbox"
     interfaces "drivers/mailbox/interfaces"
+    exports "interfaces/mailbox"
 }
 
 driver "fb" {
     binary "fb"
     interfaces "drivers/fb/interfaces"
-    exports "drivers/display/interfaces"
+    exports "interfaces/fb" "interfaces/display"
     video-memory #true
 }
 
 driver "usb" {
     binary "usb-hcd-dwc2"
     interfaces "drivers/usb-hcd-dwc2/interfaces"
+    exports "interfaces/usb_hcd"
 }
 
 driver "uart" {
@@ -33,16 +35,19 @@ driver "uart" {
 program "usb_core" {
     binary "usb-core"
     interfaces "drivers/usb/interfaces"
+    exports "interfaces/usb"
 }
 
 program "usb_hid" {
     binary "usb-hid"
     interfaces "drivers/usb-hid/interfaces"
+    exports "interfaces/input"
 }
 
 program "compositor" {
     binary "compositor"
     interfaces "userspace/gui/compositor/interfaces"
+    exports "interfaces/compositor"
     serial #true
     memory 33554432
 }

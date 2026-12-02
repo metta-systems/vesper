@@ -262,7 +262,7 @@ local interface display_v1
 }
 ```
 
-The interface as implemented is `drivers/display/interfaces/display_v1.if`. It
+The interface as implemented is `interfaces/display/display_v1.if`. It
 adds `badged;`, plus `failed` for bus errors, and the exact field order and
 exceptions there take precedence over this sketch.
 
@@ -478,7 +478,7 @@ local interface display_layout_v1
 ```
 
 - **As built.** The interface lives at
-  `userspace/gui/compositor/interfaces/display_layout_v1.if`. It differs from
+  `interfaces/compositor/display_layout_v1.if`. It differs from
   the sketch above in these ways:
   - A result holds at most 5 words, so `output` returns the id and the
     viewport, and a separate `output_details` returns the rotation and the
@@ -540,10 +540,9 @@ local interface display_layout_v1
 ## Kickstart and Meddle
 
 - Image-build: a manifest entry's `exports "dir" ...` names
-  further directories whose interfaces the component exports. Every output
-  exports `display_v1`, so `display_v1.if` lives in `drivers/display/interfaces`
-  instead of in one driver's own directory. Those directories are also searched
-  for imports.
+  the directories of shared interfaces the component exports. Every output
+  exports `display_v1`, which lives in `interfaces/display`. Those directories are
+  also searched for imports.
 - Image-build: a `layout #true` manifest field (above).
 - Meddle and Kickstart: `via every` (MULTI-DISPLAY-11).
   - The syntax is `uses X via every max N { ... }`, with `every` and `max`

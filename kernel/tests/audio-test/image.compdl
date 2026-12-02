@@ -11,29 +11,30 @@
 
 // The audio driver imports the log server's log_v1, which this image does not
 // bundle: the import stays unlinked.
-interfaces "userspace/log-server/interfaces"
+interfaces "interfaces/log"
 
 // The gpio component, through which the audio driver routes the jack's pins.
 driver "gpio" {
     binary "gpio-bcm2835"
-    interfaces "drivers/gpio-bcm2835/interfaces"
+    exports "interfaces/gpio"
 }
 
 driver "cprman" {
     binary "cprman-bcm2835"
-    interfaces "drivers/cprman-bcm2835/interfaces"
+    exports "interfaces/clock"
 }
 
 // The DMA controller component, loaded for the `brcm,bcm2835-dma` node: the
 // audio driver claims its channels through dma_v1.
 driver "dma" {
     binary "dma-bcm2835"
-    interfaces "drivers/dma-bcm2835/interfaces"
+    exports "interfaces/dma"
 }
 
 driver "audio" {
     binary "audio-pwm-bcm2835"
     interfaces "drivers/audio-pwm-bcm2835/interfaces"
+    exports "interfaces/audio"
     serial #true
 }
 
