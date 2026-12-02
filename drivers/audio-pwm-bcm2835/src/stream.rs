@@ -3,62 +3,20 @@
 //! the periods of the DMA ring and which of them to refill, and the underrun
 //! count (AUDIO-6 and AUDIO-7 of `doc/agentic/audio-design.md`).
 //!
-//! A client frame is four bytes: the left sample, then the right one, each
-//! signed 16-bit little-endian. A FIFO frame is two words, right first: the
-//! PWM's channel 1 (GPIO40) is the jack's right side on the Raspberry Pi 3
-//! (see the crate documentation).
+//! The channel's layout and the client frame (left, then right, each signed
+//! 16-bit little-endian) are in `libaudio-channel`, which clients use. A FIFO
+//! frame is two words, right first: the PWM's channel 1 (GPIO40) is the jack's
+//! right side on the Raspberry Pi 3 (see the crate documentation).
 
+// shortcut: re-exported for Wood (the vesper-doom submodule), which still
+// imports them from here; drop once it uses libaudio-channel.
+pub use libaudio_channel::{
+    AudioChannel, CHANNEL_SLOTS, FRAME_BYTES, channel_at, decode_frame, encode_frame,
+};
 use {
     crate::word,
-    libio_channel::{Channel, DataArea, Packet},
+    libio_channel::{DataArea, Packet},
 };
-
-/// Slots of each FIFO of the channel: 64 slots hold 32 packets of one
-/// buffer each.
-pub const CHANNEL_SLOTS: usize = 64;
-
-/// The control page of an `audio_v1` io-channel: the client submits packets
-/// of sample buffers on `submit` and the driver hands them back on
-/// `complete`.
-pub type AudioChannel = Channel<CHANNEL_SLOTS>;
-
-const _: () = assert!(size_of::<AudioChannel>() <= 4096, "one control page");
-
-/// The channel whose control page is at `address`.
-///
-/// # Safety
-///
-/// `address` must be the start of a channel control page mapped read/write
-/// for `'page`, shared with the peer only.
-pub unsafe fn channel_at<'page>(address: u64) -> &'page AudioChannel {
-    let address = usize::try_from(address).unwrap_or(usize::MAX);
-    // SAFETY: forwarded caller contract; every field is atomic, so the
-    // peer's concurrent access is sound.
-    unsafe { &*core::ptr::with_exposed_provenance::<AudioChannel>(address) }
-}
-
-/// Bytes of one client frame: two signed 16-bit samples.
-pub const FRAME_BYTES: u64 = 4;
-
-/// The client frame `[left, right]` as it lies in memory, read as one
-/// little-endian word.
-#[must_use]
-pub const fn encode_frame(frame: [i16; 2]) -> u32 {
-    (frame[0].cast_unsigned() as u32) | ((frame[1].cast_unsigned() as u32) << 16)
-}
-
-/// The client frame `[left, right]` in the little-endian word `raw`.
-#[must_use]
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "each half of the word is one sample"
-)]
-pub const fn decode_frame(raw: u32) -> [i16; 2] {
-    [
-        (raw as u16).cast_signed(),
-        ((raw >> 16) as u16).cast_signed(),
-    ]
-}
 
 /// The FIFO words of the client frame `[left, right]`: right first.
 #[must_use]

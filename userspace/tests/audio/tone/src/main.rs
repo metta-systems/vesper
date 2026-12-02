@@ -24,8 +24,8 @@
 
 use {
     audio_client::audio_v1::{Bindings, Client},
-    audio_pwm_bcm2835::stream::{AudioChannel, FRAME_BYTES, channel_at, encode_frame},
     driver_protocol::report_key,
+    libaudio_channel::{AudioChannel, CHANNEL_SLOTS, FRAME_BYTES, channel_at, encode_frame},
     libdevice_driver::{DriverInit, driver_init},
     libio_channel::{Consumer, IoRec, NoEvent, Packet, Producer},
     libobject::{EventCountKey, NotificationKey, RawKey},
@@ -40,9 +40,8 @@ const BUFFER_BYTES: u64 = BUFFER_FRAMES * FRAME_BYTES;
 /// The rate `audio_v1.rate` reports: 100 MHz / 2268.
 const RATE: (u32, u32) = (100_000_000, 2268);
 
-type Submit<'channel> = Producer<'channel, { audio_pwm_bcm2835::stream::CHANNEL_SLOTS }, NoEvent>;
-type Completions<'channel> =
-    Consumer<'channel, { audio_pwm_bcm2835::stream::CHANNEL_SLOTS }, EventCountKey>;
+type Submit<'channel> = Producer<'channel, CHANNEL_SLOTS, NoEvent>;
+type Completions<'channel> = Consumer<'channel, CHANNEL_SLOTS, EventCountKey>;
 
 /// The program's end of the io-channel.
 struct Output<'channel> {
@@ -153,7 +152,8 @@ mod capture {
     use {
         super::{BUFFER_FRAMES, Output, sleep_ms},
         audio_client::audio_v1::{Error, Exception},
-        audio_pwm_bcm2835::stream::{FRAME_BYTES, test_pattern},
+        audio_pwm_bcm2835::stream::test_pattern,
+        libaudio_channel::FRAME_BYTES,
         libdevice_driver::DriverInit,
         libio_channel::IoRec,
         libuser::semihosting as semi,

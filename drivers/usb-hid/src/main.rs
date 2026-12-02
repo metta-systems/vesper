@@ -79,12 +79,12 @@ mod component {
             usb_hcd_v1::{Bindings, Client, Speed as HcdSpeed},
         },
         usb_hid::{
-            channel::{EventChannel, SLOTS, data_area as event_data_area},
             decode::{Frame, MAX_FRAME_BYTES, interval_ms},
             devices::{DeviceKind, Devices, MAX_DEVICES, keyboard_descriptor, mouse_descriptor},
         },
         usb_host::pipes::{Pipe, Pipes},
         vesper_input_event::{
+            channel::{EventChannel, SLOTS, data_area as event_data_area},
             descriptor::DESCRIPTOR_SIZE,
             record::{EVENT_SIZE, Event, Kind},
         },

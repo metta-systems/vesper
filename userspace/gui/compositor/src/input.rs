@@ -21,8 +21,8 @@ use {
     libmeddle_runtime::DataArea,
     libobject::{CapError, EventCountKey, NotificationKey, RawKey},
     libserial_trace::{Trace, trace},
-    usb_hid::channel::{EventChannel, data_area},
     vesper_input_event::{
+        channel::{EventChannel, data_area},
         descriptor::{DESCRIPTOR_SIZE, Descriptor},
         record::{EVENT_SIZE, Event, Kind},
     },

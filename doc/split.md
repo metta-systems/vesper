@@ -102,8 +102,10 @@ An interface private to one component's own parts can stay with it.
 - **No driver depends on the kernel.** Drivers use the SDK libraries, the userspace runtime and
   each other's interface crates.
 - **Interfaces are what ties drivers together.** The shared ones live in `interfaces/<name>/`,
-  each with its generated crates; the USB core, HID and the compositor still depend on driver
-  crates for types.
+  each with its generated crates. What both sides of a channel agree on is in a library: the
+  input channel in `vesper-input-event`, the audio channel in `libaudio-channel`, the log in
+  `liblog-protocol`. Wood still takes the audio channel from the driver until the submodule
+  moves to `libaudio-channel`.
 - **Changes cross the lines often.** Of 120 recent code commits, 70 touched more than one of
   kernel, kernel libs, SDK, drivers and userspace. At least 29 touched the kernel side together
   with drivers or userspace. A repo per component would make most of those span several repos.

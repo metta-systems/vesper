@@ -9,6 +9,5 @@
 
 #![no_std]
 
-pub mod channel;
 pub mod decode;
 pub mod devices;

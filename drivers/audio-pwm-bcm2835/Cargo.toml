@@ -28,6 +28,7 @@ qemu = ["libserial-trace/qemu", "libuser/qemu"]
 [dependencies]
 bitbybit = { workspace = true }
 derive-mmio = { workspace = true }
+libaudio-channel = { workspace = true }
 libio-channel = { workspace = true }
 libmmio = { workspace = true }
 

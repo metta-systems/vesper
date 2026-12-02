@@ -112,6 +112,7 @@ members = [
   # Libraries
   "libs/address",
   "libs/alloc",
+  "libs/audio-channel",
   "libs/block-channel",
   "libs/boot",
   "libs/boot-uart",
@@ -254,7 +255,8 @@ embedded-hal = { version = "1.0" }
 mipidsi = { version = "0.10", default-features = false }
 libaddress = { path = "libs/address", package = "vesper-address" }
 # liballoc = { path = "libs/alloc", package = "vesper-alloc" }
-libblock-channel = { path = "libs/block-channel", package = "vesper-block-channel" }
+libaudio-channel = { path = "libs/audio-channel", package = "vesper-audio-channel" }
+libblock-channel ={ path = "libs/block-channel", package = "vesper-block-channel" }
 libboot = { path = "libs/boot", package = "vesper-boot" }
 libboot-uart = { path = "libs/boot-uart", package = "vesper-boot-uart" }
 libcomponent-loader = { path = "libs/component-loader", package = "metta-component-loader" }

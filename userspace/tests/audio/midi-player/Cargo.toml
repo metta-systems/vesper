@@ -33,9 +33,9 @@ vesper-synth = { workspace = true }
 # The program itself only builds for Vesper; host tests use the library.
 [target.'cfg(target_os = "vesper")'.dependencies]
 audio-client = { workspace = true }
-# The audio_v1 io-channel's layout.
-audio-pwm-bcm2835 = { workspace = true }
 driver-protocol = { workspace = true }
+# The audio_v1 io-channel's layout.
+libaudio-channel = { workspace = true }
 libdevice-driver = { workspace = true }
 libheap = { workspace = true }
 libio-channel = { workspace = true }

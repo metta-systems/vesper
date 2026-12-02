@@ -546,7 +546,7 @@ on the completion FIFO, with the channel's EventCount advanced, once the driver 
 its last frame into the ring, so a packet back is a buffer free to refill; records are
 cut to the bytes taken (whole, except what `close` cuts off). Latency from a packet's
 completion to its sound is at most the ring, four periods (46 ms). The control page's
-FIFOs have 64 slots each (`stream::CHANNEL_SLOTS`): 32 single-buffer packets in flight.
+FIFOs have 64 slots each (`CHANNEL_SLOTS` of `libaudio-channel`, which holds the channel's layout and the client frame): 32 single-buffer packets in flight.
 
 Threading. One Thread, the driver's first, is the refill Thread; it alone touches the
 PWM block, the ring and `dma_v1`. The `audio_v1` calls run on their callers' Threads (PPC)

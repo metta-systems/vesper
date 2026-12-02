@@ -1,10 +1,11 @@
-//! The io-channel input events travel on: the control page and data page the
-//! component shares with each client of `input_v1` (`channel 1;`).
+//! The io-channel input events travel on: the control page and data page an
+//! input producer (the USB HID component) shares with each client of
+//! `input_v1` (`channel 1;`).
 //!
 //! It runs in receive mode (see `libio-channel`): the client posts empty
-//! buffers of the data page, and the component returns each holding the
+//! buffers of the data page, and the producer returns each holding the
 //! records of one frame, its length cut to them. The records are 24 bytes each
-//! (`vesper_input_event::record`).
+//! ([`crate::record`]).
 
 use libio_channel::{Channel, DataArea};
 
@@ -14,7 +15,7 @@ pub const SLOTS: usize = 16;
 /// The channel in its control page.
 #[repr(C)]
 pub struct EventChannel {
-    /// Empty buffers from the client; frames back from the component.
+    /// Empty buffers from the client; frames back from the producer.
     pub events: Channel<SLOTS>,
 }
 

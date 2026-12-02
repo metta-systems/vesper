@@ -1,7 +1,7 @@
 [package]
 name = "vesper-input-event"
 
-description = "Input event contract for Vesper: the fixed-size event record, HID usage constants, the device descriptor layout and a state tracker. Pure, no I/O."
+description = "Input event contract for Vesper: the fixed-size event record, HID usage constants, the device descriptor layout, a state tracker and the input_v1 io-channel's layout. No I/O."
 
 authors = { workspace = true }
 categories = { workspace = true }
@@ -20,6 +20,10 @@ maintenance = { status = "experimental" }
 [features]
 # Opt in to standard host integration tests, not the freestanding test-device workflow.
 host-tests = []
+
+[dependencies]
+# The io-channel the events travel on.
+libio-channel = { workspace = true }
 
 # Shared by producers and consumers; host tests bring their own harness.
 [lib]

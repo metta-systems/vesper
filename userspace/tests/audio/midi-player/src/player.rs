@@ -7,10 +7,8 @@ use {
         Bindings as AudioBindings, Client as AudioClient, Error as AudioError,
         Exception as AudioException,
     },
-    audio_pwm_bcm2835::stream::{
-        CHANNEL_SLOTS as AUDIO_SLOTS, FRAME_BYTES, channel_at as audio_channel_at,
-    },
     driver_protocol::report_key,
+    libaudio_channel::{CHANNEL_SLOTS as AUDIO_SLOTS, FRAME_BYTES, channel_at as audio_channel_at},
     libdevice_driver::{DriverInit, driver_init},
     libio_channel::{Consumer, IoRec, NoEvent, Packet, Producer},
     liblog_client::Logger,

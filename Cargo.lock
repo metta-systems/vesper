@@ -369,6 +369,7 @@ dependencies = [
  "dma-client",
  "gpio-client",
  "metta-meddle-runtime",
+ "vesper-audio-channel",
  "vesper-device-driver",
  "vesper-io-channel",
  "vesper-mmio",
@@ -414,6 +415,7 @@ dependencies = [
  "audio-client",
  "audio-pwm-bcm2835",
  "driver-protocol",
+ "vesper-audio-channel",
  "vesper-device-driver",
  "vesper-io-channel",
  "vesper-objects",
@@ -761,7 +763,6 @@ dependencies = [
  "input-client",
  "metta-compositor-core",
  "metta-meddle-runtime",
- "usb-hid",
  "vesper-device-driver",
  "vesper-framebuffer",
  "vesper-graphics",
@@ -2135,7 +2136,6 @@ dependencies = [
  "input-client",
  "metta-meddle-runtime",
  "usb-client",
- "usb-hid",
  "vesper-device-driver",
  "vesper-input-event",
  "vesper-io-channel",
@@ -2815,13 +2815,13 @@ name = "midi-player"
 version = "0.0.1"
 dependencies = [
  "audio-client",
- "audio-pwm-bcm2835",
  "driver-protocol",
  "log",
  "mailbox-client",
  "metta-meddle-runtime",
  "midi-synth",
  "midi-synth-client",
+ "vesper-audio-channel",
  "vesper-device-driver",
  "vesper-heap",
  "vesper-io-channel",
@@ -5445,6 +5445,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "vesper-audio-channel"
+version = "0.0.1"
+dependencies = [
+ "vesper-io-channel",
+]
+
+[[package]]
 name = "vesper-block-channel"
 version = "0.0.1"
 dependencies = [
@@ -5577,6 +5584,9 @@ dependencies = [
 [[package]]
 name = "vesper-input-event"
 version = "0.0.1"
+dependencies = [
+ "vesper-io-channel",
+]
 
 [[package]]
 name = "vesper-io-channel"

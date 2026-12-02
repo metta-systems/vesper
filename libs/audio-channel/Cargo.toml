@@ -1,0 +1,26 @@
+[package]
+name = "vesper-audio-channel"
+
+description = "What the audio driver and its clients agree on: the audio_v1 io-channel's layout and the client frame's encoding."
+
+authors = { workspace = true }
+categories = { workspace = true }
+documentation = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+readme = { workspace = true }
+repository = { workspace = true }
+version = { workspace = true }
+
+publish = false
+
+[dependencies]
+libio-channel = { workspace = true }
+
+[lib]
+name = "libaudio_channel"
+test = false
+harness = false
+
+[lints]
+workspace = true
