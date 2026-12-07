@@ -8,13 +8,9 @@
 //! frame is two words, right first: the PWM's channel 1 (GPIO40) is the jack's
 //! right side on the Raspberry Pi 3 (see the crate documentation).
 
-// shortcut: re-exported for Wood (the vesper-doom submodule), which still
-// imports them from here; drop once it uses libaudio-channel.
-pub use libaudio_channel::{
-    AudioChannel, CHANNEL_SLOTS, FRAME_BYTES, channel_at, decode_frame, encode_frame,
-};
 use {
     crate::word,
+    libaudio_channel::{FRAME_BYTES, decode_frame},
     libio_channel::{DataArea, Packet},
 };
 

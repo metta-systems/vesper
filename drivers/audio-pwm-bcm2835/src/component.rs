@@ -5,14 +5,13 @@ use {
     audio::audio_v1::{AudioV1, CHANNEL_PAGES, Exception},
     audio_pwm_bcm2835::{
         JACK_PINS, PERIOD_BYTES, PERIOD_FRAMES, PERIODS, TIMINGS, Timing,
-        stream::{
-            CHANNEL_SLOTS, FRAME_BYTES, Fill, Queue, Ring, Stream, channel_at, ramp_down, ramp_up,
-        },
+        stream::{Fill, Queue, Ring, Stream, ramp_down, ramp_up},
     },
     clock_client::clock_v1,
     core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     dma_client::dma_v1,
     gpio_client::gpio_v1,
+    libaudio_channel::{CHANNEL_SLOTS, FRAME_BYTES, channel_at},
     libdevice_driver::{
         DEVICE_WINDOW_VA, DriverInit, INIT_VA, MAX_DEVICE_PAGES, NO_BUS_ADDRESS, driver_compatible,
         driver_init,

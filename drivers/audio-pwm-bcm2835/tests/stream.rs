@@ -8,13 +8,13 @@ mod tests {
         audio_pwm_bcm2835::{
             PERIOD_FRAMES, PERIODS, RANGE,
             stream::{
-                AudioChannel, FRAME_BYTES, Fill, PATTERN_SIGNATURE_FRAMES, Queue, Refill, Ring,
-                Stream, admits, decode_frame, encode_frame, expected_stream_period, fifo_frame,
-                is_audible, ramp_down, ramp_up, silent_frame, starts_with_test_pattern,
-                test_pattern,
+                Fill, PATTERN_SIGNATURE_FRAMES, Queue, Refill, Ring, Stream, admits,
+                expected_stream_period, fifo_frame, is_audible, ramp_down, ramp_up, silent_frame,
+                starts_with_test_pattern, test_pattern,
             },
             word,
         },
+        libaudio_channel::{AudioChannel, FRAME_BYTES, decode_frame, encode_frame},
         libio_channel::{DataArea, IoRec, Packet},
         std::collections::VecDeque,
     };

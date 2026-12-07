@@ -6709,7 +6709,6 @@ name = "wood"
 version = "0.0.1"
 dependencies = [
  "audio-client",
- "audio-pwm-bcm2835",
  "compositor-client",
  "log",
  "mailbox-client",
@@ -6719,6 +6718,7 @@ dependencies = [
  "midi-synth",
  "midi-synth-client",
  "room",
+ "vesper-audio-channel",
  "vesper-device-driver",
  "vesper-heap",
  "vesper-input-event",
