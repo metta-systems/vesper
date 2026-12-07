@@ -145,7 +145,10 @@ The step everything else rests on. Image-build reads each component's interfaces
    every part has the locked SDK version and that its architecture and features are among the
    requested targets', and writes the archive. It compiles no Rust.
 
-The `interfaces` and `exports` lines have left `.compdl`, the top-level ones included. The same
+The `interfaces` and `exports` lines have left `.compdl`, the top-level ones included.
+image-build already refuses an image where a bundled component exports an imported interface
+under another type code, or a `via component` provider names a bundled component that does not
+export it; an import nothing bundled exports stays unlinked, as before. The same
 checks run in the EL0 loader, where they are a trust boundary: a package's description is
 untrusted input.
 

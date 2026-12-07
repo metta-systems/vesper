@@ -1134,6 +1134,61 @@ fn interface_contexts(image: &ElfImage) -> (Vec<Value>, Vec<Value>) {
     (interfaces, imports)
 }
 
+/// What is wrong with the imports of an image's components, given each one's
+/// manifest name, binary and description: an import of an interface that a
+/// bundled component exports under another type code (another version), and
+/// a `via component` provider naming a bundled component that does not export
+/// the interface. An import nothing bundled exports stays unlinked at boot, as
+/// an image may mean (the log server's `log_v1` in an image without it); a
+/// device tree provider is only resolved at boot.
+fn import_problems(described: &[(String, String, Vec<Description>)]) -> Vec<String> {
+    let exported = |entry: &str, interface: &str| {
+        described
+            .iter()
+            .filter(|(name, _, _)| name == entry)
+            .flat_map(|(_, _, descriptions)| descriptions)
+            .any(|description| {
+                matches!(description, Description::Export(export) if export.name == interface)
+            })
+    };
+    let mut problems = Vec::new();
+    for (_, binary, descriptions) in described {
+        for description in descriptions {
+            let Description::Imports(imports) = description else {
+                continue;
+            };
+            for import in imports {
+                for (exporter, _, exporter_descriptions) in described {
+                    for exporter_description in exporter_descriptions {
+                        if let Description::Export(export) = exporter_description
+                            && export.name == import.interface
+                            && export.type_code != import.type_code
+                        {
+                            problems.push(format!(
+                                "{binary} imports {} {:#018x}, which {exporter} exports as {:#018x}: \
+                                 rebuild them against the same interface",
+                                import.interface, import.type_code, export.type_code
+                            ));
+                        }
+                    }
+                }
+                for provider in &import.providers {
+                    if let Provider::Component(name) = provider
+                        && described.iter().any(|(entry, _, _)| entry == name)
+                        && !exported(name, &import.interface)
+                    {
+                        problems.push(format!(
+                            "{binary} imports {} via component {name}, which does not export it",
+                            import.interface
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    problems
+}
+
 /// Pad `data` with zeros to whole pages.
 fn page_padded(mut data: Vec<u8>) -> Vec<u8> {
     let length = data
@@ -1197,10 +1252,17 @@ pub fn bundle_components_replacing(
     let resources = manifest.resources;
     let fp_components = fp_components();
     let mut programs = Vec::new();
+    // Every bundled entry's name, binary and description, for the import check.
+    let mut described = Vec::new();
     for component in &components {
         let path = find_component_artifact(&component.binary, &fp_components);
         let image = ElfImage::read(&path);
         check_component_target(&component.binary, &image.target);
+        described.push((
+            component.name.clone(),
+            component.binary.clone(),
+            image.descriptions.clone(),
+        ));
         let fp_simd = scanned_fp_simd_flag(
             &path,
             &component.binary,
@@ -1224,6 +1286,11 @@ pub fn bundle_components_replacing(
         let path = find_component_artifact(&driver.component.binary, &fp_components);
         let image = ElfImage::read(&path);
         check_component_target(&driver.component.binary, &image.target);
+        described.push((
+            driver.component.name.clone(),
+            driver.component.binary.clone(),
+            image.descriptions.clone(),
+        ));
         let fp_simd = scanned_fp_simd_flag(&path, &driver.component.binary, &fp_components, false);
         assert!(
             !image.driver_compatible.is_empty() || !driver.settings.nodes.is_empty(),
@@ -1240,6 +1307,12 @@ pub fn bundle_components_replacing(
             Some(driver_context(&driver.settings, &image, "Driver")),
         ));
     }
+    let problems = import_problems(&described);
+    assert!(
+        problems.is_empty(),
+        "the image's imports do not fit its exports:\n{}",
+        problems.join("\n")
+    );
     // Programs start after the drivers: they load without a device tree node.
     drivers.extend(programs);
     render(
@@ -1411,10 +1484,83 @@ fn component_context(
 #[cfg(test)]
 mod tests {
     use {
-        super::{DriverThread, fp_simd_flag, parse_threads, target_accepted},
+        super::{DriverThread, fp_simd_flag, import_problems, parse_threads, target_accepted},
         fp_scan::{FpClass, Hit},
+        libcomponent_metadata::{
+            Description, ExportedInterface, Import, ImportedFunction, Link, Provider,
+        },
         std::path::Path,
     };
+
+    fn export(name: &str, type_code: u64) -> Description {
+        Description::Export(ExportedInterface {
+            name: name.to_owned(),
+            type_code,
+        })
+    }
+
+    fn imports(interface: &str, type_code: u64, provider: Provider) -> Description {
+        Description::Imports(vec![Import {
+            interface: interface.to_owned(),
+            type_code,
+            providers: vec![provider],
+            data_bytes: 0,
+            placement_slots: 0,
+            channel_pages: 0,
+            pin_badged: false,
+            functions: vec![ImportedFunction {
+                index: 0,
+                lends: false,
+                export: format!("{interface}_flush"),
+            }],
+        }])
+    }
+
+    fn entry(name: &str, descriptions: Vec<Description>) -> (String, String, Vec<Description>) {
+        (name.to_owned(), format!("{name}-binary"), descriptions)
+    }
+
+    /// An import with no bundled exporter stays unlinked, as does one whose
+    /// provider is not in the image or is a device tree chain; a matching
+    /// exporter passes.
+    #[test]
+    fn imports_may_stay_unlinked() {
+        let log = Provider::Component("log_server".to_owned());
+        let device = Provider::Device(vec![Link::Compatible("brcm,bcm2835-mbox".to_owned())]);
+        assert!(
+            import_problems(&[entry("sdhci", vec![imports("log_v1", 1, log.clone())])]).is_empty()
+        );
+        assert!(
+            import_problems(&[
+                entry("sdhci", vec![imports("log_v1", 1, log)]),
+                entry("log_server", vec![export("log_v1", 1)]),
+                entry("fb", vec![imports("mailbox_v1", 2, device)]),
+            ])
+            .is_empty()
+        );
+    }
+
+    /// An exporter of another version, and a named provider that does not export
+    /// the interface, are refused.
+    #[test]
+    fn mismatched_imports_are_refused() {
+        let log = Provider::Component("log_server".to_owned());
+        let drifted = import_problems(&[
+            entry("sdhci", vec![imports("log_v1", 1, log.clone())]),
+            entry("log_server", vec![export("log_v1", 9)]),
+        ]);
+        assert_eq!(drifted.len(), 1, "{drifted:?}");
+        assert!(
+            drifted[0].contains("sdhci-binary imports log_v1"),
+            "{drifted:?}"
+        );
+        let wrong = import_problems(&[
+            entry("sdhci", vec![imports("log_v1", 1, log)]),
+            entry("log_server", vec![export("block_v1", 3)]),
+        ]);
+        assert_eq!(wrong.len(), 1, "{wrong:?}");
+        assert!(wrong[0].contains("via component log_server"), "{wrong:?}");
+    }
 
     /// An image for rpi3 to rpi5 accepts rpi3 and rpi5 components, soft- and
     /// hard-float; an rpi3-only image refuses an rpi5 component and a plain
