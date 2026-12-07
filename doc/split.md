@@ -262,7 +262,8 @@ platform "raspberry-pi" {
 ## What the split has to untangle
 
 1. **Upward dependencies:** `libs/component-loader` on `kernel/nucleus` (an EL0 loader
-   needs it without). `libs/serial-trace` on `userspace/runtime` is not one: it goes to
+   needs it without). It splits into a loading crate on invocations, in `vesper-sdk`, and
+   Kickstart's bootstrap layer, with the nucleus ([COMPONENTS-38 to COMPONENTS-40](agentic/components-design.md#the-component-loader)). `libs/serial-trace` on `userspace/runtime` is not one: it goes to
    `vesper-interfaces` with log-client and serial-channel, above the SDK.
 2. **Kickstart's Broadcom knowledge:** `WITHHELD` and `SHARES_KERNEL_PAGES` (`privileged.rs`), the
    sdhci list, `brcm_pins`, the DMA channel mask and the MSI offset (`drivers.rs`). They move into

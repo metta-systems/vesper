@@ -183,3 +183,19 @@ Provided by the [MEMORY-4](memory-design.md#memory-4-frame-memory-attributes): `
 #### COMPONENTS-37: include directories
 
 2026-12-01. Paths in a list are relative and never contain `..`: each is looked for in the list's own directory, then in the include directories given to the image build, in order, as with `-I` of `meddler`. The build scripts give the repository root.
+
+### The component loader
+
+`libs/component-loader` loads components for Kickstart and the test kernels. Today it also links `kernel/nucleus` to carve the boot objects from the boot Untyped's watermark, grant Frames over the retained boot image, write the component's own `KeyTable` and `AddressSpace` keys straight into its table, copy writable segments through the kernel's direct map, and look up kernel identities (table address, `AddressSpaceId`, TTBR). An EL0 loader can do none of these; the sections below are the maintainer's decisions of 2026-12-07.
+
+#### COMPONENTS-38: a loading crate on invocations, and Kickstart's bootstrap layer
+
+The loader is split in two. A loading crate uses only invocations (Retype, `AddressSpace.Bind`, `PageTable.Map`, `Frame.Map`, `Frame.GetExtent`, CopyDerive, Move) and `libimage`; Kickstart, the test kernels and the EL0 loader share it. Its caller hands it the Frames of the read-only segments and the way to copy the writable ones: Kickstart grants Frames over the retained image and copies through the direct map, the EL0 loader takes the package's Frames from the filesystem server and copies through a window in its own `AddressSpace`. The component's `SELF_KEYTABLE` key is a CopyDerive of the table key into the table itself. The bootstrap layer (carves, retained-image Frames, direct table writes, kernel identities) stays with the nucleus.
+
+#### COMPONENTS-39: the loading crate is in the SDK
+
+The loading crate lives in `vesper-sdk`, beside the runtime and `libimage`, since both `vesper-nucleus` (Kickstart) and `vesper-system` (the EL0 loader) use it.
+
+#### COMPONENTS-40: no `SELF_ADDRESS_SPACE` for components
+
+Components get no key to their own `AddressSpace` in `SELF_ADDRESS_SPACE`, from the EL0 loader or from Kickstart: CopyDerive and Move do not accept `AddressSpace` keys, and no component reads the slot. The boot Thread's own slot and the kicktest fixtures keep it.
