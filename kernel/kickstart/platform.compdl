@@ -6,11 +6,6 @@
 // `include "kernel/kickstart/platform.compdl"` and lists only what is its own
 // (the serial channel's holder, the compositor, its programs and resources).
 
-// The USB components, the PCIe root complex and the SD controller import the log
-// server's log_v1: in an image that does not bundle it the imports stay
-// unlinked.
-interfaces "interfaces/log"
-
 // ─── Console and firmware ────────────────────────────────────────────────
 
 driver "uart" {
@@ -22,16 +17,12 @@ driver "uart" {
 // Frame (`privileged::SHARES_KERNEL_PAGES`).
 driver "mailbox" {
     binary "mailbox"
-    interfaces "drivers/mailbox/interfaces"
-    exports "interfaces/mailbox"
 }
 
 // The power control: the power management node's registers halt and reset the
 // board; powering devices off goes through the mailbox component.
 driver "power" {
     binary "power"
-    interfaces "drivers/power/interfaces"
-    exports "interfaces/power"
 }
 
 // The display: configures the framebuffer through the mailbox component, in
@@ -39,8 +30,6 @@ driver "power" {
 // scanout output of display_v1.
 driver "fb" {
     binary "fb"
-    interfaces "drivers/fb/interfaces"
-    exports "interfaces/fb" "interfaces/display"
     video-memory #true
 }
 
@@ -52,8 +41,6 @@ driver "fb" {
 // default memory.
 driver "sdhci" {
     binary "sdhci"
-    interfaces "drivers/sdhci/interfaces"
-    exports "interfaces/block"
     memory 131072
 }
 
@@ -62,20 +49,17 @@ driver "sdhci" {
 // The gpio component, through which the audio driver routes the jack's pins.
 driver "gpio" {
     binary "gpio-bcm2835"
-    exports "interfaces/gpio"
 }
 
 // The clock manager, which sets the PWM clock for the audio driver.
 driver "cprman" {
     binary "cprman-bcm2835"
-    exports "interfaces/clock"
 }
 
 // The DMA controller component: a driver claims a channel through dma_v1 (the
 // audio driver for its ring on the board, or its capture copies under QEMU).
 driver "dma" {
     binary "dma-bcm2835"
-    exports "interfaces/dma"
 }
 
 // ─── Buses ───────────────────────────────────────────────────────────────
@@ -86,8 +70,6 @@ driver "dma" {
 // (`cs-gpios`) from its copy of the device tree.
 driver "spi" {
     binary "spi-bcm2835"
-    interfaces "drivers/spi-bcm2835/interfaces"
-    exports "interfaces/spi"
     device-tree #true
 }
 
@@ -98,8 +80,6 @@ driver "spi" {
 // output of display_v1, the interface every display output exports.
 driver "panel" {
     binary "panel-ili9341"
-    interfaces "drivers/panel-ili9341/interfaces"
-    exports "interfaces/display"
     device-tree #true
 }
 
@@ -110,16 +90,12 @@ driver "panel" {
 // DWC2 only drives the USB-C power port).
 driver "usb" {
     binary "usb-hcd-dwc2"
-    interfaces "drivers/usb-hcd-dwc2/interfaces"
-    exports "interfaces/usb_hcd"
 }
 
 // The PCIe root complex (the VL805's on the Raspberry Pi 4, RP1's on the
 // Raspberry Pi 5): it brings the link up and serves pci_v1.
 driver "pcie" {
     binary "pcie-brcmstb"
-    interfaces "drivers/pcie-brcmstb/interfaces"
-    exports "interfaces/pci"
     pci-host #true
 }
 
@@ -129,8 +105,6 @@ driver "pcie" {
 // one the Pi 4 firmware ships `pci@0,0/usb@0,0`.
 driver "xhci" {
     binary "usb-hcd-xhci"
-    interfaces "drivers/usb-hcd-xhci/interfaces"
-    exports "interfaces/usb_hcd"
     nodes "/scb/pcie@7d500000/pci@1,0/usb@1,0" "/scb/pcie@7d500000/pci@0,0/usb@0,0"
     // The rings, the context page, the control transfers' data page and up to 31
     // scratchpad buffers, and three pages for each device it addresses (up to 8):
@@ -144,14 +118,10 @@ driver "xhci" {
 // and mouse from it and publishes their events to the compositor.
 program "usb_core" {
     binary "usb-core"
-    interfaces "drivers/usb/interfaces"
-    exports "interfaces/usb"
 }
 
 program "usb_hid" {
     binary "usb-hid"
-    interfaces "drivers/usb-hid/interfaces"
-    exports "interfaces/input"
 }
 
 // ─── Scheduling ──────────────────────────────────────────────────────────

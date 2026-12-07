@@ -5,27 +5,17 @@
 // window-events, a client of the compositor that checks the events its windows
 // receive and ends the run with the result, and the root dispatcher.
 
-// The compositor and the USB components import the log server's log_v1, which
-// this image does not bundle: the imports stay unlinked.
-interfaces "interfaces/log"
-
 driver "mailbox" {
     binary "mailbox"
-    interfaces "drivers/mailbox/interfaces"
-    exports "interfaces/mailbox"
 }
 
 driver "fb" {
     binary "fb"
-    interfaces "drivers/fb/interfaces"
-    exports "interfaces/fb" "interfaces/display"
     video-memory #true
 }
 
 driver "usb" {
     binary "usb-hcd-dwc2"
-    interfaces "drivers/usb-hcd-dwc2/interfaces"
-    exports "interfaces/usb_hcd"
 }
 
 driver "uart" {
@@ -34,20 +24,14 @@ driver "uart" {
 
 program "usb_core" {
     binary "usb-core"
-    interfaces "drivers/usb/interfaces"
-    exports "interfaces/usb"
 }
 
 program "usb_hid" {
     binary "usb-hid"
-    interfaces "drivers/usb-hid/interfaces"
-    exports "interfaces/input"
 }
 
 program "compositor" {
     binary "compositor"
-    interfaces "userspace/gui/compositor/interfaces"
-    exports "interfaces/compositor"
     serial #true
     memory 33554432
 }
@@ -56,7 +40,6 @@ program "compositor" {
 // for the table their surfaces' Frames are lent into.
 program "window_events" {
     binary "window-events"
-    interfaces "userspace/tests/compositor/events/interfaces"
     memory 131072
 }
 

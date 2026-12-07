@@ -4,29 +4,21 @@
 // starts it at boot, without a device tree node, with an extra Thread. It
 // imports block_v1 through the Arasan controller's compatible string.
 
-// The controller imports the log server's log_v1, which this image does not
-// bundle: the import stays unlinked and its lines print on semihosting only.
-interfaces "interfaces/log"
-
 // The mailbox component, through which the controller may learn its base
 // clock.
 driver "mailbox" {
     binary "mailbox"
-    interfaces "drivers/mailbox/interfaces"
-    exports "interfaces/mailbox"
 }
 
 driver "sd" {
     binary "sdhci"
-    interfaces "drivers/sdhci/interfaces"
-    exports "interfaces/block"
     memory 131072
 }
 
-// The sd-test program, wired to the Arasan controller (its own imports file).
+// The sd-test program: its block_v1 import tries SDHOST first, which this image
+// does not bundle, then the Arasan controller.
 program "client" {
     binary "sd-test-client"
-    interfaces "userspace/tests/sd/client/sdhci-interfaces"
 }
 
 // The root dispatcher: Kickstart binds it once every other program and driver

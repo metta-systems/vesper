@@ -41,5 +41,8 @@
 #[cfg(target_os = "vesper")]
 mod component;
 
+// The imports this component records in its ELF (`interfaces/imports.if`).
+include!(concat!(env!("OUT_DIR"), "/imports.rs"));
+
 #[cfg(not(target_os = "vesper"))]
 fn main() {}

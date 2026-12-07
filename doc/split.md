@@ -41,6 +41,23 @@ port exists). Work on the physical split starts after the boundaries hold inside
    assembly and packing tool and the component metadata format belong to it too. It
    starts as a `build/` directory in this repo, before the other steps.
 
+2026-12-07:
+
+9. **A component describes its interfaces in its ELF.**
+   - The description is postcard behind a header of a magic value and a format version; a reader
+     refuses a version it does not know. postcard itself has no versioning.
+   - The Meddle-generated `<interface>_export!` macro records each exported interface's name and
+     type code beside the `.exports` records. A component build script runs Meddle on its
+     `imports.if` and records the imports.
+   - The format crate starts in this tree as `build/metadata`, the start of `vesper-build`'s
+     metadata format.
+   - Whether a component uses FP/SIMD follows from its target record (`neon` among its features)
+     and fp-scan; the Justfile's `fp_components` list goes.
+   - No SDK version is recorded until there is an SDK repo to version.
+   - First slice: the ELF becomes the source of exports and imports, the `interfaces` and
+     `exports` lines leave `.compdl`, and image-build still generates the statics from it. The
+     archive comes after.
+
 ## Three layers of a running system
 
 | Layer | Holds | Delivered as | Changes |
@@ -114,20 +131,22 @@ An interface private to one component's own parts can stay with it.
 
 ## Self-describing components
 
-The step everything else rests on. Today image-build reads `.if` directories and generates Rust
-that is compiled into the image.
+The step everything else rests on. Image-build reads each component's interfaces from its ELF
+(decision 9) and still generates Rust that is compiled into the image.
 
 1. **The ELF carries its description.** It already has `.exports`, `.driver_compatible`,
-   `.driver_threads`, `.entry_priority` and `.entry_cores`. Added: the interfaces it exports and
-   imports (names, type codes, providers, placement, data and channel areas), whether it uses
-   FP/SIMD, its architecture and features, the CPU and flags for display, and the SDK version it was built with.
+   `.driver_threads`, `.entry_priority` and `.entry_cores`, and now the interfaces it exports and
+   imports (names, type codes, providers, placement, data and channel areas, in
+   `.vesper_description`) and its architecture and features with the CPU and flags for display
+   (`.vesper_target`). Still to add: whether it uses FP/SIMD, and the SDK version it was built
+   with once there is an SDK repo.
 2. **An archive replaces the generated statics.** Page-aligned, so read-only segments still map in
    place. Kickstart reads it at boot.
 3. **Assembly only packs.** It picks ELFs, checks that imports match exports by type code, that
    every part has the locked SDK version and that its architecture and features are among the
    requested targets', and writes the archive. It compiles no Rust.
 
-The `interfaces` and `exports` lines then leave `.compdl`, the top-level ones included. The same
+The `interfaces` and `exports` lines have left `.compdl`, the top-level ones included. The same
 checks run in the EL0 loader, where they are a trust boundary: a package's description is
 untrusted input.
 

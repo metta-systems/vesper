@@ -34,5 +34,9 @@ libuser = { workspace = true }
 name = "display-test-probe"
 test = false
 
+[build-dependencies]
+# Records the imports in the ELF (build.rs).
+libmeddle = { workspace = true }
+
 [lints]
 workspace = true

@@ -34,6 +34,9 @@ use {
 
 libuser::entry!(main);
 
+// The imports this component records in its ELF (`interfaces/imports.if`).
+include!(concat!(env!("OUT_DIR"), "/imports.rs"));
+
 /// Keys of `display_layout_v1`: one per function.
 const LAYOUT_KEYS: usize = 7;
 

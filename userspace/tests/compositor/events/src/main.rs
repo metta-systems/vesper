@@ -39,6 +39,9 @@ use {
 
 libuser::entry!(main);
 
+// The imports this component records in its ELF (`interfaces/imports.if`).
+include!(concat!(env!("OUT_DIR"), "/imports.rs"));
+
 /// Where the windows go and their sizes.
 const A_PLACE: (i32, i32) = (312, 284);
 const A_SIZE: (u32, u32) = (400, 200);

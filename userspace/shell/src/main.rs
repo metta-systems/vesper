@@ -61,6 +61,9 @@ mod program {
 
     libuser::entry!(main);
 
+    // The imports this component records in its ELF (`interfaces/imports.if`).
+    include!(concat!(env!("OUT_DIR"), "/imports.rs"));
+
     /// Bytes one transmit packet carries: the transmit buffer is the start of
     /// the data area.
     const TRANSMIT_BYTES: usize = 256;

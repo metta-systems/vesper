@@ -133,6 +133,9 @@ mod component {
 
     libuser::entry!(main);
 
+    // The imports this component records in its ELF (`interfaces/imports.if`).
+    include!(concat!(env!("OUT_DIR"), "/imports.rs"));
+
     driver_compatible!("brcm,bcm2708-usb");
 
     // The poller Thread polls the interrupt pipes while the first Thread

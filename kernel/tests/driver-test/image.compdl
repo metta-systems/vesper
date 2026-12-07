@@ -5,7 +5,6 @@
 
 driver "probe" {
     binary "driver-probe"
-    interfaces "userspace/tests/driver/probe/interfaces"
     // Its priority checks are of one core's dispatcher: the urgent Thread must
     // wake on time beside the spinners on the same core. Unpinned, the idle cores
     // pull the spinners (SMP-36), and under `-icount` their spinning there takes

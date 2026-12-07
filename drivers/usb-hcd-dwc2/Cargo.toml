@@ -53,5 +53,9 @@ test = false
 name = "dwc2"
 required-features = ["host-tests"]
 
+[build-dependencies]
+# Records the imports in the ELF (build.rs).
+libmeddle = { workspace = true }
+
 [lints]
 workspace = true

@@ -17,7 +17,7 @@ version = { workspace = true }
 fp-scan = { workspace = true }
 goblin = { workspace = true }
 kdl = { workspace = true }
-libmeddle = { workspace = true }
+libcomponent-metadata = { workspace = true }
 minijinja = { workspace = true }
 
 [lints]

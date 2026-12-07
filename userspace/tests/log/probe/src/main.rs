@@ -24,6 +24,9 @@ use {
 
 libuser::entry!(main);
 
+// The imports this component records in its ELF (`interfaces/imports.if`).
+include!(concat!(env!("OUT_DIR"), "/imports.rs"));
+
 driver_threads!(overflow);
 
 /// Bytes of each frame the overflowing Thread pushes: well below a guard

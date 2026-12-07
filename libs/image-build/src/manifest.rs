@@ -9,19 +9,20 @@
 //!
 //! program "shell" {
 //!     binary "shell"
-//!     interfaces "userspace/shell/interfaces"
 //!     serial #true
 //! }
 //!
 //! // Several programs of one binary.
 //! binary "every-echo" {
-//!     interfaces "userspace/tests/every/interfaces"
 //!     program "echo_a"
 //!     program "echo_b" {
 //!         cores 1
 //!     }
 //! }
 //! ```
+//!
+//! A component's interfaces are in its ELF (`libcomponent-metadata`), not in
+//! the list.
 //!
 //! A path in a list is looked for in the list's own directory, then in the
 //! include directories the build script gives, in order (as `-I` of `meddler`).
@@ -101,12 +102,6 @@ pub struct Manifest {
     pub(crate) nucleus: Option<String>,
     /// The `privileged` and `cpu-start` entries
     pub(crate) pie_entries: Vec<PieEntry>,
-    /// Directories searched for the interfaces the image's components import
-    /// from an exporter the image does not bundle. Such an import stays
-    /// unlinked at boot (the component's call reports it not granted); a
-    /// component that can live without the exporter (the log server, for one)
-    /// imports it in every image this way.
-    pub(crate) interfaces: Vec<PathBuf>,
     pub(crate) drivers: Vec<DriverEntry>,
     /// The `component` and `program` entries, in order
     pub(crate) components: Vec<ManifestEntry>,
@@ -119,8 +114,8 @@ impl Manifest {
     /// `include` directories.
     ///
     /// An included list holds entries several images share (the platform's
-    /// drivers): its entries and `interfaces` come before the including
-    /// list's own, in include order. It cannot include further lists or carry
+    /// drivers): its entries come before the including list's own, in
+    /// include order. It cannot include further lists or carry
     /// `nucleus`, `privileged` or `cpu-start`. No two drivers, programs or
     /// components, nor two resources, of the merged list can share a name.
     ///
@@ -160,7 +155,6 @@ impl Manifest {
     fn append(&mut self, list: List<'_>, document: &KdlDocument) {
         for node in document.nodes() {
             match node.name().value() {
-                "interfaces" => self.interfaces.extend(list.locate_all(node)),
                 "nucleus" => self.nucleus = Some(binary(node)),
                 key @ ("privileged" | "cpu-start") => self.pie_entries.push(PieEntry {
                     key: key.to_string(),
@@ -168,7 +162,7 @@ impl Manifest {
                     binary: binary(node),
                 }),
                 "driver" => {
-                    let entry = component_entry(list, node, binary(node), node);
+                    let entry = component_entry(list, node, binary(node));
                     self.drivers.push(DriverEntry {
                         settings: settings_of(list, "driver", &entry.name, node),
                         component: ManifestEntry {
@@ -179,11 +173,11 @@ impl Manifest {
                 }
                 "component" => {
                     self.components
-                        .push(component_entry(list, node, binary(node), node));
+                        .push(component_entry(list, node, binary(node)));
                 }
                 "program" => {
                     self.components
-                        .push(program_entry(list, node, binary(node), node));
+                        .push(program_entry(list, node, binary(node)));
                 }
                 "binary" => {
                     let programs = node.children().map_or(&[][..], KdlDocument::nodes);
@@ -192,7 +186,7 @@ impl Manifest {
                         .filter(|child| child.name().value() == "program")
                     {
                         self.components
-                            .push(program_entry(list, program, argument(node), node));
+                            .push(program_entry(list, program, argument(node)));
                     }
                 }
                 "resource" => {
@@ -313,21 +307,13 @@ fn switch(node: &KdlNode, key: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// The entry `node` of `list`, running `binary`, whose interfaces
-/// `binary_node` declares: the entry itself, or the `binary` node it is in.
-fn component_entry(
-    list: List<'_>,
-    node: &KdlNode,
-    binary: String,
-    binary_node: &KdlNode,
-) -> ManifestEntry {
+/// The entry `node` of `list`, running `binary`.
+fn component_entry(list: List<'_>, node: &KdlNode, binary: String) -> ManifestEntry {
     ManifestEntry {
         name: identifier(list, node),
         binary,
         active: switch(node, "active"),
         entry: text(node, "entry"),
-        interfaces: text(binary_node, "interfaces").map(|relative| list.locate(&relative)),
-        exports: setting(binary_node, "exports").map_or_default(|exports| list.locate_all(exports)),
         program: None,
         resources: setting(node, "resources").map_or_default(strings),
         expects_fp_trap: switch(node, "expects-fp-trap"),
@@ -335,13 +321,8 @@ fn component_entry(
 }
 
 /// [`component_entry`] for a program.
-fn program_entry(
-    list: List<'_>,
-    node: &KdlNode,
-    binary: String,
-    binary_node: &KdlNode,
-) -> ManifestEntry {
-    let entry = component_entry(list, node, binary, binary_node);
+fn program_entry(list: List<'_>, node: &KdlNode, binary: String) -> ManifestEntry {
+    let entry = component_entry(list, node, binary);
     ManifestEntry {
         active: true,
         program: Some(settings_of(list, "program", &entry.name, node)),
@@ -433,17 +414,9 @@ mod tests {
         directory
     }
 
-    /// The manifest of one list holding `contents`, which may name the directories
-    /// `one/interfaces` and `two/interfaces`.
+    /// The manifest of one list holding `contents`.
     fn manifest(test: &str, contents: &str) -> Manifest {
-        let directory = lists(
-            test,
-            &[
-                ("image.compdl", contents),
-                ("one/interfaces/one_v1.if", ""),
-                ("two/interfaces/two_v1.if", ""),
-            ],
-        );
+        let directory = lists(test, &[("image.compdl", contents)]);
         Manifest::read(&directory.join("image.compdl"), &[])
     }
 
@@ -504,16 +477,12 @@ mod tests {
     }
 
     const FRAGMENT: &str = r#"
-        interfaces "log/interfaces"
-
         driver "uart" {
             binary "uart-pl011"
         }
 
         driver "xhci" {
             binary "usb-hcd-xhci"
-            interfaces "xhci/interfaces"
-            exports "shared/interfaces" "log/interfaces"
         }
 
         component "dispatcher" {
@@ -523,39 +492,25 @@ mod tests {
         resource "font" file="font.bin"
     "#;
 
-    /// The directories [`FRAGMENT`] names.
-    const FRAGMENT_FILES: [(&str, &str); 3] = [
-        ("base/log/interfaces/log_v1.if", ""),
-        ("base/shared/interfaces/shared_v1.if", ""),
-        ("drivers/xhci/interfaces/xhci_v1.if", ""),
-    ];
-
     /// Read `image.compdl` of `directory`, a list that includes one with
-    /// [`FRAGMENT`], with the include directories of [`FRAGMENT_FILES`].
+    /// [`FRAGMENT`] from its `base` include directory.
     fn read_including(directory: &Path) -> Manifest {
-        Manifest::read(
-            &directory.join("image.compdl"),
-            &[directory.join("base"), directory.join("drivers")],
-        )
+        Manifest::read(&directory.join("image.compdl"), &[directory.join("base")])
     }
 
     #[test]
     fn included_entries_come_first_and_paths_are_searched_for() {
-        let mut files = FRAGMENT_FILES.to_vec();
-        files.extend([
+        let files = [
             ("base/platform/platform.compdl", FRAGMENT),
             ("base/platform/font.bin", "the fragment's"),
             (
                 "base/font.bin",
                 "a base's: the fragment's own directory is first",
             ),
-            ("own/interfaces/own_v1.if", ""),
-            ("audio/interfaces/audio_v1.if", ""),
             (
                 "image.compdl",
                 r#"
                     include "platform/platform.compdl"
-                    interfaces "own/interfaces"
 
                     nucleus {
                         binary "nucleus"
@@ -563,7 +518,6 @@ mod tests {
 
                     driver "audio" {
                         binary "audio-pwm"
-                        interfaces "audio/interfaces"
                     }
 
                     component "wood" {
@@ -573,7 +527,7 @@ mod tests {
                     resource "wad" file="not/made/yet.wad"
                     "#,
             ),
-        ]);
+        ];
         let directory = lists("merge", &files);
         let base = directory.join("base");
         let manifest = read_including(&directory);
@@ -583,20 +537,6 @@ mod tests {
         assert_eq!(component_names(&manifest), ["dispatcher", "wood"]);
 
         // Each path is found in the list's own directory or a base.
-        let xhci = &manifest.drivers[1].component;
-        assert_eq!(
-            xhci.interfaces,
-            Some(directory.join("drivers/xhci/interfaces"))
-        );
-        assert_eq!(
-            xhci.exports,
-            [base.join("shared/interfaces"), base.join("log/interfaces")]
-        );
-        assert_eq!(
-            manifest.drivers[2].component.interfaces,
-            Some(directory.join("audio/interfaces"))
-        );
-        assert!(manifest.drivers[2].component.exports.is_empty());
         let files: Vec<_> = manifest
             .resources
             .iter()
@@ -609,25 +549,18 @@ mod tests {
                 ("wad", PathBuf::from("not/made/yet.wad")),
             ]
         );
-        assert_eq!(
-            manifest.interfaces,
-            [
-                base.join("log/interfaces"),
-                directory.join("own/interfaces")
-            ]
-        );
     }
 
     #[test]
-    #[should_panic(expected = "`none/interfaces` is in none of")]
-    fn interfaces_must_exist() {
-        manifest("missing", r#"interfaces "none/interfaces""#);
+    #[should_panic(expected = "`none.compdl` is in none of")]
+    fn included_lists_must_exist() {
+        manifest("missing", r#"include "none.compdl""#);
     }
 
     #[test]
     #[should_panic(expected = "without `..`")]
     fn paths_do_not_climb() {
-        manifest("climb", r#"interfaces "one/../one/interfaces""#);
+        manifest("climb", r#"include "one/../image.compdl""#);
     }
 
     #[test]
@@ -643,8 +576,6 @@ mod tests {
             r#"
             program "before" { binary "first" }
             binary "echo" {
-                interfaces "one/interfaces"
-                exports "two/interfaces"
                 program "echo_a"
                 program "echo_b" { cores 1 3; serial #true }
             }
@@ -657,13 +588,9 @@ mod tests {
             program "before" { binary "first" }
             program "echo_a" {
                 binary "echo"
-                interfaces "one/interfaces"
-                exports "two/interfaces"
             }
             program "echo_b" {
                 binary "echo"
-                interfaces "one/interfaces"
-                exports "two/interfaces"
                 cores 1 3
                 serial #true
             }
@@ -702,8 +629,10 @@ mod tests {
             r#"resource "a""#,
             // A binary's programs do not name one, and there is at least one.
             r#"binary "a" { program "b" { binary "c" } }"#,
-            r#"binary "a" { interfaces "i" }"#,
-            r#"binary "a" { program "b" { interfaces "i" } }"#,
+            r#"binary "a""#,
+            // Interfaces are in the component's ELF.
+            r#"program "a" { binary "a"; interfaces "i" }"#,
+            r#"interfaces "i""#,
             r#"tape "a""#,
         ] {
             let document = KdlDocument::parse_v2(text).unwrap();
@@ -732,14 +661,13 @@ mod tests {
     #[test]
     #[should_panic(expected = "`uart` is named twice")]
     fn a_name_both_included_and_own_fails() {
-        let mut files = FRAGMENT_FILES.to_vec();
-        files.extend([
+        let files = [
             ("platform.compdl", FRAGMENT),
             (
                 "image.compdl",
                 r#"include "platform.compdl"; component "uart" { binary "shell" }"#,
             ),
-        ]);
+        ];
         read_including(&lists("duplicate", &files));
     }
 

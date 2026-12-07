@@ -31,6 +31,9 @@ use {
 
 libuser::entry!(main);
 
+// The imports this component records in its ELF (`interfaces/imports.if`).
+include!(concat!(env!("OUT_DIR"), "/imports.rs"));
+
 /// The revision codes QEMU's firmware reports for the boards it emulates, the
 /// raspi3b and the raspi4b: the same image runs on both.
 const QEMU_BOARD_REVISIONS: [u32; 2] = [0x00a0_2082, 0x00b0_3115];

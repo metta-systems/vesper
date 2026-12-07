@@ -1,0 +1,21 @@
+[package]
+name = "vesper-component-metadata"
+
+description = "The description a Vesper component carries in its ELF: its exported interfaces and its imports, as postcard behind a magic and format-version header. Written by Meddle and component build scripts, read by image-build and, later, the EL0 loader."
+
+authors = { workspace = true }
+categories = { workspace = true }
+documentation = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+publish = { workspace = true }
+readme = { workspace = true }
+repository = { workspace = true }
+version = { workspace = true }
+
+[dependencies]
+postcard = { workspace = true }
+serde = { workspace = true }
+
+[lints]
+workspace = true

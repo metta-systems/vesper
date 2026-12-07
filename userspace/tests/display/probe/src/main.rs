@@ -29,6 +29,9 @@ use {
 
 libuser::entry!(main);
 
+// The imports this component records in its ELF (`interfaces/imports.if`).
+include!(concat!(env!("OUT_DIR"), "/imports.rs"));
+
 /// The `display_v1` exception `result` raised, if it raised one.
 fn raised<T>(result: Result<T, Error>) -> Option<Exception> {
     match result.err()? {

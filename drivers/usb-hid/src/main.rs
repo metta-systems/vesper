@@ -97,6 +97,9 @@ mod component {
 
     libuser::entry!(main);
 
+    // The imports this component records in its ELF (`interfaces/imports.if`).
+    include!(concat!(env!("OUT_DIR"), "/imports.rs"));
+
     entry_priority!(Priority::INPUT);
 
     /// Milliseconds between two looks for devices to claim and for devices that

@@ -24,13 +24,6 @@ document {
             min 1
         }
     }
-    node interfaces description="Directories of the interfaces imported from exporters the image does not bundle" {
-        max 1
-        value {
-            type string
-            min 1
-        }
-    }
     node nucleus description="The kernel image" {
         max 1
         children {
@@ -53,8 +46,6 @@ document {
         value ref="[id=\"text\"]"
         children {
             node ref="[id=\"binary\"]"
-            node ref="[id=\"interfaces\"]"
-            node ref="[id=\"exports\"]"
             node ref="[id=\"budget-ns\"]"
             node ref="[id=\"memory\"]"
             node ref="[id=\"cores\"]"
@@ -70,8 +61,6 @@ document {
         value ref="[id=\"text\"]"
         children {
             node ref="[id=\"binary\"]"
-            node ref="[id=\"interfaces\"]"
-            node ref="[id=\"exports\"]"
             node ref="[id=\"entry\"]"
             node ref="[id=\"resources\"]"
             node ref="[id=\"expects-fp-trap\"]"
@@ -86,11 +75,9 @@ document {
             node ref="[id=\"dispatcher\"]"
         }
     }
-    node binary description="A binary several programs run; its interfaces are theirs" {
+    node binary description="A binary several programs run" {
         value ref="[id=\"text\"]"
         children {
-            node ref="[id=\"interfaces\"]"
-            node ref="[id=\"exports\"]"
             node program description="One instance of the binary" {
                 min 1
                 value ref="[id=\"text\"]"
@@ -115,8 +102,6 @@ document {
         value ref="[id=\"text\"]"
         children {
             node ref="[id=\"binary\"]"
-            node ref="[id=\"interfaces\"]"
-            node ref="[id=\"exports\"]"
             node ref="[id=\"entry\"]"
             node ref="[id=\"resources\"]"
             node ref="[id=\"expects-fp-trap\"]"
@@ -149,17 +134,6 @@ document {
             min 1
             max 1
             value ref="[id=\"text\"]"
-        }
-        node interfaces id=interfaces description="The component's own interface directory: its imports.if, and interfaces only it exports" {
-            max 1
-            value ref="[id=\"text\"]"
-        }
-        node exports id=exports description="Directories of the shared interfaces it exports (interfaces/<name>)" {
-            max 1
-            value {
-                type string
-                min 1
-            }
         }
         node entry id=entry description="The entry symbol (default `_start`)" {
             max 1

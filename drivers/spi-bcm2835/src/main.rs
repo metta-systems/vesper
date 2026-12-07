@@ -47,6 +47,9 @@ mod component {
 
     libuser::entry!(main);
 
+    // The imports this component records in its ELF (`interfaces/imports.if`).
+    include!(concat!(env!("OUT_DIR"), "/imports.rs"));
+
     driver_compatible!("brcm,bcm2835-spi");
 
     /// Most chip selects the component drives (`cs-gpios` entries).

@@ -8,7 +8,6 @@ driver "uart" {
 
 program "log_server" {
     binary "log-server"
-    exports "interfaces/log"
     serial #true
 }
 
@@ -16,8 +15,6 @@ program "log_server" {
 // clock.
 driver "mailbox" {
     binary "mailbox"
-    interfaces "drivers/mailbox/interfaces"
-    exports "interfaces/mailbox"
 }
 
 // The SD card controller (EMMC2 on the Raspberry Pi 4, the SD controller on
@@ -25,8 +22,6 @@ driver "mailbox" {
 // nothing to the card.
 driver "sd" {
     binary "sdhci"
-    interfaces "drivers/sdhci/interfaces"
-    exports "interfaces/block"
     memory 131072
 }
 
@@ -35,8 +30,6 @@ driver "sd" {
 // and whether an MSI raised in software arrives; then it serves pci_v1.
 driver "pcie" {
     binary "pcie-brcmstb"
-    interfaces "drivers/pcie-brcmstb/interfaces"
-    exports "interfaces/pci"
     pci-host #true
 }
 
@@ -47,8 +40,6 @@ driver "pcie" {
 // the node `pci@1,0/usb@1,0`, the one the Pi 4 firmware ships `pci@0,0/usb@0,0`.
 driver "xhci" {
     binary "usb-hcd-xhci"
-    interfaces "drivers/usb-hcd-xhci/interfaces"
-    exports "interfaces/usb_hcd"
     nodes "/scb/pcie@7d500000/pci@1,0/usb@1,0" "/scb/pcie@7d500000/pci@0,0/usb@0,0"
     // The rings, the context page, the control transfers' data page and up to 31
     // scratchpad buffers, and three pages for each device it addresses (up to 8):
@@ -63,22 +54,17 @@ driver "xhci" {
 // at. Elsewhere it links no controller and says so.
 program "usb_core" {
     binary "usb-core"
-    interfaces "drivers/usb/interfaces"
-    exports "interfaces/usb"
 }
 
 // The USB HID driver on the same controller: it claims a boot keyboard or
 // mouse behind the hub and reads its reports through an interrupt pipe.
 program "usb_hid" {
     binary "usb-hid"
-    interfaces "drivers/usb-hid/interfaces"
-    exports "interfaces/input"
 }
 
 // Its consumer: it logs each device usb-hid serves and every key and motion.
 program "input_trace" {
     binary "input-trace"
-    interfaces "userspace/tests/input/trace/interfaces"
 }
 
 // log-test's probe, loaded on the boards only and only with
@@ -88,7 +74,6 @@ program "input_trace" {
 // `debug_kernel` kernel as well as through the log server.
 program "log_probe" {
     binary "log-probe"
-    interfaces "userspace/tests/log/probe/interfaces"
 }
 
 // The Raspberry Pi 5's RP1 behind the root port, by its node (it has no
@@ -96,7 +81,6 @@ program "log_probe" {
 // BARs and first register, and checks that it has no MSI (RP1 has MSI-X only).
 driver "pci_probe" {
     binary "pci-probe"
-    interfaces "userspace/tests/pci/probe/interfaces"
     nodes "/axi/pcie@1000120000/rp1"
 }
 

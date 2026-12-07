@@ -27,6 +27,9 @@ use {
 
 libuser::entry!(main);
 
+// The imports this component records in its ELF (`interfaces/imports.if`).
+include!(concat!(env!("OUT_DIR"), "/imports.rs"));
+
 driver_threads!(background);
 
 /// Blocks of the card image `just _test-sd` attaches: 4 MiB.

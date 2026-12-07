@@ -147,6 +147,9 @@ mod component {
 
     libuser::entry!(main);
 
+    // The imports this component records in its ELF (`interfaces/imports.if`).
+    include!(concat!(env!("OUT_DIR"), "/imports.rs"));
+
     /// Bytes of a page, of the controller's (`PAGESIZE` must offer 4 KiB) and
     /// of the driver's.
     const PAGE: u64 = 4096;

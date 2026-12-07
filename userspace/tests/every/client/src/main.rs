@@ -26,6 +26,9 @@ use {
 
 libuser::entry!(main);
 
+// The imports this component records in its ELF (`interfaces/imports.if`).
+include!(concat!(env!("OUT_DIR"), "/imports.rs"));
+
 entry_cores!(CoreSet::of(&[3]));
 
 fn main(init_va: u64) -> ! {

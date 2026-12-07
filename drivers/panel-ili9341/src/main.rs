@@ -74,6 +74,9 @@ mod component {
 
     libuser::entry!(main);
 
+    // The imports this component records in its ELF (`interfaces/imports.if`).
+    include!(concat!(env!("OUT_DIR"), "/imports.rs"));
+
     driver_compatible!("ilitek,ili9341", "ili9341");
 
     /// The device tree index (`libdevicetree`).

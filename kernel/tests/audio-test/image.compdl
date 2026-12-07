@@ -9,32 +9,23 @@
 // on the UART. The test client is a program that streams to it through
 // audio_v1.
 
-// The audio driver imports the log server's log_v1, which this image does not
-// bundle: the import stays unlinked.
-interfaces "interfaces/log"
-
 // The gpio component, through which the audio driver routes the jack's pins.
 driver "gpio" {
     binary "gpio-bcm2835"
-    exports "interfaces/gpio"
 }
 
 driver "cprman" {
     binary "cprman-bcm2835"
-    exports "interfaces/clock"
 }
 
 // The DMA controller component, loaded for the `brcm,bcm2835-dma` node: the
 // audio driver claims its channels through dma_v1.
 driver "dma" {
     binary "dma-bcm2835"
-    exports "interfaces/dma"
 }
 
 driver "audio" {
     binary "audio-pwm-bcm2835"
-    interfaces "drivers/audio-pwm-bcm2835/interfaces"
-    exports "interfaces/audio"
     serial #true
 }
 
@@ -47,7 +38,6 @@ driver "uart" {
 // tone on the board, the capture test under QEMU.
 program "client" {
     binary "audio-test-client"
-    interfaces "userspace/tests/audio/tone/interfaces"
 }
 
 // The root dispatcher: Kickstart binds it once every other program and driver

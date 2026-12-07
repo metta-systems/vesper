@@ -12,26 +12,20 @@ driver "uart" {
 
 program "log_server" {
     binary "log-server"
-    exports "interfaces/log"
     serial #true
 }
 
 driver "mailbox" {
     binary "mailbox"
-    interfaces "drivers/mailbox/interfaces"
-    exports "interfaces/mailbox"
 }
 
 driver "fb" {
     binary "fb"
-    interfaces "drivers/fb/interfaces"
-    exports "interfaces/fb" "interfaces/display"
     video-memory #true
 }
 
 program "probe" {
     binary "display-test-probe"
-    interfaces "userspace/tests/display/probe/interfaces"
 }
 
 // The root dispatcher: Kickstart binds it once every other program and driver

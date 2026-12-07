@@ -67,12 +67,9 @@ question to the maintainer.
 2026-10-28. An explicit import in the component's
   `imports.if`: `uses log_v1 via component log_server { flush }`. An image without the
   log server leaves the import unlinked and the component falls back as before
-  (semihosting, the serial channel or the backlog). **Needs review (image-build
-  extension):** an image must find the interface file of every import, so images that
-  bundle a client but not the log server list the log server's interface directory in
-  a top-level manifest entry, `interfaces "interfaces/log"`
-  (`libs/image-build`, `Manifest::interfaces`): kernel/kickstart,
-  compositor-test, window-events-test and audio-test. Not chosen: a Kickstart default
+  (semihosting, the serial channel or the backlog). The import is recorded in the
+  component's ELF when it is built (`doc/split.md`, decision 9), so an image that
+  does not bundle the log server needs nothing for it. Not chosen: a Kickstart default
   log channel for every component; a manifest flag (`log #true`) replacing
   `serial #true`.
 ### LOGGING-5: clients identify themselves by a prefix in the text
@@ -498,7 +495,6 @@ probe whose second Thread overflows its stack and whose first Thread panics).
 - **Kickstart/Meddle:** no client-to-exporter signal in `channel` wiring (worked
   around with `flush`); `MAX_AREAS` = 8; exporters do not learn clients' names;
   `serial #true` should be checked to name exactly one component.
-- **image-build:** the top-level `interfaces` key (LOGGING-4) was added for unlinked imports.
 - **Out of scope:** the nucleus and Kickstart print nothing on the board's UART; a
   kernel panic on the board is silent.
 

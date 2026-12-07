@@ -80,6 +80,9 @@ mod component {
 
     libuser::entry!(main);
 
+    // The imports this component records in its ELF (`interfaces/imports.if`).
+    include!(concat!(env!("OUT_DIR"), "/imports.rs"));
+
     /// Buffers posted on the controller's report channel for the hubs' Status
     /// Change bitmaps, and the bytes of each.
     const REPORT_BUFFERS: u64 = 4;

@@ -539,10 +539,9 @@ local interface display_layout_v1
 
 ## Kickstart and Meddle
 
-- Image-build: a manifest entry's `exports "dir" ...` names
-  the directories of shared interfaces the component exports. Every output
-  exports `display_v1`, which lives in `interfaces/display`. Those directories are
-  also searched for imports.
+- Image-build: a component records in its ELF the interfaces it exports (its
+  `<interface>_export!` macros) and its imports. Every output exports
+  `display_v1`, which lives in `interfaces/display`.
 - Image-build: a `layout #true` manifest field (above).
 - Meddle and Kickstart: `via every` (MULTI-DISPLAY-11).
   - The syntax is `uses X via every max N { ... }`, with `every` and `max`

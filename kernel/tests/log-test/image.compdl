@@ -8,14 +8,12 @@ driver "uart" {
 
 program "log_server" {
     binary "log-server"
-    exports "interfaces/log"
     serial #true
 }
 
 // Imports log_v1; links liblog_client, so its image exports the fault handler.
 program "log_probe" {
     binary "log-probe"
-    interfaces "userspace/tests/log/probe/interfaces"
 }
 
 // The root dispatcher: Kickstart binds it once every other program and driver

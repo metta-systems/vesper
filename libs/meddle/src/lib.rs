@@ -501,6 +501,62 @@ pub fn summarize_imports(
         .collect()
 }
 
+/// The imports record (`libcomponent-metadata`) of the imports file `path`,
+/// whose interfaces are found in `interface_directories`.
+///
+/// # Errors
+///
+/// As [`summarize_imports`].
+pub fn describe_imports(
+    path: impl AsRef<Path>,
+    interface_directories: &[PathBuf],
+) -> Result<Vec<u8>, Failure> {
+    use libcomponent_metadata as metadata;
+    let imports = summarize_imports(path, interface_directories)?
+        .into_iter()
+        .map(|summary| metadata::Import {
+            interface: summary.interface.name.clone(),
+            type_code: summary.interface.type_code,
+            providers: summary
+                .providers
+                .iter()
+                .map(|provider| match provider {
+                    ProviderSummary::Device(links) => metadata::Provider::Device(
+                        links
+                            .iter()
+                            .map(|link| match link {
+                                LinkSummary::Property(name) => {
+                                    metadata::Link::Property(name.clone())
+                                }
+                                LinkSummary::Compatible(name) => {
+                                    metadata::Link::Compatible(name.clone())
+                                }
+                                LinkSummary::Parent => metadata::Link::Parent,
+                            })
+                            .collect(),
+                    ),
+                    ProviderSummary::Component(name) => metadata::Provider::Component(name.clone()),
+                    ProviderSummary::Every(max) => metadata::Provider::Every(*max),
+                })
+                .collect(),
+            data_bytes: summary.interface.data_bytes,
+            placement_slots: summary.interface.placement_slots,
+            channel_pages: summary.interface.channel_pages,
+            pin_badged: summary.interface.pin_badged,
+            functions: summary
+                .functions
+                .iter()
+                .map(|&index| metadata::ImportedFunction {
+                    index: u64::try_from(index).unwrap_or(u64::MAX),
+                    lends: summary.interface.lends.get(index).copied().unwrap_or(false),
+                    export: summary.interface.export_name(index).unwrap_or_default(),
+                })
+                .collect(),
+        })
+        .collect();
+    Ok(metadata::encode(&metadata::Description::Imports(imports)))
+}
+
 /// The interface files of a component's interface directory: every `.if`
 /// file except [`IMPORTS_FILE`], sorted by name.
 pub fn interface_files(directory: impl AsRef<Path>) -> Vec<PathBuf> {

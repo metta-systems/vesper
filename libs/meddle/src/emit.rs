@@ -519,6 +519,20 @@ impl Emitter<'_, '_> {
             .collect();
         let entries_function = ident(&format!("{}_entries", interface.name.text));
         let function_count = Literal::usize_unsuffixed(entry_names.len());
+        // The exported interface's description record, encoded here on the host.
+        let record = libcomponent_metadata::encode(&libcomponent_metadata::Description::Export(
+            libcomponent_metadata::ExportedInterface {
+                name: interface.name.text.clone(),
+                type_code: self.checked.type_code(),
+            },
+        ));
+        let record_length = Literal::usize_unsuffixed(record.len());
+        let record_bytes = Literal::byte_string(&record);
+        let record_static = ident(&format!(
+            "__VESPER_EXPORTED_{}",
+            interface.name.text.to_uppercase()
+        ));
+        let section = libcomponent_metadata::DESCRIPTION_SECTION;
         let entries_doc = format!(
             " The entry addresses of the functions of `{}` this component exports, in \
              declaration order: what an exporter creates the interface's Invocation keys from.",
@@ -530,6 +544,11 @@ impl Emitter<'_, '_> {
             macro_rules! #macro_name {
                 ($implementation:ty) => {
                     #( #entries )*
+
+                    // The component's description of this exported interface.
+                    #[cfg_attr(target_os = "vesper", unsafe(link_section = #section))]
+                    #[used]
+                    static #record_static: [u8; #record_length] = *#record_bytes;
 
                     #[doc = #entries_doc]
                     #[allow(dead_code)]

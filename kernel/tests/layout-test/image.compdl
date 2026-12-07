@@ -3,33 +3,21 @@
 // layout client twice: as `arranger`, which may arrange the outputs
 // (`layout #true`), and as `reader`, which may only read them.
 
-// The compositor, fb and the clients import interfaces of components this image
-// does not bundle (the log server's log_v1, the USB HID component's input_v1):
-// those imports stay unlinked.
-interfaces "interfaces/log" "interfaces/input"
-
 driver "mailbox" {
     binary "mailbox"
-    interfaces "drivers/mailbox/interfaces"
-    exports "interfaces/mailbox"
 }
 
 driver "fb" {
     binary "fb"
-    interfaces "drivers/fb/interfaces"
-    exports "interfaces/fb" "interfaces/display"
     video-memory #true
 }
 
 program "compositor" {
     binary "compositor"
-    interfaces "userspace/gui/compositor/interfaces"
-    exports "interfaces/compositor"
     memory 33554432
 }
 
 binary "layout-client" {
-    interfaces "userspace/tests/layout/client/interfaces"
     program "arranger" {
         layout #true
     }

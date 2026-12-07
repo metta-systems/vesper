@@ -33,6 +33,9 @@ use {
 
 libuser::entry!(main);
 
+// The imports this component records in its ELF (`interfaces/imports.if`).
+include!(concat!(env!("OUT_DIR"), "/imports.rs"));
+
 /// How long each step stays on the panel.
 const PAUSE_NS: u64 = 2_000_000_000;
 

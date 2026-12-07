@@ -6,31 +6,20 @@
 // mailbox link, and power_v1 and fb_v1 through the nodes found by their
 // compatible strings, all starting from a `compatible` step.
 
-// The fb component imports the log server's log_v1, which this image does not
-// bundle: the import stays unlinked and its trace goes to semihosting.
-interfaces "interfaces/log"
-
 driver "mailbox" {
     binary "mailbox"
-    interfaces "drivers/mailbox/interfaces"
-    exports "interfaces/mailbox"
 }
 
 program "client" {
     binary "mailbox-test-client"
-    interfaces "userspace/tests/mailbox/client/interfaces"
 }
 
 driver "power" {
     binary "power"
-    interfaces "drivers/power/interfaces"
-    exports "interfaces/power"
 }
 
 driver "fb" {
     binary "fb"
-    interfaces "drivers/fb/interfaces"
-    exports "interfaces/fb"
     video-memory #true
 }
 

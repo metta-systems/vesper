@@ -33,6 +33,9 @@ use {
 
 libuser::entry!(main);
 
+// The imports this component records in its ELF (`interfaces/imports.if`).
+include!(concat!(env!("OUT_DIR"), "/imports.rs"));
+
 /// Frames of one buffer: one period of the driver's ring.
 const BUFFER_FRAMES: u64 = 512;
 /// Bytes of one buffer.

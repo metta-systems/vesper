@@ -91,6 +91,9 @@ mod component {
 
     libuser::entry!(main);
 
+    // The imports this component records in its ELF (`interfaces/imports.if`).
+    include!(concat!(env!("OUT_DIR"), "/imports.rs"));
+
     #[cfg(feature = "qemu")]
     driver_compatible!(
         "brcm,bcm2711-emmc2",

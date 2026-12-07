@@ -5,7 +5,6 @@
 // puts them, and the client on the core its binary declares (core 3).
 
 binary "every-echo" {
-    interfaces "userspace/tests/every/interfaces"
     program "echo_a"
     program "echo_b" {
         cores 1
@@ -17,7 +16,6 @@ binary "every-echo" {
 
 program "client" {
     binary "every-client"
-    interfaces "userspace/tests/every/client/interfaces"
 }
 
 // The root dispatcher: Kickstart binds it once every other program and driver

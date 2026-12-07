@@ -29,6 +29,9 @@ use {
 
 libuser::entry!(main);
 
+// The imports this component records in its ELF (`interfaces/imports.if`).
+include!(concat!(env!("OUT_DIR"), "/imports.rs"));
+
 /// Empty buffers kept posted.
 const BUFFERS: u64 = 4;
 /// Bytes of each: the data page split in four.

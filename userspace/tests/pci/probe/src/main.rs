@@ -26,6 +26,9 @@ use {
 
 libuser::entry!(main);
 
+// The imports this component records in its ELF (`interfaces/imports.if`).
+include!(concat!(env!("OUT_DIR"), "/imports.rs"));
+
 /// Size and guard of the table the BAR Frames go into.
 const FRAME_TABLE_BITS: u8 = 6;
 const FRAME_TABLE_GUARD: u32 = 0x0_BA25;

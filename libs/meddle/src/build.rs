@@ -52,6 +52,69 @@ pub fn client_crate(interface_file: impl AsRef<Path>, interface_crate: &str, inc
     rerun_for_includes(&include);
 }
 
+/// Record a component's imports, from `imports_file` (relative to the crate's
+/// manifest directory), as its description record (`libcomponent-metadata`):
+/// write `OUT_DIR/imports.rs`, a static in the description section, which
+/// the component includes at its crate root:
+///
+/// ```ignore
+/// include!(concat!(env!("OUT_DIR"), "/imports.rs"));
+/// ```
+///
+/// The imported interfaces are looked up in each directory of `include`
+/// (relative to the manifest directory) and in its subdirectories, so the
+/// shared `interfaces` tree is named once.
+///
+/// # Panics
+/// On errors in the imports file or an interface it names, with the rendered
+/// diagnostics, which fails the build.
+pub fn component_imports(imports_file: impl AsRef<Path>, include: &[&str]) {
+    component_imports_as(imports_file, include, "imports.rs");
+}
+
+/// [`component_imports`] into `OUT_DIR/<output>`, for a crate with several
+/// binaries that import differently.
+///
+/// # Panics
+/// As [`component_imports`].
+pub fn component_imports_as(imports_file: impl AsRef<Path>, include: &[&str], output: &str) {
+    let path = manifest_relative(imports_file.as_ref());
+    println!("cargo::rerun-if-changed={}", path.display());
+    let mut directories = Vec::new();
+    for directory in include_directories(include) {
+        let mut subdirectories: Vec<PathBuf> = fs::read_dir(&directory)
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .filter(|entry| entry.is_dir())
+            .collect();
+        subdirectories.sort();
+        directories.push(directory);
+        directories.extend(subdirectories);
+    }
+    rerun_for_includes(&directories);
+    let record = match crate::describe_imports(&path, &directories) {
+        Ok(record) => record,
+        Err(failure) => panic!("\n{}", failure.render(false)),
+    };
+    let source = format!(
+        "// The component's imports, recorded by `libmeddle::build::component_imports`.\n\
+         #[cfg_attr(target_os = \"vesper\", unsafe(link_section = \"{}\"))]\n\
+         #[used]\n\
+         static VESPER_IMPORTS: [u8; {}] = {:?};\n",
+        libcomponent_metadata::DESCRIPTION_SECTION,
+        record.len(),
+        record
+    );
+    let Some(out_directory) = env::var_os("OUT_DIR").map(PathBuf::from) else {
+        panic!("OUT_DIR is not set: call this from a build script");
+    };
+    let output = out_directory.join(output);
+    if let Err(error) = fs::write(&output, source) {
+        panic!("cannot write {}: {error}", output.display());
+    }
+}
+
 fn include_directories(include: &[&str]) -> Vec<PathBuf> {
     include
         .iter()

@@ -41,6 +41,9 @@ use {
 
 libuser::entry!(main);
 
+// The imports this component records in its ELF (`interfaces/imports.if`).
+include!(concat!(env!("OUT_DIR"), "/imports.rs"));
+
 /// Address the controller gives the root device, the first it addresses.
 const ROOT_ADDRESS: u8 = 1;
 /// Hub device class code (USB 2.0 §11.23).

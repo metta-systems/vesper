@@ -30,6 +30,9 @@ mod program {
 
     libuser::entry!(main);
 
+    // The imports this component records in its ELF (`demo-interfaces/imports.if`).
+    include!(concat!(env!("OUT_DIR"), "/demo-imports.rs"));
+
     /// Milliseconds between two tries while the compositor cannot make the
     /// window yet.
     const RETRY_MS: u64 = 200;

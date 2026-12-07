@@ -51,5 +51,9 @@ name = "fb"
 path = "src/main.rs"
 test = false
 
+[build-dependencies]
+# Records the imports in the ELF (build.rs).
+libmeddle = { workspace = true }
+
 [lints]
 workspace = true

@@ -50,6 +50,9 @@ use {
 
 user::entry!(main);
 
+// The imports this component records in its ELF (`interfaces/imports.if`).
+include!(concat!(env!("OUT_DIR"), "/imports.rs"));
+
 // The first Thread routes the input: it blocks between producer frames and
 // does little for each, so it runs ahead of the CPU-bound programs. Drawing is
 // the frame Thread's and the presenters', which stay normal.

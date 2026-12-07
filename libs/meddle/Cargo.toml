@@ -17,6 +17,8 @@ publish = false
 [dependencies]
 ariadne = { workspace = true }
 chumsky = { workspace = true }
+# The description records the export macro and `describe_imports` write.
+libcomponent-metadata = { workspace = true }
 logos = { workspace = true }
 prettyplease = { workspace = true }
 proc-macro2 = { workspace = true }

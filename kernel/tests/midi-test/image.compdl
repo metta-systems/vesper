@@ -9,20 +9,17 @@
 // The gpio component, through which the audio driver routes the jack's pins.
 driver "gpio" {
     binary "gpio-bcm2835"
-    exports "interfaces/gpio"
 }
 
 // The clock manager, which sets the PWM clock for the audio driver.
 driver "cprman" {
     binary "cprman-bcm2835"
-    exports "interfaces/clock"
 }
 
 // The DMA controller component: the audio driver claims a channel for its ring
 // (on the board) or its capture copies (under QEMU) through dma_v1.
 driver "dma" {
     binary "dma-bcm2835"
-    exports "interfaces/dma"
 }
 
 // The PWM audio driver, loaded for the `brcm,bcm2835-pwm` node, which only the
@@ -30,15 +27,11 @@ driver "dma" {
 // player is its client. Its trace goes to the log server.
 driver "audio" {
     binary "audio-pwm-bcm2835"
-    interfaces "drivers/audio-pwm-bcm2835/interfaces"
-    exports "interfaces/audio"
 }
 
 // The mailbox component: the player asks it for the ARM and core clocks.
 driver "mailbox" {
     binary "mailbox"
-    interfaces "drivers/mailbox/interfaces"
-    exports "interfaces/mailbox"
 }
 
 driver "uart" {
@@ -52,7 +45,6 @@ driver "uart" {
 // with.
 program "log_server" {
     binary "log-server"
-    exports "interfaces/log"
     serial #true
 }
 
@@ -61,8 +53,6 @@ program "log_server" {
 // is a 4 MiB RAM Untyped for its 2 MiB heap.
 program "midi_synth" {
     binary "midi-synth"
-    interfaces "userspace/midi-synth/interfaces"
-    exports "interfaces/midi_synth"
     memory 4194304
     resources "soundfont"
 }
@@ -76,7 +66,6 @@ resource "soundfont" file="userspace/midi-synth/fixtures/wtk1-prelude1.sf2"
 // heap (the parsed song, for its start-up lines).
 program "player" {
     binary "midi-player"
-    interfaces "userspace/tests/audio/midi-player/interfaces"
     memory 4194304
     resources "song"
 }

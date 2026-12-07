@@ -66,6 +66,13 @@ SECTIONS
         KEEP(*(.entry_priority))
     }
 
+    /* The component's description: its exported interfaces and its imports
+       (`build/metadata`) */
+    .vesper_description :
+    {
+        KEEP(*(.vesper_description))
+    }
+
     /* The target the component was built for (`libimage::target_record!`) */
     .vesper_target :
     {

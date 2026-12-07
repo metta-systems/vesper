@@ -1,7 +1,9 @@
 //! Host-side image building for Vesper `build.rs` scripts.
 //!
-//! - [`ElfImage::read`] extracts the loadable sections, `.bss`, symbols and
-//!   the `.exports` table from an `AArch64` ELF file.
+//! - [`ElfImage::read`] extracts the loadable sections, `.bss`, symbols, the
+//!   `.exports` table and the component's description (its exported
+//!   interfaces and imports, `libcomponent-metadata`) from an `AArch64` ELF
+//!   file.
 //! - [`generate_kernel`] emits the description of the nucleus a manifest
 //!   names, which kickstart loads at boot (`KERNEL: libimage::KernelImage`).
 //! - [`bundle_components`] emits the components a manifest lists as
@@ -21,6 +23,7 @@ use {
         header::EM_AARCH64,
         section_header::{SHF_EXECINSTR, SHF_WRITE, SHT_NOBITS},
     },
+    libcomponent_metadata::{DESCRIPTION_SECTION, Description, Link, Provider},
     minijinja::{Environment, Value, context, syntax::SyntaxConfig},
     std::{
         env, fs,
@@ -84,6 +87,9 @@ pub struct ElfImage {
     /// The target record from the `.vesper_target` section
     /// (`libimage::target_record!`); empty without one
     pub target: String,
+    /// The component's description records: its exported interfaces and its
+    /// imports, in link order
+    pub descriptions: Vec<Description>,
 }
 
 /// One further Thread a driver declares (`libdevice_driver::driver_threads!`).
@@ -128,6 +134,7 @@ impl ElfImage {
         let mut entry_priority = 0;
         let mut entry_cores = 0;
         let mut target = String::new();
+        let mut descriptions = Vec::new();
         for header in &elf.section_headers {
             let Some(name) = elf.shdr_strtab.get_at(header.sh_name) else {
                 continue;
@@ -165,6 +172,12 @@ impl ElfImage {
             }
             if name == TARGET_SECTION {
                 target = target_text(content(), path);
+                continue;
+            }
+            if name == DESCRIPTION_SECTION {
+                descriptions = libcomponent_metadata::decode(&content()).unwrap_or_else(|error| {
+                    panic!("{}: unreadable description: {error:?}", path.display())
+                });
                 continue;
             }
             if !matches!(name, ".text" | ".rodata" | ".data" | ".bss") || header.sh_size == 0 {
@@ -208,6 +221,7 @@ impl ElfImage {
             entry_priority,
             entry_cores,
             target,
+            descriptions,
         }
     }
 
@@ -986,14 +1000,6 @@ struct ManifestEntry {
     active: bool,
     /// Entry symbol of an active component (default `_start`)
     entry: Option<String>,
-    /// The component's own interface directory (`interfaces "..."`, relative
-    /// to the manifest): an `imports.if` of the functions it calls, and a
-    /// `<name>_vN.if` per interface only it exports
-    interfaces: Option<PathBuf>,
-    /// The directories of shared interfaces the component exports (`exports
-    /// "..." ...`, relative to the manifest, `interfaces/<name>`): every
-    /// `.if` there but an `imports.if` counts as exported
-    exports: Vec<PathBuf>,
     /// What Kickstart gives the one instance of a program it starts at boot;
     /// `None` for components test builders load
     program: Option<Settings>,
@@ -1061,112 +1067,67 @@ const DEFAULT_DRIVER_BUDGET_NS: u64 = u64::MAX;
 /// Default size of a driver's RAM Untyped.
 const DEFAULT_DRIVER_MEMORY: u64 = 64 * 1024;
 
-/// Panic with the rendered diagnostics of a Meddle `failure`.
-fn meddle_failure(failure: &libmeddle::Failure) -> ! {
-    panic!("\n{}", failure.render(false))
-}
-
-/// The template context of the interface at `path` (in `directory`) that
-/// `component` exports, checking that `image` exports every function of it.
-fn exported_interface(
-    component: &ManifestEntry,
-    image: &ElfImage,
-    directory: &Path,
-    path: &Path,
-) -> Value {
-    let summary = libmeddle::summarize_interface(path, &[directory.to_path_buf()])
-        .unwrap_or_else(|failure| meddle_failure(&failure));
-    for index in 0..summary.functions.len() {
-        let export = summary.export_name(index).unwrap_or_default();
-        assert!(
-            image.exports.iter().any(|(name, _)| *name == export),
-            "{}: exports no `{export}` for interface `{}` (export it with `{}_export!`)",
-            component.binary,
-            summary.name,
-            summary.name
-        );
-    }
-    context! {
-        name => summary.name,
-        type_code => summary.type_code,
-    }
-}
-
-/// The interfaces `component` exports and the functions it imports, for the
-/// components template, checking that `image` exports every function of the
-/// interfaces it declares; `interface_directories` are those of every
-/// component in the manifest, where the imported interfaces are found. The
-/// exported interfaces are those of its own directory and of its `exports`
-/// directories.
-fn interface_contexts(
-    component: &ManifestEntry,
-    image: &ElfImage,
-    interface_directories: &[PathBuf],
-) -> (Vec<Value>, Vec<Value>) {
+/// The interfaces `image` exports and the functions it imports, for the
+/// components template, from its description records (its
+/// `<interface>_export!` macros and its `imports.if`, recorded at build time).
+fn interface_contexts(image: &ElfImage) -> (Vec<Value>, Vec<Value>) {
     let mut interfaces = Vec::new();
-    for directory in component.interfaces.iter().chain(&component.exports) {
-        rerun_if_changed(directory);
-        for path in libmeddle::interface_files(directory) {
-            rerun_if_changed(&path);
-            interfaces.push(exported_interface(component, image, directory, &path));
-        }
-    }
-    let Some(directory) = &component.interfaces else {
-        return (interfaces, Vec::new());
-    };
     let mut imports = Vec::new();
-    let imports_file = directory.join(libmeddle::IMPORTS_FILE);
-    if imports_file.is_file() {
-        rerun_if_changed(&imports_file);
-        let summaries = libmeddle::summarize_imports(&imports_file, interface_directories)
-            .unwrap_or_else(|failure| meddle_failure(&failure));
-        for summary in summaries {
-            // A device provider is a chain of links; a component provider has a name.
-            let providers: Vec<_> = summary
-                .providers
-                .iter()
-                .map(|provider| match provider {
-                    libmeddle::ProviderSummary::Device(links) => context! {
-                        component => None::<String>,
-                        links => links
-                            .iter()
-                            .map(|link| match link {
-                                libmeddle::LinkSummary::Property(name) => {
-                                    context! { property => true, name }
-                                }
-                                libmeddle::LinkSummary::Compatible(name) => {
-                                    context! { property => false, name }
-                                }
-                                libmeddle::LinkSummary::Parent => {
-                                    context! { parent => true }
-                                }
-                            })
-                            .collect::<Vec<_>>(),
-                    },
-                    libmeddle::ProviderSummary::Component(name) => context! {
-                        component => Some(name.clone()),
-                        links => Vec::<Value>::new(),
-                    },
-                    libmeddle::ProviderSummary::Every(max) => context! {
-                        component => None::<String>,
-                        every => Some(*max),
-                        links => Vec::<Value>::new(),
-                    },
-                })
-                .collect();
-            for index in summary.functions {
-                imports.push(context! {
-                    interface => &summary.interface.name,
-                    type_code => summary.interface.type_code,
-                    function => index,
-                    providers => &providers,
-                    data_bytes => summary.interface.data_bytes,
-                    placement_slots => summary.interface.placement_slots,
-                    channel_pages => summary.interface.channel_pages,
-                    pin_badged => summary.interface.pin_badged,
-                    lends => summary.interface.lends.get(index).copied().unwrap_or(false),
-                    export => summary.interface.export_name(index).unwrap_or_default(),
-                });
+    for description in &image.descriptions {
+        match description {
+            Description::Export(interface) => interfaces.push(context! {
+                name => &interface.name,
+                type_code => interface.type_code,
+            }),
+            Description::Imports(imported) => {
+                for import in imported {
+                    // A device provider is a chain of links; a component
+                    // provider has a name.
+                    let providers: Vec<_> = import
+                        .providers
+                        .iter()
+                        .map(|provider| match provider {
+                            Provider::Device(links) => context! {
+                                component => None::<String>,
+                                links => links
+                                    .iter()
+                                    .map(|link| match link {
+                                        Link::Property(name) => {
+                                            context! { property => true, name }
+                                        }
+                                        Link::Compatible(name) => {
+                                            context! { property => false, name }
+                                        }
+                                        Link::Parent => context! { parent => true },
+                                    })
+                                    .collect::<Vec<_>>(),
+                            },
+                            Provider::Component(name) => context! {
+                                component => Some(name.clone()),
+                                links => Vec::<Value>::new(),
+                            },
+                            Provider::Every(max) => context! {
+                                component => None::<String>,
+                                every => Some(*max),
+                                links => Vec::<Value>::new(),
+                            },
+                        })
+                        .collect();
+                    for function in &import.functions {
+                        imports.push(context! {
+                            interface => &import.interface,
+                            type_code => import.type_code,
+                            function => function.index,
+                            providers => &providers,
+                            data_bytes => import.data_bytes,
+                            placement_slots => import.placement_slots,
+                            channel_pages => import.channel_pages,
+                            pin_badged => import.pin_badged,
+                            lends => function.lends,
+                            export => &function.export,
+                        });
+                    }
+                }
             }
         }
     }
@@ -1234,12 +1195,6 @@ pub fn bundle_components_replacing(
     }
     let driver_entries = manifest.drivers;
     let resources = manifest.resources;
-    let interface_directories: Vec<PathBuf> = components
-        .iter()
-        .chain(driver_entries.iter().map(|driver| &driver.component))
-        .flat_map(|entry| entry.interfaces.iter().chain(&entry.exports).cloned())
-        .chain(manifest.interfaces)
-        .collect();
     let fp_components = fp_components();
     let mut programs = Vec::new();
     for component in &components {
@@ -1261,13 +1216,7 @@ pub fn bundle_components_replacing(
             programs.push(stem.clone());
         }
         bundled.push(component_context(
-            &out,
-            component,
-            &image,
-            fp_simd,
-            &interface_directories,
-            &resources,
-            driver,
+            &out, component, &image, fp_simd, &resources, driver,
         ));
     }
     let mut drivers = Vec::new();
@@ -1287,7 +1236,6 @@ pub fn bundle_components_replacing(
             &driver.component,
             &image,
             fp_simd,
-            &interface_directories,
             &resources,
             Some(driver_context(&driver.settings, &image, "Driver")),
         ));
@@ -1340,7 +1288,6 @@ fn component_context(
     component: &ManifestEntry,
     image: &ElfImage,
     fp_simd: bool,
-    interface_directories: &[PathBuf],
     resources: &[ResourceEntry],
     driver: Option<Value>,
 ) -> Value {
@@ -1438,7 +1385,7 @@ fn component_context(
             .unwrap_or_else(|| panic!("{}: missing entry symbol `{symbol}`", component.binary));
         address
     });
-    let (interfaces, imports) = interface_contexts(component, image, interface_directories);
+    let (interfaces, imports) = interface_contexts(image);
     let exports: Vec<_> = image
         .exports
         .iter()

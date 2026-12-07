@@ -10,8 +10,8 @@ P-LOGGING-4 and P-LOGGING-5, each with an open rest below.
 ## Dependencies
 
 - LOGGING-1 to LOGGING-10 are answered (2026-10-28); the maintainer reviews them
-  afterwards, so a change there may reopen built items. "Needs review" items: the
-  `(N dropped)` prefix (LOGGING-3) and the image-build `interfaces` key (LOGGING-4).
+  afterwards, so a change there may reopen built items. "Needs review" item: the
+  `(N dropped)` prefix (LOGGING-3).
 - LOGGING-11 (console input): received bytes go into the input events, and
   INPUT-8 turns them back into the shell's bytes through the console adapter
   (P-INPUT-3).

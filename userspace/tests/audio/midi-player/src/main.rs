@@ -25,6 +25,10 @@ extern crate alloc;
 
 #[cfg(target_os = "vesper")]
 mod heap;
+
+// The imports this component records in its ELF (`interfaces/imports.if`).
+include!(concat!(env!("OUT_DIR"), "/imports.rs"));
+
 #[cfg(target_os = "vesper")]
 mod player;
 

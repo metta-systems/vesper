@@ -63,5 +63,9 @@ required-features = ["host-tests"]
 name = "stream"
 required-features = ["host-tests"]
 
+[build-dependencies]
+# Records the imports in the ELF (build.rs).
+libmeddle = { workspace = true }
+
 [lints]
 workspace = true
