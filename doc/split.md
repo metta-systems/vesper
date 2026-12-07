@@ -83,7 +83,7 @@ into the boot archive or stored on the volume.
 |---|---|---|
 | `vesper-build` | `alruna` (builds, fetches, checks and packs), build profiles, target specs, toolchain and `build-std` settings, lint settings, shared CI recipes, the component metadata format (a small `no_std` crate) | — |
 | `vesper-sdk` | object and syscall ABI, device-driver, userspace runtime and `user.ld`, Meddle (library, `meddler`, runtime), io-channel, print, heap, mmio, device tree | build (the metadata format) |
-| `vesper-interfaces` | every shared `.if` with its generated client and server crates (block, usb, usb_hcd, pipe, display, fb, gpio, spi, clock, dma, audio, pci, power, mailbox, input, log, compositor, midi_synth), and the protocol crates that go with them (block-channel, serial-channel, input-event, USB protocol, log-client) | sdk |
+| `vesper-interfaces` | every shared `.if` with its generated client and server crates (block, usb, usb_hcd, pipe, display, fb, gpio, spi, clock, dma, audio, pci, power, mailbox, input, log, compositor, midi_synth), and the protocol crates that go with them (block-channel, serial-channel, input-event, USB protocol, log-client), and serial-trace, which sends through log-client and serial-channel for drivers of both driver repos | sdk |
 | `vesper-nucleus` | nucleus, kickstart, kernel-side libs, the `irqchip` and `cpu-start` ABIs, component loading and wiring, kicktest, kernel tests | sdk |
 | `vesper-drivers` | generic drivers: `uart-pl011`, `sdhci`, USB core, HID, DWC2, xHCI, panels, `irqchip-gicv2`, `cpu-start-psci` | sdk, interfaces; nucleus for the privileged ABIs |
 | `vesper-bsp-bcm` | Raspberry Pi: mailbox, power, fb, cprman, dma, gpio, spi, audio-pwm, pcie-brcmstb, sdhost, `irqchip-bcm2836`, `cpu-start-spin-table`, device trees, firmware, board settings, chips and their baseline flags (CPU and features) | as `vesper-drivers` |
@@ -262,7 +262,8 @@ platform "raspberry-pi" {
 ## What the split has to untangle
 
 1. **Upward dependencies:** `libs/component-loader` on `kernel/nucleus` (an EL0 loader
-   needs it without); `libs/serial-trace` on `userspace/runtime`.
+   needs it without). `libs/serial-trace` on `userspace/runtime` is not one: it goes to
+   `vesper-interfaces` with log-client and serial-channel, above the SDK.
 2. **Kickstart's Broadcom knowledge:** `WITHHELD` and `SHARES_KERNEL_PAGES` (`privileged.rs`), the
    sdhci list, `brcm_pins`, the DMA channel mask and the MSI offset (`drivers.rs`). They move into
    component metadata or the platform list.
