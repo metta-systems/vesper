@@ -8,12 +8,9 @@ use {
     },
     libimage::ComponentImage,
     libobject::{AddressSpaceKey, KeySlot, KeyTableKey, ObjectType, RawKey, Rights},
-    nucleus::{
-        api::key_entry::KeyEntry,
-        objects::{
-            ArchObjectsImpl, KeyTable, Nucleus,
-            arch_objects::{AddressSpaceId, AddressSpaceObject},
-        },
+    nucleus::objects::{
+        ArchObjectsImpl, KeyTable, Nucleus,
+        arch_objects::{AddressSpaceId, AddressSpaceObject},
     },
 };
 
@@ -49,12 +46,13 @@ impl Component {
 }
 
 impl Builder<'_> {
-    /// Provision a component: carve its table with `guard`, seed the
-    /// well-known self-table slot, create its `AddressSpace` with Retype and
-    /// bind the table to it (which installs the `Thread.Return` sentinel at
-    /// Slot(1)), grant the self-`AddressSpace` slot, then give it a root
-    /// chain and an ASID. The `AddressSpace` allows FP/SIMD when `image`,
-    /// the component it is for, does (`ComponentImage::fp_simd`).
+    /// Provision a component: carve its table with `guard`, `CopyDerive` its
+    /// key into the well-known self-table slot, create its `AddressSpace`
+    /// with Retype and bind the table to it (which installs the
+    /// `Thread.Return` sentinel at Slot(1)), grant the self-`AddressSpace`
+    /// slot, then give it a root chain and an ASID. The `AddressSpace`
+    /// allows FP/SIMD when `image`, the component it is for, does
+    /// (`ComponentImage::fp_simd`).
     pub fn component(
         &self,
         image: &ComponentImage,
@@ -86,26 +84,20 @@ impl Builder<'_> {
             )
             .unwrap_or_else(|error| panic!("component KeyTable Retype failed: {:?}", error.code()));
         let table_addr = self.table_address(table_key);
-        // SAFETY: Retype initialized the full private carve; its accounted
-        // backing is never relocated, reclaimed or reinitialized while the
-        // binding is live. This exclusive borrow overlaps no invocation.
-        let table = unsafe { &mut *KeyTable::at_carve(table_addr) };
-        // SAFETY: as above: the carve holds an initialized table record.
-        let table_id = unsafe { KeyTable::carve_id(table_addr) };
         // The self-table capability anchors the component's invocations:
         // the syscall entry sources the caller's own-table guard from it.
-        table
-            .insert(
-                KeySlot::SELF_KEYTABLE,
-                KeyEntry::new_keytable(table_id, guard, BOOT_TABLE_SIZE_BITS, Rights::all(), 0),
-                guard,
-            )
-            .unwrap_or_else(|failure| {
-                panic!(
-                    "component self-table grant failed: {:?}",
-                    failure.error.code()
-                )
+        let table = KeyTableKey::from_key(table_key);
+        let self_table_key = self
+            .self_table
+            .copy_derive(table_key, &table, KeySlot::SELF_KEYTABLE.0, Rights::all())
+            .unwrap_or_else(|error| {
+                panic!("component self-table CopyDerive failed: {:?}", error.code())
             });
+        assert_eq!(
+            self_table_key,
+            crate::keys::table_key(guard, KeySlot::SELF_KEYTABLE.0, 1),
+            "the component's self-table key must be the one DriverInit names"
+        );
         // A component AddressSpace is created inert through Retype, then
         // bound to the table through `AddressSpace.Bind`, which installs the
         // `Thread.Return` sentinel at Slot(1).
@@ -116,13 +108,16 @@ impl Builder<'_> {
                 panic!("component AddressSpace Retype failed: {:?}", error.code())
             });
         AddressSpaceKey::from_key(address_space_key)
-            .bind(&KeyTableKey::from_key(table_key))
+            .bind(&table)
             .unwrap_or_else(|error| {
                 panic!("component AddressSpace.Bind failed: {:?}", error.code())
             });
         let address_space = self.address_space_id(address_space_key);
-        // SAFETY: the component table again; no other borrow is live and no
-        // invocation runs while it is held.
+        // Drivers map and export through this key (`DriverInit::address_space`).
+        // CopyDerive does not take AddressSpace keys, so it is a bootstrap grant.
+        // SAFETY: Retype initialized the component table's carve, which stays
+        // live while bound; no other borrow is live and no invocation runs
+        // while it is held.
         unsafe { &mut *KeyTable::at_carve(table_addr) }
             .insert(
                 KeySlot::SELF_ADDRESS_SPACE,
