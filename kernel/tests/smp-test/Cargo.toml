@@ -30,7 +30,7 @@ smp_test = ["nucleus/smp_test"]
 [dependencies]
 kickstart = { workspace = true, features = ["smp_test"] }
 libboot = { workspace = true }
-libcomponent-loader = { workspace = true }
+libkickstart-loader = { workspace = true }
 libcpu = { workspace = true }
 libexception = { workspace = true }
 libkicktest = { workspace = true }

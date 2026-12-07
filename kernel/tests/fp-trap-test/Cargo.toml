@@ -43,7 +43,7 @@ fp-trap-protocol = { workspace = true }
 kickstart = { workspace = true }
 libaddress = { workspace = true }
 libboot = { workspace = true }
-libcomponent-loader = { workspace = true }
+libkickstart-loader = { workspace = true }
 libcpu = { workspace = true }
 libexception = { workspace = true }
 libimage = { workspace = true }

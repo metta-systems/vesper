@@ -25,12 +25,12 @@ use {
         sync::atomic::{AtomicU64, Ordering},
     },
     kickstart::{bootstrap::CoreRoot, image::BootImage},
-    libcomponent_loader::{
+    libexception::arch::aarch64::SavedContext,
+    libkickstart_loader::{
         builder::Builder,
         component::Component,
         keys::{BOOT_TABLE_GUARD, BOOT_TABLE_SIZE_BITS, boot_key},
     },
-    libexception::arch::aarch64::SavedContext,
     libobject::{
         CapError, KeySlot, NotificationKey, ObjectType, RawKey, Rights, ThreadKey, TimeKey,
         address_space::AddressSpaceKey,

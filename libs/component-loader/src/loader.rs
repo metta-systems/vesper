@@ -1,260 +1,186 @@
-//! Loading bundled EL0 components and giving their Threads stacks.
-//!
-//! A component's file-backed segments are page-aligned inside the bundling
-//! image (the `.components` section). The read-only ones are mapped in place:
-//! each page is granted as a Frame over the retained image and mapped at the
-//! component's link address with its segment's permissions, shared by every
-//! instance of the component. A writable segment (`.data`) is copied into
-//! fresh Frames for each instance, so instances never share statics. `.bss` is
-//! fresh, zeroed Frames. Nothing else of the bundling image is mapped.
+//! Page tables, Frames and guarded stacks, through invocations on the
+//! loader's own table.
 
 use {
     crate::{
-        builder::Builder,
         component::Component,
-        keys::{BOOT_TABLE_GUARD, SlotCursor, boot_key},
-        paging::{AP_MASK, AP_RO_USER, AP_RW_USER, LEAF_SPAN, PAGE, PXN, UXN, read_leaf},
+        keys::{SlotCursor, table_key},
+        paging::{LEAF_SPAN, PAGE},
     },
-    libaddress::PhysAddr,
-    libimage::{ComponentImage, PAGE_BYTES, Permissions},
     libobject::{
-        AddressSpaceKey, FrameKey, KeySlot, KeyTableKey, ObjectType, RawKey, Rights,
-        StackPoolHandle, stack_pool::FAULT_SLOT_BYTES,
+        ASIDPoolKey, AddressSpaceKey, FrameKey, KeyTableKey, ObjectType, PageTableKey, RawKey,
+        Rights, StackPoolHandle, UntypedKey, stack_pool::FAULT_SLOT_BYTES,
     },
-    nucleus::objects::KeyTable,
 };
 
-/// Frame rights for a segment: code is read-only and executable at EL0, data
-/// is read/write and never executable, everything else read-only.
-fn segment_rights(permissions: Permissions) -> Rights {
-    match (permissions.writable, permissions.executable) {
-        (false, true) => Rights(Rights::READ | Rights::EXECUTE),
-        (true, false) => Rights(Rights::READ | Rights::WRITE),
-        (false, false) => Rights(Rights::READ),
-        (true, true) => panic!("a component segment may not be both writable and executable"),
-    }
+/// A loader's authority: the Untyped it carves from, its own table (the
+/// destination of every Retype, with its guard) and the ASID pool its
+/// components' `AddressSpace`s get their ASIDs from.
+pub struct Loader<'a> {
+    pub untyped: &'a UntypedKey,
+    pub self_table: &'a KeyTableKey,
+    /// The guard of `self_table`, which every key the loader names carries
+    pub guard: u32,
+    pub asid_pool: RawKey,
 }
 
-/// The descriptor bits (AP, PXN, UXN) a segment's pages must carry: code is
-/// read-only and executable at EL0 only, never at EL1; data is never
-/// executable at either level.
-fn expected_descriptor_bits(permissions: Permissions) -> u64 {
-    match (permissions.writable, permissions.executable) {
-        (false, true) => AP_RO_USER | PXN,
-        (true, false) => AP_RW_USER | PXN | UXN,
-        (false, false) => AP_RO_USER | PXN | UXN,
-        (true, true) => panic!("a component segment may not be both writable and executable"),
+impl Loader<'_> {
+    /// A key into the loader's own table, from a bare slot index and
+    /// incarnation.
+    pub fn key(&self, index: u32, incarnation: u32) -> RawKey {
+        table_key(self.guard, index, incarnation)
     }
-}
 
-/// Check every page `image` occupies in the `AddressSpace` with translation
-/// base `ttbr` carries its segment's EL0 permissions, and that none of them
-/// is executable at EL1.
-pub fn verify_component(ttbr: u64, image: &ComponentImage) {
-    let bss = image.bss.map(|bss| {
-        let data = Permissions {
-            readable: true,
-            writable: true,
-            executable: false,
-        };
-        (bss.virt_addr, bss.page_count() as u64, data)
-    });
-    let ranges = image
-        .segments
-        .iter()
-        .map(|segment| {
-            (
-                segment.meta.virt_addr,
-                segment.data.len() as u64 / PAGE,
-                segment.meta.permissions,
-            )
-        })
-        .chain(bss);
-    for (start, pages, permissions) in ranges {
-        let expected = expected_descriptor_bits(permissions);
-        for vaddr in (0..pages).map(|index| start + index * PAGE) {
-            let (level, leaf) = read_leaf(ttbr, vaddr);
-            assert_eq!(
-                level, 3,
-                "{} page {vaddr:#x} must be a page leaf",
-                image.name
-            );
-            assert_eq!(
-                leaf & (AP_MASK | PXN | UXN),
-                expected,
-                "{} page {vaddr:#x} has the wrong EL0/EL1 permissions",
-                image.name
-            );
-        }
-    }
-}
-
-/// Most 2 MiB spans one component image may touch.
-const MAX_SPANS: usize = 16;
-
-impl Builder<'_> {
-    /// Map `image` into `component`'s `AddressSpace` at its link addresses.
-    ///
-    /// L3 tables are carved for every 2 MiB span the image touches. The
-    /// mapped page capabilities are moved into a new archive table with
-    /// `archive_guard`, which keeps their mapping records.
-    pub fn load_component(
-        &self,
-        component: &Component,
-        image: &ComponentImage,
-        archive_guard: u32,
-        slots: &mut SlotCursor,
-    ) {
-        let bss_range = image
-            .bss
-            .map(|bss| (bss.virt_addr, bss.virt_addr + bss.size as u64));
-        let ranges = image
-            .segments
-            .iter()
-            .map(|segment| {
-                (
-                    segment.meta.virt_addr,
-                    segment.meta.virt_addr + segment.data.len() as u64,
-                )
-            })
-            .chain(bss_range);
-        // One L3 table per 2 MiB span any range touches, each carved once.
-        let mut carved = [u64::MAX; MAX_SPANS];
-        let mut carved_count = 0;
-        let mut loadable = false;
-        for (start, end) in ranges {
-            loadable |= start < end;
-            for span in (start / LEAF_SPAN)..=((end.max(start + 1) - 1) / LEAF_SPAN) {
-                if carved[..carved_count].contains(&span) {
-                    continue;
-                }
-                assert!(
-                    carved_count < MAX_SPANS,
-                    "component `{}` spans too much",
-                    image.name
-                );
-                carved[carved_count] = span;
-                carved_count += 1;
-                Self::map_table(
-                    self.carve_tables(slots.take(1), 1),
-                    component.l2,
-                    span * LEAF_SPAN,
-                );
-            }
-        }
-        assert!(loadable, "component `{}` has nothing to load", image.name);
-
-        let pages: usize = image
-            .segments
-            .iter()
-            .map(|segment| segment.data.len() / PAGE_BYTES)
-            .sum();
-        let bits =
-            u8::try_from((pages + 1).next_power_of_two().trailing_zeros()).unwrap_or(u8::MAX);
-        let archive_key = self
-            .untyped
+    /// Retype `count` 4 KiB page tables into consecutive slots from `first`.
+    pub fn carve_tables(&self, first: u32, count: u32) -> RawKey {
+        self.untyped
             .retype(
-                ObjectType::KEY_TABLE,
-                bits.max(1),
-                archive_guard,
-                1,
+                ObjectType::PAGE_TABLE,
+                12,
+                0,
+                count,
                 self.self_table,
-                slots.take(1),
+                first,
                 Rights::all(),
             )
-            .unwrap_or_else(|error| panic!("component archive Retype failed: {:?}", error.code()));
-        let archive = KeyTableKey::from_key(archive_key);
-        let scratch = slots.take(1);
-        let mut next_slot = 1;
-        for segment in image.segments {
-            let rights = segment_rights(segment.meta.permissions);
-            let base = segment.data.as_ptr() as u64;
-            assert_eq!(base % PAGE, 0, "bundled segment data must be page-aligned");
-            if segment.meta.permissions.writable {
-                // Each instance writes its own statics: a copy in fresh Frames.
-                // Mapped in place, the instances of one driver would share
-                // them, and the first one's writes would be the next one's
-                // starting values.
-                let count = u32::try_from(segment.data.len() as u64 / PAGE).unwrap_or(u32::MAX);
-                let first = slots.take(count);
-                let incarnation = self.retype_frames(first, count).incarnation();
-                for index in 0..count {
-                    let paddr = Self::frame_paddr(boot_key(first + index, incarnation));
-                    // SAFETY: the source is a page of the retained image, the
-                    // destination a Frame just carved for this component; the
-                    // direct map covers both, they never overlap, and nothing
-                    // else touches the new Frame before it is mapped below.
-                    unsafe {
-                        core::ptr::copy_nonoverlapping(
-                            PhysAddr::new(base + u64::from(index) * PAGE)
-                                .user_to_kernel()
-                                .as_ptr::<u8>(),
-                            PhysAddr::new(paddr).user_to_kernel().as_mut_ptr::<u8>(),
-                            PAGE_BYTES,
-                        );
-                    }
-                }
-                Self::map_frames(
-                    first,
-                    incarnation,
-                    count,
-                    component.address_space_key,
-                    segment.meta.virt_addr,
-                    rights,
-                );
-                continue;
-            }
-            for index in 0..segment.data.len() as u64 / PAGE {
-                // The bundling image is identity-mapped: its address is the
-                // physical address of the retained page.
-                let frame = {
-                    // SAFETY: the live boot table; no reference survives the
-                    // capability calls below.
-                    let table = unsafe { &mut *KeyTable::at_carve(self.boot_table_addr) };
-                    self.retained.grant_page(
-                        table,
-                        KeySlot(scratch),
-                        BOOT_TABLE_GUARD,
-                        base + index * PAGE,
-                    )
-                };
-                FrameKey::from_key(frame)
-                    .map(
-                        component.address_space_key,
-                        segment.meta.virt_addr + index * PAGE,
-                        rights,
-                        libobject::FrameAttribute::Default,
-                    )
-                    .unwrap_or_else(|error| {
-                        panic!(
-                            "{} {} Frame.Map failed: {:?}",
-                            image.name,
-                            segment.meta.name,
-                            error.code()
-                        )
-                    });
-                self.self_table
-                    .transfer(frame, &archive, next_slot)
-                    .unwrap_or_else(|error| {
-                        panic!("component page Move failed: {:?}", error.code())
-                    });
-                next_slot += 1;
-            }
-        }
+            .unwrap_or_else(|error| panic!("PageTable Retype failed: {:?}", error.code()))
+    }
 
-        if let Some(bss) = image.bss {
-            let count = u32::try_from(bss.page_count()).unwrap_or(u32::MAX);
-            let first = slots.take(count);
-            let frames = self.retype_frames(first, count);
-            Self::map_frames(
-                first,
-                frames.incarnation(),
+    /// Install `table` under `parent` (a page table or, for a root, an
+    /// `AddressSpace`) for `vaddr`.
+    pub fn map_table(table: RawKey, parent: RawKey, vaddr: u64) {
+        PageTableKey::from_key(table)
+            .map(parent, vaddr)
+            .unwrap_or_else(|error| panic!("PageTable.Map failed: {:?}", error.code()));
+    }
+
+    /// Retype `count` 4 KiB Frames into consecutive slots from `first`.
+    pub fn retype_frames(&self, first: u32, count: u32) -> RawKey {
+        self.untyped
+            .retype(
+                ObjectType::FRAME,
+                12,
+                0,
                 count,
-                component.address_space_key,
-                bss.virt_addr,
-                Rights(Rights::READ | Rights::WRITE),
+                self.self_table,
+                first,
+                Rights::all(),
+            )
+            .unwrap_or_else(|error| panic!("Frame Retype failed: {:?}", error.code()))
+    }
+
+    /// The physical base of a one-page Frame.
+    pub fn frame_paddr(frame: RawKey) -> u64 {
+        let (paddr, size) = FrameKey::from_key(frame)
+            .get_extent()
+            .unwrap_or_else(|error| panic!("Frame.GetExtent failed: {:?}", error.code()));
+        assert_eq!(size, PAGE);
+        paddr
+    }
+
+    /// Physical base of `count` consecutive Frames starting at slot `first`,
+    /// checking that they are contiguous.
+    pub fn contiguous_frames(&self, first: u32, incarnation: u32, count: u32) -> u64 {
+        let base = Self::frame_paddr(self.key(first, incarnation));
+        for index in 0..count {
+            assert_eq!(
+                Self::frame_paddr(self.key(first + index, incarnation)),
+                base + u64::from(index) * PAGE,
+                "the Frames must be contiguous"
             );
         }
+        base
+    }
+
+    /// Map `count` Frames from slot `first` at consecutive pages from `vaddr`
+    /// in `target`.
+    pub fn map_frames(
+        &self,
+        first: u32,
+        incarnation: u32,
+        count: u32,
+        target: RawKey,
+        vaddr: u64,
+        rights: Rights,
+    ) {
+        for index in 0..count {
+            FrameKey::from_key(self.key(first + index, incarnation))
+                .map(
+                    target,
+                    vaddr + u64::from(index) * PAGE,
+                    rights,
+                    libobject::FrameAttribute::Default,
+                )
+                .unwrap_or_else(|error| panic!("Frame.Map failed: {:?}", error.code()));
+        }
+    }
+
+    /// A root/L1/L2 chain toward VA 0 for `address_space`, from three fresh
+    /// slots. Returns the L2 key.
+    pub fn root_chain(&self, address_space: RawKey, slots: &mut SlotCursor) -> RawKey {
+        let first = slots.take(3);
+        let root = self.carve_tables(first, 3);
+        Self::map_table(root, address_space, 0);
+        let l1 = self.key(first + 1, root.incarnation());
+        let l2 = self.key(first + 2, root.incarnation());
+        Self::map_table(l1, root, 0);
+        Self::map_table(l2, l1, 0);
+        l2
+    }
+
+    /// Bind the lowest free ASID of the loader's pool to `address_space`,
+    /// whose root must already be installed.
+    pub fn assign_asid(&self, address_space: RawKey) -> u16 {
+        ASIDPoolKey::from_key(self.asid_pool)
+            .assign(address_space)
+            .unwrap_or_else(|error| panic!("ASIDPool.Assign failed: {:?}", error.code()))
+    }
+
+    /// `pages` fresh RW Frames at `vaddr`, mapped in one `AddressSpace`
+    /// only, under a new L3 table below `l2`. `vaddr` must start a 2 MiB
+    /// span the root does not map yet. Returns the contiguous physical base.
+    pub fn private_pages(
+        &self,
+        address_space: RawKey,
+        l2: RawKey,
+        vaddr: u64,
+        pages: u32,
+        slots: &mut SlotCursor,
+    ) -> u64 {
+        self.private_pages_with_rights(
+            address_space,
+            l2,
+            vaddr,
+            pages,
+            Rights(Rights::READ | Rights::WRITE),
+            slots,
+        )
+    }
+
+    /// [`Self::private_pages`] mapped with `rights` only: `READ` alone for
+    /// data the component reads but the loader writes.
+    pub fn private_pages_with_rights(
+        &self,
+        address_space: RawKey,
+        l2: RawKey,
+        vaddr: u64,
+        pages: u32,
+        rights: Rights,
+        slots: &mut SlotCursor,
+    ) -> u64 {
+        assert_eq!(vaddr % LEAF_SPAN, 0);
+        Self::map_table(self.carve_tables(slots.take(1), 1), l2, vaddr);
+        let first = slots.take(pages);
+        let frames = self.retype_frames(first, pages);
+        self.map_frames(
+            first,
+            frames.incarnation(),
+            pages,
+            address_space,
+            vaddr,
+            rights,
+        );
+        self.contiguous_frames(first, frames.incarnation(), pages)
     }
 }
 
@@ -274,7 +200,7 @@ pub struct UserStack {
     pub top: u64,
 }
 
-impl Builder<'_> {
+impl Loader<'_> {
     /// Reserve the 2 MiB span at `base` in `component` for stacks.
     pub fn stack_region(
         &self,
@@ -320,7 +246,7 @@ impl Builder<'_> {
         let first = slots.take(pages);
         let frames = self.retype_frames(first, pages);
         let bottom = region.base + first_page * PAGE;
-        Self::map_frames(
+        self.map_frames(
             first,
             frames.incarnation(),
             pages,
@@ -332,7 +258,7 @@ impl Builder<'_> {
             bottom,
             top: bottom + u64::from(pages) * PAGE,
         };
-        (span, boot_key(first, frames.incarnation()))
+        (span, self.key(first, frames.incarnation()))
     }
 
     /// Map `count` stacks of `pages` pages each in `region`, every stack with
@@ -412,37 +338,4 @@ impl Builder<'_> {
         }
         base
     }
-}
-
-/// Most bytes of an init record: a driver's takes two pages.
-pub const MAX_INIT_BYTES: usize = 2 * 4096;
-
-/// Write `value` at the start of the builder-owned pages at `paddr` (a
-/// component's init pages), through the kernel direct map.
-///
-/// The pages must be freshly retyped, physically contiguous Frames the
-/// builder owns, written before the component runs; `T` must fit in them.
-pub fn write_init<T>(paddr: u64, value: T) {
-    const { assert!(core::mem::size_of::<T>() <= MAX_INIT_BYTES) };
-    // SAFETY: per the contract above, `paddr` names an accounted page nobody
-    // else accesses yet, and the direct map covers it.
-    unsafe {
-        PhysAddr::new(paddr)
-            .user_to_kernel()
-            .as_mut_ptr::<T>()
-            .write_volatile(value);
-    }
-}
-
-/// Let `update` change the `T` [`write_init`] wrote at `paddr`, before the
-/// component runs.
-///
-/// The page must hold a `T` written by [`write_init`], and nothing else may
-/// access it while `update` runs.
-pub fn update_init<T, Output>(paddr: u64, update: impl FnOnce(&mut T) -> Output) -> Output {
-    const { assert!(core::mem::size_of::<T>() <= MAX_INIT_BYTES) };
-    // SAFETY: per the contract above, `paddr` names a builder-owned page
-    // holding an initialized `T`, the direct map covers it, and this borrow
-    // is the only access for the duration of `update`.
-    update(unsafe { &mut *PhysAddr::new(paddr).user_to_kernel().as_mut_ptr::<T>() })
 }

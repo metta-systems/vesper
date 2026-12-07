@@ -32,9 +32,9 @@ use {
         image::{BUILDER_ARCHIVE_GUARD, BootObjects},
         kickstart_init_el2,
     },
-    libcomponent_loader::keys::BOOT_TABLE_SIZE_BITS,
     libdevice_driver::DATA_WINDOW_VA,
     libdevicetree::Soc,
+    libkickstart_loader::keys::BOOT_TABLE_SIZE_BITS,
     // `libkicktest` supplies the panic handler.
     libkicktest as _,
     libobject::{KeySlot, NotificationKey, Rights},

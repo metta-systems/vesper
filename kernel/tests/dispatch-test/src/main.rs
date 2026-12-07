@@ -38,13 +38,13 @@ use {
         kickstart_init_el2,
     },
     libaddress::PhysAddr,
-    libcomponent_loader::{
+    libdevicetree::interrupts::{TimerInterrupt, timer_interrupt},
+    libkickstart_loader::{
         builder::Builder,
         component::ttbr,
         keys::{BOOT_TABLE_GUARD, boot_key},
         loader::verify_component,
     },
-    libdevicetree::interrupts::{TimerInterrupt, timer_interrupt},
     // `libkicktest` supplies the panic handler.
     libkicktest as _,
     libobject::{

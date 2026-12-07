@@ -36,14 +36,14 @@ use {
         image::{BUILDER_ARCHIVE_GUARD, BootImage, BootObjects},
         kickstart_init_el2,
     },
-    libcomponent_loader::{
-        component::{Component, ttbr},
-        keys::BOOT_TABLE_GUARD,
-        loader::{verify_component, write_init},
-    },
     libdevicetree::{
         interrupts::{TimerInterrupt, root_interrupt_controller, timer_interrupt},
         is_enabled, is_interrupt_controller, node_by_phandle, phandle,
+    },
+    libkickstart_loader::{
+        component::{Component, ttbr},
+        keys::BOOT_TABLE_GUARD,
+        loader::{verify_component, write_init},
     },
     // `libkicktest` supplies the panic handler.
     libkicktest as _,

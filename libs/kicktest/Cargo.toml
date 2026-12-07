@@ -27,7 +27,7 @@ aarch64-cpu = { workspace = true }
 cfg-if = { workspace = true }
 kickstart = { workspace = true }
 libaddress = { workspace = true }
-libcomponent-loader = { workspace = true }
+libkickstart-loader = { workspace = true }
 libcpu = { workspace = true }
 libdevicetree = { workspace = true }
 libexception = { workspace = true }

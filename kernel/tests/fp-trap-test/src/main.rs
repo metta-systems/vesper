@@ -45,7 +45,7 @@ use {
         image::{BUILDER_ARCHIVE_GUARD, BootImage, BootObjects},
         kickstart_init_el2,
     },
-    libcomponent_loader::{
+    libkickstart_loader::{
         builder::Builder,
         component::ttbr,
         keys::{BOOT_TABLE_SIZE_BITS, SlotCursor},

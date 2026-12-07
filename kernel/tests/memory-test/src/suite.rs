@@ -14,7 +14,7 @@ use {
     core::{arch::asm, slice},
     kickstart::bootstrap::{BootState, bootstrap_nucleus, retained_init_memory},
     libaddress::PhysAddr,
-    libcomponent_loader::{
+    libkickstart_loader::{
         builder::Builder,
         keys::{BOOT_TABLE_GUARD, BOOT_TABLE_SIZE_BITS, boot_key, boot_slot},
     },
@@ -142,12 +142,7 @@ pub fn run() {
         .expect("AddressSpace bound");
     let untyped = UntypedKey::from_key(boot_untyped_key);
     let self_table = KeyTableKey::from_key(self_table_key);
-    let builder = Builder {
-        untyped: &untyped,
-        self_table: &self_table,
-        boot_table_addr: keytable_addr,
-        retained: &retained_init,
-    };
+    let builder = Builder::new(&untyped, &self_table, keytable_addr, &retained_init);
 
     // The Frames the mapping and activation tests use: two 4 KiB frames
     // (boot slots 10/11) and one 2 MiB frame (slot 12). Their Retype checks

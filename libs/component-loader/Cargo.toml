@@ -1,7 +1,7 @@
 [package]
-name = "metta-component-loader"
+name = "vesper-component-loader"
 
-description = "Boot-time component provisioning for Vesper: boot-table keys, page-table chains and Frames through ordinary capability invocations, component AddressSpaces, and loading bundled EL0 component images."
+description = "Loading Vesper components through capability invocations only: page-table chains and Frames, component AddressSpaces with their own tables, segments from a caller's page source, and guarded stacks. Shared by Kickstart and the EL0 loader."
 
 authors = { workspace = true }
 categories = { workspace = true }
@@ -14,13 +14,11 @@ repository = { workspace = true }
 version = { workspace = true }
 
 [dependencies]
-libaddress = { workspace = true }
 libimage = { workspace = true }
 libobject = { workspace = true }
-nucleus = { workspace = true }
 
 [lib]
-# Boot-time code exercised by Kickstart and the e2e test kernels, not a harness.
+# Exercised by Kickstart and the e2e test kernels, not a harness.
 test = false
 harness = false
 

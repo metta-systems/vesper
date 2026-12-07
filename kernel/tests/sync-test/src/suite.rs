@@ -10,11 +10,11 @@ use {
     kickstart::bootstrap::{
         BOOT_TIME_BUDGET_NS, BootState, bootstrap_nucleus, retained_init_memory,
     },
-    libcomponent_loader::{
+    libexception::arch::aarch64::ExceptionOrigin,
+    libkickstart_loader::{
         builder::Builder,
         keys::{BOOT_TABLE_GUARD, boot_key, boot_slot},
     },
-    libexception::arch::aarch64::ExceptionOrigin,
     libkicktest::{
         bounce::{
             self, TEST_TABLE_GUARD, assert_source_selected, fixture_stack_state, fixture_trap_sp,
@@ -63,12 +63,7 @@ pub fn run() {
         .expect("AddressSpace bound");
     let untyped = UntypedKey::from_key(boot_untyped_key);
     let self_table = KeyTableKey::from_key(self_table_key);
-    let builder = Builder {
-        untyped: &untyped,
-        self_table: &self_table,
-        boot_table_addr: keytable_addr,
-        retained: &retained_init,
-    };
+    let builder = Builder::new(&untyped, &self_table, keytable_addr, &retained_init);
 
     // ─────────────────────────────────────────────────────────────────
     // Notification: Retype-creatable synchronization state

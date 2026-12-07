@@ -1,34 +1,32 @@
-//! A complete component `AddressSpace`: its own carved table, root chain and
-//! ASID, built by the bootstrap builder.
+//! A component's `AddressSpace` with its own table, root chain and ASID, and
+//! loading its segments into it.
+//!
+//! A read-only segment's pages are Frames the caller's [`PageSource`] hands
+//! over, mapped at the component's link address with the segment's
+//! permissions and then moved into an archive table, which keeps their mapping
+//! records. A writable segment (`.data`) is copied into fresh Frames for each
+//! instance, so instances never share statics. `.bss` is fresh, zeroed Frames.
 
 use {
     crate::{
-        builder::Builder,
-        keys::{BOOT_TABLE_SIZE_BITS, SlotCursor, table_key},
+        keys::{SlotCursor, TABLE_SIZE_BITS, table_key},
+        loader::Loader,
+        paging::{LEAF_SPAN, PAGE},
     },
-    libimage::ComponentImage,
-    libobject::{AddressSpaceKey, KeySlot, KeyTableKey, ObjectType, RawKey, Rights},
-    nucleus::objects::{
-        ArchObjectsImpl, Nucleus,
-        arch_objects::{AddressSpaceId, AddressSpaceObject},
-    },
+    libimage::{ComponentImage, LoadableSection, PAGE_BYTES, Permissions},
+    libobject::{AddressSpaceKey, FrameKey, KeySlot, KeyTableKey, ObjectType, RawKey, Rights},
 };
 
 /// A provisioned component `AddressSpace`.
 pub struct Component {
-    /// Carved identity of the component's `AddressSpace`.
-    pub address_space: AddressSpaceId,
-    /// Boot-table capability to the `AddressSpace` (full rights).
+    /// The loader's key to the `AddressSpace` (full rights)
     pub address_space_key: RawKey,
-    /// Boot-table capability to the component's table (full rights): the
-    /// builder installs into it through ordinary invocations.
+    /// The loader's key to the component's table (full rights): the loader
+    /// installs into it through ordinary invocations
     pub table_key: RawKey,
-    /// The component table's guard; every component-local key carries it.
+    /// The component table's guard; every component-local key carries it
     pub guard: u32,
-    /// Kernel-window address of the component table, for bootstrap-origin
-    /// grants only.
-    pub table_addr: u64,
-    /// The L2 table covering low VAs (image span and private regions).
+    /// The L2 table covering low VAs (image span and private regions)
     pub l2: RawKey,
     pub asid: u16,
 }
@@ -39,20 +37,46 @@ impl Component {
         table_key(self.guard, index, incarnation)
     }
 
-    /// The component table as an invocable destination for the builder.
+    /// The component table as an invocable destination for the loader.
     pub fn table(&self) -> KeyTableKey {
         KeyTableKey::from_key(self.table_key)
     }
 }
 
-impl Builder<'_> {
+/// Where a loader gets the pages of a component's file-backed segments.
+pub trait PageSource {
+    /// A Frame key in the loader's own table, in slot `scratch`, for page
+    /// `index` of the read-only `segment`. The loader maps it and moves it
+    /// into the component's archive before it asks for the next page.
+    fn read_only_page(&mut self, segment: &LoadableSection, index: u64, scratch: u32) -> RawKey;
+
+    /// Fill `frame`, a fresh one-page Frame in the loader's own table, with
+    /// page `index` of the writable `segment`.
+    fn copy_page(&mut self, segment: &LoadableSection, index: u64, frame: RawKey);
+}
+
+/// Frame rights for a segment: code is read-only and executable at EL0, data
+/// is read/write and never executable, everything else read-only.
+fn segment_rights(permissions: Permissions) -> Rights {
+    match (permissions.writable, permissions.executable) {
+        (false, true) => Rights(Rights::READ | Rights::EXECUTE),
+        (true, false) => Rights(Rights::READ | Rights::WRITE),
+        (false, false) => Rights(Rights::READ),
+        (true, true) => panic!("a component segment may not be both writable and executable"),
+    }
+}
+
+/// Most 2 MiB spans one component image may touch.
+const MAX_SPANS: usize = 16;
+
+impl Loader<'_> {
     /// Provision a component: carve its table with `guard`, `CopyDerive` its
     /// key into the well-known self-table slot, create its `AddressSpace`
     /// with Retype and bind the table to it (which installs the
     /// `Thread.Return` sentinel at Slot(1)), `CopyDerive` its key into the
-    /// self-`AddressSpace` slot, then give it a root chain and an ASID. The `AddressSpace`
-    /// allows FP/SIMD when `image`, the component it is for, does
-    /// (`ComponentImage::fp_simd`).
+    /// self-`AddressSpace` slot, then give it a root chain and an ASID. The
+    /// `AddressSpace` allows FP/SIMD when `image`, the component it is for,
+    /// does (`ComponentImage::fp_simd`).
     pub fn component(
         &self,
         image: &ComponentImage,
@@ -75,7 +99,7 @@ impl Builder<'_> {
             .untyped
             .retype(
                 ObjectType::KEY_TABLE,
-                BOOT_TABLE_SIZE_BITS,
+                TABLE_SIZE_BITS,
                 guard,
                 1,
                 self.self_table,
@@ -83,7 +107,6 @@ impl Builder<'_> {
                 Rights::all(),
             )
             .unwrap_or_else(|error| panic!("component KeyTable Retype failed: {:?}", error.code()));
-        let table_addr = self.table_address(table_key);
         // The self-table capability anchors the component's invocations:
         // the syscall entry sources the caller's own-table guard from it.
         let table = KeyTableKey::from_key(table_key);
@@ -112,7 +135,6 @@ impl Builder<'_> {
             .unwrap_or_else(|error| {
                 panic!("component AddressSpace.Bind failed: {:?}", error.code())
             });
-        let address_space = self.address_space_id(address_space_key);
         // Drivers map and export through this key (`DriverInit::address_space`).
         let self_address_space_key = self
             .self_table
@@ -134,25 +156,161 @@ impl Builder<'_> {
             "the component's self-AddressSpace key must be the one DriverInit names"
         );
         let l2 = self.root_chain(address_space_key, slots);
-        let asid = Self::assign_asid(address_space_key);
+        let asid = self.assign_asid(address_space_key);
         Component {
-            address_space,
             address_space_key,
             table_key,
             guard,
-            table_addr,
             l2,
             asid,
         }
     }
-}
 
-/// The TTBR0 value an `AddressSpace` activates with: root | ASID << 48.
-pub fn ttbr(nucleus: &Nucleus<ArchObjectsImpl>, address_space: AddressSpaceId) -> u64 {
-    let space = nucleus
-        .address_space(address_space)
-        .expect("AddressSpace missing");
-    let root = space.translation_root().expect("AddressSpace has no root");
-    let asid = space.asid().expect("AddressSpace has no ASID");
-    root | (u64::from(asid) << 48)
+    /// Map `image` into `component`'s `AddressSpace` at its link addresses,
+    /// with its pages from `source`.
+    ///
+    /// L3 tables are carved for every 2 MiB span the image touches. The
+    /// mapped page capabilities are moved into a new archive table with
+    /// `archive_guard`, which keeps their mapping records.
+    pub fn load_component(
+        &self,
+        component: &Component,
+        image: &ComponentImage,
+        archive_guard: u32,
+        slots: &mut SlotCursor,
+        source: &mut impl PageSource,
+    ) {
+        let bss_range = image
+            .bss
+            .map(|bss| (bss.virt_addr, bss.virt_addr + bss.size as u64));
+        let ranges = image
+            .segments
+            .iter()
+            .map(|segment| {
+                (
+                    segment.meta.virt_addr,
+                    segment.meta.virt_addr + segment.data.len() as u64,
+                )
+            })
+            .chain(bss_range);
+        // One L3 table per 2 MiB span any range touches, each carved once.
+        let mut carved = [u64::MAX; MAX_SPANS];
+        let mut carved_count = 0;
+        let mut loadable = false;
+        for (start, end) in ranges {
+            loadable |= start < end;
+            for span in (start / LEAF_SPAN)..=((end.max(start + 1) - 1) / LEAF_SPAN) {
+                if carved[..carved_count].contains(&span) {
+                    continue;
+                }
+                assert!(
+                    carved_count < MAX_SPANS,
+                    "component `{}` spans too much",
+                    image.name
+                );
+                carved[carved_count] = span;
+                carved_count += 1;
+                Self::map_table(
+                    self.carve_tables(slots.take(1), 1),
+                    component.l2,
+                    span * LEAF_SPAN,
+                );
+            }
+        }
+        assert!(loadable, "component `{}` has nothing to load", image.name);
+
+        let pages: usize = image
+            .segments
+            .iter()
+            .map(|segment| segment.data.len() / PAGE_BYTES)
+            .sum();
+        let bits =
+            u8::try_from((pages + 1).next_power_of_two().trailing_zeros()).unwrap_or(u8::MAX);
+        let archive_key = self
+            .untyped
+            .retype(
+                ObjectType::KEY_TABLE,
+                bits.max(1),
+                archive_guard,
+                1,
+                self.self_table,
+                slots.take(1),
+                Rights::all(),
+            )
+            .unwrap_or_else(|error| panic!("component archive Retype failed: {:?}", error.code()));
+        let archive = KeyTableKey::from_key(archive_key);
+        let scratch = slots.take(1);
+        let mut next_slot = 1;
+        for segment in image.segments {
+            let rights = segment_rights(segment.meta.permissions);
+            assert_eq!(
+                segment.data.as_ptr() as u64 % PAGE,
+                0,
+                "segment data must be page-aligned"
+            );
+            if segment.meta.permissions.writable {
+                // Each instance writes its own statics: a copy in fresh Frames.
+                // Mapped in place, the instances of one driver would share
+                // them, and the first one's writes would be the next one's
+                // starting values.
+                let count = u32::try_from(segment.data.len() as u64 / PAGE).unwrap_or(u32::MAX);
+                let first = slots.take(count);
+                let incarnation = self.retype_frames(first, count).incarnation();
+                for index in 0..count {
+                    source.copy_page(
+                        segment,
+                        u64::from(index),
+                        self.key(first + index, incarnation),
+                    );
+                }
+                self.map_frames(
+                    first,
+                    incarnation,
+                    count,
+                    component.address_space_key,
+                    segment.meta.virt_addr,
+                    rights,
+                );
+                continue;
+            }
+            for index in 0..segment.data.len() as u64 / PAGE {
+                let frame = source.read_only_page(segment, index, scratch);
+                FrameKey::from_key(frame)
+                    .map(
+                        component.address_space_key,
+                        segment.meta.virt_addr + index * PAGE,
+                        rights,
+                        libobject::FrameAttribute::Default,
+                    )
+                    .unwrap_or_else(|error| {
+                        panic!(
+                            "{} {} Frame.Map failed: {:?}",
+                            image.name,
+                            segment.meta.name,
+                            error.code()
+                        )
+                    });
+                self.self_table
+                    .transfer(frame, &archive, next_slot)
+                    .unwrap_or_else(|error| {
+                        panic!("component page Move failed: {:?}", error.code())
+                    });
+                next_slot += 1;
+            }
+        }
+
+        if let Some(bss) = image.bss {
+            let count = u32::try_from(bss.page_count()).unwrap_or(u32::MAX);
+            let first = slots.take(count);
+            let frames = self.retype_frames(first, count);
+            self.map_frames(
+                first,
+                frames.incarnation(),
+                count,
+                component.address_space_key,
+                bss.virt_addr,
+                Rights(Rights::READ | Rights::WRITE),
+            );
+        }
+    }
 }

@@ -41,15 +41,15 @@ use {
         kickstart_init_el2,
     },
     libaddress::PhysAddr,
-    libcomponent_loader::{
+    libexception::arch::aarch64::ExceptionOrigin,
+    libimage::ComponentImage,
+    libkickstart_loader::{
         builder::Builder,
         component::{Component, ttbr},
         keys::{BOOT_TABLE_SIZE_BITS, SlotCursor},
         loader::{UserStack, verify_component, write_init},
         paging::{ADDR_MASK, PAGE, find_leaf, read_leaf},
     },
-    libexception::arch::aarch64::ExceptionOrigin,
-    libimage::ComponentImage,
     libkicktest::threads,
     libobject::{
         KeySlot, KeyTableKey, NotificationKey, ObjectType, RawKey, Rights,
@@ -103,7 +103,7 @@ fn stack(
     builder: &Builder<'_>,
     nucleus: &Nucleus<ArchObjectsImpl>,
     component: &Component,
-    region: &mut libcomponent_loader::loader::StackRegion,
+    region: &mut libkickstart_loader::loader::StackRegion,
     pages: u32,
     slots: &mut SlotCursor,
 ) -> UserStack {

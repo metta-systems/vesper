@@ -1,12 +1,12 @@
 //! Fixture Threads queued runnable by the bootstrap builder.
 //!
 //! Each Thread is carved from the boot Untyped kernel-privately (see
-//! `libcomponent_loader::carve`); the fixture execution
+//! `libkickstart_loader::carve`); the fixture execution
 //! contexts (`EL1t`, a chosen entry and stack) have no public creation ABI.
 
 use {
-    libcomponent_loader::builder::Builder,
     libexception::arch::aarch64::SavedContext,
+    libkickstart_loader::builder::Builder,
     nucleus::objects::{
         ArchObjectsImpl, ExecutionContext, Nucleus, Thread, arch_objects::AddressSpaceId,
         thread::ThreadId,

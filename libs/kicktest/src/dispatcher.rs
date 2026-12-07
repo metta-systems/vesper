@@ -18,9 +18,9 @@ use {
         sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering},
     },
     kickstart::bootstrap::CoreRoot,
-    libcomponent_loader::{builder::Builder, keys::BOOT_TABLE_GUARD},
     libcpu::smp::MAX_CPUS,
     libexception::arch::aarch64::SavedContext,
+    libkickstart_loader::{builder::Builder, keys::BOOT_TABLE_GUARD},
     libobject::{
         KeySlot, NotificationKey, ObjectType, RawKey, Rights,
         scheduler::{SchedulerKey, activation_mask},

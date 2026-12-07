@@ -1,0 +1,29 @@
+[package]
+name = "vesper-kickstart-loader"
+
+description = "Kickstart's bootstrap layer over vesper-component-loader: the boot table's keys, carves from the boot Untyped, Frames over the retained boot image, kernel identities, init records and page-table checks through the kernel's direct map."
+
+authors = { workspace = true }
+categories = { workspace = true }
+documentation = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+publish = { workspace = true }
+readme = { workspace = true }
+repository = { workspace = true }
+version = { workspace = true }
+
+[dependencies]
+libaddress = { workspace = true }
+libcomponent-loader = { workspace = true }
+libimage = { workspace = true }
+libobject = { workspace = true }
+nucleus = { workspace = true }
+
+[lib]
+# Boot-time code exercised by Kickstart and the e2e test kernels, not a harness.
+test = false
+harness = false
+
+[lints]
+workspace = true

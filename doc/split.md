@@ -82,9 +82,9 @@ into the boot archive or stored on the volume.
 | Repo | Holds | Depends on |
 |---|---|---|
 | `vesper-build` | `alruna` (builds, fetches, checks and packs), build profiles, target specs, toolchain and `build-std` settings, lint settings, shared CI recipes, the component metadata format (a small `no_std` crate) | — |
-| `vesper-sdk` | object and syscall ABI, device-driver, userspace runtime and `user.ld`, Meddle (library, `meddler`, runtime), io-channel, print, heap, mmio, device tree | build (the metadata format) |
+| `vesper-sdk` | object and syscall ABI, device-driver, userspace runtime and `user.ld`, Meddle (library, `meddler`, runtime), io-channel, print, heap, mmio, device tree, component-loader | build (the metadata format) |
 | `vesper-interfaces` | every shared `.if` with its generated client and server crates (block, usb, usb_hcd, pipe, display, fb, gpio, spi, clock, dma, audio, pci, power, mailbox, input, log, compositor, midi_synth), and the protocol crates that go with them (block-channel, serial-channel, input-event, USB protocol, log-client), and serial-trace, which sends through log-client and serial-channel for drivers of both driver repos | sdk |
-| `vesper-nucleus` | nucleus, kickstart, kernel-side libs, the `irqchip` and `cpu-start` ABIs, component loading and wiring, kicktest, kernel tests | sdk |
+| `vesper-nucleus` | nucleus, kickstart, kernel-side libs, the `irqchip` and `cpu-start` ABIs, kickstart-loader and component wiring, kicktest, kernel tests | sdk |
 | `vesper-drivers` | generic drivers: `uart-pl011`, `sdhci`, USB core, HID, DWC2, xHCI, panels, `irqchip-gicv2`, `cpu-start-psci` | sdk, interfaces; nucleus for the privileged ABIs |
 | `vesper-bsp-bcm` | Raspberry Pi: mailbox, power, fb, cprman, dma, gpio, spi, audio-pwm, pcie-brcmstb, sdhost, `irqchip-bcm2836`, `cpu-start-spin-table`, device trees, firmware, board settings, chips and their baseline flags (CPU and features) | as `vesper-drivers` |
 | `vesper-system` | root dispatcher, log server, shell, and the filesystem server and component loader to come | sdk, interfaces |
@@ -261,10 +261,11 @@ platform "raspberry-pi" {
 
 ## What the split has to untangle
 
-1. **Upward dependencies:** `libs/component-loader` on `kernel/nucleus` (an EL0 loader
-   needs it without). It splits into a loading crate on invocations, in `vesper-sdk`, and
-   Kickstart's bootstrap layer, with the nucleus ([COMPONENTS-38 to COMPONENTS-40](agentic/components-design.md#the-component-loader)). `libs/serial-trace` on `userspace/runtime` is not one: it goes to
-   `vesper-interfaces` with log-client and serial-channel, above the SDK.
+1. **Upward dependencies:** none left. `libs/component-loader` loads on invocations only and
+   goes to `vesper-sdk`; Kickstart's bootstrap layer over it, `libs/kickstart-loader`, links
+   the nucleus and stays with it ([COMPONENTS-38 to COMPONENTS-40](agentic/components-design.md#the-component-loader)).
+   `libs/serial-trace` on `userspace/runtime` is not one: it goes to `vesper-interfaces` with
+   log-client and serial-channel, above the SDK.
 2. **Kickstart's Broadcom knowledge:** `WITHHELD` and `SHARES_KERNEL_PAGES` (`privileged.rs`), the
    sdhci list, `brcm_pins`, the DMA channel mask and the MSI offset (`drivers.rs`). They move into
    component metadata or the platform list.
@@ -285,8 +286,9 @@ Everything up to step 6 happens in this repo, each step useful by itself.
 
 0. **Build** (done): the `build/` directory, with `alruna` in place of the Justfile's `_board-flags`
    and `_cross-build`.
-1. **Untangle:** remove the upward dependencies; gather the interfaces in one tree and drop the
-   symlinks (done: `interfaces/`).
+1. **Untangle** (done): remove the upward dependencies (`libs/kickstart-loader` over
+   `libs/component-loader`); gather the interfaces in one tree and drop the symlinks
+   (`interfaces/`).
 2. **Describe:** component metadata in the ELF, the archive, Kickstart reading it, assembly that only packs.
 3. **Free the components of the build:** variants as above, each component's own settings in the
    component, Kickstart's board tables and the board names in imports out.

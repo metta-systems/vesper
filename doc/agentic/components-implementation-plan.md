@@ -19,5 +19,4 @@ leaves a one-line marker in [components-completed.md](components-completed.md).
 - [ ] `pcie-brcmstb`: pass the node's `brcm,vdm-qos-map`/`brcm,fifo-qos-map`, `max-link-speed`, `aspm-no-l0s` and `brcm,clkreq-mode` instead of assuming the boards' values.
 - [ ] Move endpoint-test's fixture init pages and hand-wired Invocations onto the init record and the generated-interface import wiring Kickstart gives drivers (`DriverInit`, `imports.if`).
 - [ ] Move the Bounce fixture (sync-test, ppc-test, via `libkicktest::bounce`) onto EL0 components where it does not need EL1 register access.
-- [ ] COMPONENTS-38, COMPONENTS-39: split `libs/component-loader` into a loading crate that uses only invocations and `libimage` (no `nucleus` dependency), given the read-only segments' Frames and a copy for writable ones by its caller, and Kickstart's bootstrap layer (carves, retained-image Frames, direct copies, kernel identities) beside Kickstart. Kickstart and the test kernels use both. Validate with `just test` and `just lint`.
 - [ ] A read-only filesystem over `block_v1` (exFAT or ext4), with a file-finding interface, on the way to Mimisbrunnr's own storage interface.

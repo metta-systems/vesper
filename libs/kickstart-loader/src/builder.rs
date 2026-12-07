@@ -1,9 +1,10 @@
-//! Bootstrap provisioning through ordinary capability invocations.
+//! The boot Thread's loader.
 //!
 //! The boot Thread builds translation contexts with `Untyped.Retype`,
-//! `PageTable.Map`, `Frame.Map`, `CopyDerive` and `Move` on its own table.
-//! The direct boot-table address is used only for bootstrap-origin grants and
-//! read-only identity lookups, never held across an SVC.
+//! `PageTable.Map`, `Frame.Map`, `CopyDerive` and `Move` on its own table,
+//! through `libcomponent-loader`'s [`Loader`]. The direct boot-table address
+//! is used only for bootstrap-origin grants and read-only identity lookups,
+//! never held across an SVC.
 
 use {
     crate::{
@@ -11,11 +12,10 @@ use {
         paging::{ADDR_MASK, AP_MASK, LEAF_SPAN, PAGE, PXN, UXN, image_table_count, read_leaf},
         retained::RetainedInitMemory,
     },
+    core::ops::Deref,
     libaddress::PhysAddr,
-    libobject::{
-        ASIDPoolKey, CapError, FrameKey, KeySlot, KeyTableKey, ObjectType, PageTableKey, RawKey,
-        Rights, UntypedKey,
-    },
+    libcomponent_loader::loader::Loader,
+    libobject::{CapError, FrameKey, KeySlot, KeyTableKey, ObjectType, RawKey, Rights, UntypedKey},
     nucleus::{
         api::key_entry::KeyEntry,
         objects::{
@@ -26,15 +26,23 @@ use {
     },
 };
 
-/// The boot Thread's provisioning authority: the boot Untyped, its own table
-/// capability and the retained init image.
+/// The boot Thread's provisioning authority: a [`Loader`] over the boot
+/// Untyped, the boot table and the boot ASID pool, and the retained init
+/// image. Its loader's methods are the builder's own.
 pub struct Builder<'a> {
-    pub untyped: &'a UntypedKey,
-    pub self_table: &'a KeyTableKey,
+    pub loader: Loader<'a>,
     /// Kernel-window address of the boot table, for bootstrap-origin grants
     /// and read-only lookups only.
     pub boot_table_addr: u64,
     pub retained: &'a RetainedInitMemory,
+}
+
+impl<'a> Deref for Builder<'a> {
+    type Target = Loader<'a>;
+
+    fn deref(&self) -> &Loader<'a> {
+        &self.loader
+    }
 }
 
 /// One root that receives the retained image: its `AddressSpace` capability,
@@ -71,43 +79,38 @@ pub struct ExecutionStack {
     pub top: u64,
 }
 
+impl<'a> Builder<'a> {
+    /// The boot Thread's builder: its loader carves from `untyped` into the
+    /// boot table `self_table` (at `boot_table_addr`) and assigns ASIDs from
+    /// the boot ASID pool.
+    pub fn new(
+        untyped: &'a UntypedKey,
+        self_table: &'a KeyTableKey,
+        boot_table_addr: u64,
+        retained: &'a RetainedInitMemory,
+    ) -> Self {
+        Self {
+            loader: Loader {
+                untyped,
+                self_table,
+                guard: BOOT_TABLE_GUARD,
+                asid_pool: boot_key(KeySlot::BOOT_ASID_POOL.0, 1),
+            },
+            boot_table_addr,
+            retained,
+        }
+    }
+}
+
 impl Builder<'_> {
-    /// Retype `count` 4 KiB page tables into consecutive boot slots.
-    pub fn carve_tables(&self, first: u32, count: u32) -> RawKey {
-        self.untyped
-            .retype(
-                ObjectType::PAGE_TABLE,
-                12,
-                0,
-                count,
-                self.self_table,
-                first,
-                Rights::all(),
-            )
-            .unwrap_or_else(|error| panic!("boot PageTable Retype failed: {:?}", error.code()))
-    }
-
-    /// Install `table` under `parent` (a page table or, for a root, an
-    /// `AddressSpace`) for `vaddr`.
+    /// Install `table` under `parent` (see [`Loader::map_table`]).
     pub fn map_table(table: RawKey, parent: RawKey, vaddr: u64) {
-        PageTableKey::from_key(table)
-            .map(parent, vaddr)
-            .unwrap_or_else(|error| panic!("boot PageTable.Map failed: {:?}", error.code()));
+        Loader::map_table(table, parent, vaddr);
     }
 
-    /// Retype `count` 4 KiB Frames into consecutive boot slots.
-    pub fn retype_frames(&self, first: u32, count: u32) -> RawKey {
-        self.untyped
-            .retype(
-                ObjectType::FRAME,
-                12,
-                0,
-                count,
-                self.self_table,
-                first,
-                Rights::all(),
-            )
-            .unwrap_or_else(|error| panic!("boot Frame Retype failed: {:?}", error.code()))
+    /// The physical base of a one-page Frame (see [`Loader::frame_paddr`]).
+    pub fn frame_paddr(frame: RawKey) -> u64 {
+        Loader::frame_paddr(frame)
     }
 
     /// Physical base of `count` consecutive Frames starting at boot slot
@@ -122,14 +125,6 @@ impl Builder<'_> {
             );
         }
         base
-    }
-
-    pub fn frame_paddr(frame: RawKey) -> u64 {
-        let (paddr, size) = FrameKey::from_key(frame)
-            .get_extent()
-            .unwrap_or_else(|error| panic!("Frame.GetExtent failed: {:?}", error.code()));
-        assert_eq!(size, PAGE);
-        paddr
     }
 
     /// Map `count` Frames from boot slot `first` at consecutive pages from
@@ -154,73 +149,12 @@ impl Builder<'_> {
         }
     }
 
-    /// A root/L1/L2 chain toward VA 0 for `address_space`, from three
-    /// fresh boot slots. Returns the L2 key.
-    pub fn root_chain(&self, address_space: RawKey, slots: &mut SlotCursor) -> RawKey {
-        let first = slots.take(3);
-        let root = self.carve_tables(first, 3);
-        Self::map_table(root, address_space, 0);
-        let l1 = boot_key(first + 1, root.incarnation());
-        let l2 = boot_key(first + 2, root.incarnation());
-        Self::map_table(l1, root, 0);
-        Self::map_table(l2, l1, 0);
-        l2
-    }
-
     /// Bind the lowest free ASID from the boot pool to `address_space`,
     /// whose root must already be installed.
     pub fn assign_asid(address_space: RawKey) -> u16 {
-        ASIDPoolKey::from_key(boot_key(KeySlot::BOOT_ASID_POOL.0, 1))
+        libobject::ASIDPoolKey::from_key(boot_key(KeySlot::BOOT_ASID_POOL.0, 1))
             .assign(address_space)
             .unwrap_or_else(|error| panic!("ASIDPool.Assign failed: {:?}", error.code()))
-    }
-
-    /// `pages` fresh RW Frames at `vaddr`, mapped in one `AddressSpace`
-    /// only, under a new L3 table below `l2`. `vaddr` must start a 2 MiB
-    /// span the root does not map yet. Returns the contiguous physical base.
-    pub fn private_pages(
-        &self,
-        address_space: RawKey,
-        l2: RawKey,
-        vaddr: u64,
-        pages: u32,
-        slots: &mut SlotCursor,
-    ) -> u64 {
-        self.private_pages_with_rights(
-            address_space,
-            l2,
-            vaddr,
-            pages,
-            Rights(Rights::READ | Rights::WRITE),
-            slots,
-        )
-    }
-
-    /// [`Self::private_pages`] mapped with `rights` only: `READ` alone for
-    /// data the component reads but the builder writes, through the kernel's
-    /// window onto the returned physical base.
-    pub fn private_pages_with_rights(
-        &self,
-        address_space: RawKey,
-        l2: RawKey,
-        vaddr: u64,
-        pages: u32,
-        rights: Rights,
-        slots: &mut SlotCursor,
-    ) -> u64 {
-        assert_eq!(vaddr % LEAF_SPAN, 0);
-        Self::map_table(self.carve_tables(slots.take(1), 1), l2, vaddr);
-        let first = slots.take(pages);
-        let frames = self.retype_frames(first, pages);
-        Self::map_frames(
-            first,
-            frames.incarnation(),
-            pages,
-            address_space,
-            vaddr,
-            rights,
-        );
-        Self::contiguous_frames(first, frames.incarnation(), pages)
     }
 
     /// An execution stack of `pages` contiguous accounted Frames, used

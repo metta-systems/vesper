@@ -82,12 +82,6 @@ use {
         serial::SerialChannelParts,
     },
     libaddress::PhysAddr,
-    libcomponent_loader::{
-        builder::Builder,
-        component::Component,
-        keys::{BOOT_TABLE_GUARD, BOOT_TABLE_SIZE_BITS, SlotCursor, boot_key},
-        loader::{StackRegion, update_init, write_init},
-    },
     libcpu::smp::MAX_CPUS,
     libdevice_driver::{
         CoreDispatch, CoreSet, DATA_WINDOW_VA, DEVICE_TREE_VA, DEVICE_WINDOW_VA, DeviceBlock,
@@ -112,6 +106,12 @@ use {
         phandle, primecell_periphid, reg, regions, write_path,
     },
     libimage::{DriverImage, Extra, Import, Link, Provider},
+    libkickstart_loader::{
+        builder::Builder,
+        component::Component,
+        keys::{BOOT_TABLE_GUARD, BOOT_TABLE_SIZE_BITS, SlotCursor, boot_key},
+        loader::{StackRegion, update_init, write_init},
+    },
     libmeddle_runtime::ImportRecord,
     libobject::{
         CapError, FrameKey, IrqControlKey, IrqHandlerKey, KeySlot, KeyTableKey, ObjectType,

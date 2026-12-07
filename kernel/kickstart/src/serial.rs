@@ -10,12 +10,12 @@
 
 use {
     crate::drivers::grant,
-    libcomponent_loader::{
+    libdevice_driver::SerialKeys,
+    libkickstart_loader::{
         builder::Builder,
         component::Component,
         keys::{SlotCursor, boot_key},
     },
-    libdevice_driver::SerialKeys,
     libobject::{ObjectType, RawKey, Rights},
     libserial_channel::{
         CONTROL_FRAME_SLOT, CONTROL_VA, DATA_AREA_VA, DATA_FRAME_SLOT, DATA_PAGES,

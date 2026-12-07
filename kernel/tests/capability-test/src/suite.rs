@@ -11,7 +11,7 @@ use {
     },
     kickstart::bootstrap::{BootState, bootstrap_nucleus},
     libaddress::{PhysAddr, VirtAddr},
-    libcomponent_loader::keys::{
+    libkickstart_loader::keys::{
         BOOT_TABLE_GUARD, BOOT_TABLE_SIZE_BITS, boot_key, boot_slot, table_slot,
     },
     libobject::{

@@ -41,14 +41,14 @@ use {
         kickstart_init_el2,
     },
     libaddress::PhysAddr,
-    libcomponent_loader::{
+    libexception::arch::aarch64::ExceptionOrigin,
+    libkickstart_loader::{
         builder::Builder,
         component::ttbr,
         keys::BOOT_TABLE_GUARD,
         keys::{boot_key, boot_slot},
         loader::verify_component,
     },
-    libexception::arch::aarch64::ExceptionOrigin,
     // `libkicktest` supplies the panic handler.
     libkicktest::{devices, threads},
     libobject::{

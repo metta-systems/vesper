@@ -15,7 +15,7 @@ use {
         arch::asm,
         sync::atomic::{AtomicU64, Ordering},
     },
-    libcomponent_loader::{
+    libkickstart_loader::{
         builder::{Builder, ExecutionStack},
         keys::{BOOT_TABLE_GUARD, BOOT_TABLE_SIZE_BITS, SlotCursor, boot_key, table_slot},
     },

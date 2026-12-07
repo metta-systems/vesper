@@ -6,7 +6,7 @@
 //!
 //! The test kernels under `kernel/tests` all run on the real Kickstart boot
 //! path and then build their fixtures through ordinary capability invocations
-//! from the boot Thread, with the provisioning steps of `libcomponent_loader`.
+//! from the boot Thread, with the provisioning steps of `libkickstart_loader`.
 //! This crate holds what only the tests share:
 //!
 //! - [`devices`]: checks on the device Untypeds;

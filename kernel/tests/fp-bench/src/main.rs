@@ -40,13 +40,13 @@ use {
         kickstart_init_el2,
     },
     libaddress::PhysAddr,
-    libcomponent_loader::{
+    libimage::ComponentImage,
+    libkickstart_loader::{
         builder::Builder,
         component::{Component, ttbr},
         keys::{BOOT_TABLE_SIZE_BITS, SlotCursor, boot_key},
         loader::{verify_component, write_init},
     },
-    libimage::ComponentImage,
     libkicktest::threads,
     libobject::{
         KeySlot, KeyTableKey, NotificationKey, ObjectType, RawKey, Rights, StackPoolHandle,

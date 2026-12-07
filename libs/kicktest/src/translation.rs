@@ -3,22 +3,22 @@
 //! This is a two-Thread functional fixture, not PPC or an EL0 confinement proof.
 //! All low leaves are explicit capability mappings. TTBR1 remains the invariant
 //! kernel/direct map, including Bounce's accounted high `SP_EL0` stack.
-//! The generic provisioning steps live in `libcomponent_loader::builder`;
+//! The generic provisioning steps live in `libkickstart_loader::builder`;
 //! [`crate::bounce`] builds the Bounce fixture on top of this module.
 
-pub use libcomponent_loader::paging::read_leaf;
+pub use libkickstart_loader::paging::read_leaf;
 use {
     crate::registers,
     aarch64_cpu::registers::{Read, TCR_EL1, TTBR0_EL1, TTBR1_EL1, VBAR_EL1},
     core::sync::atomic::{AtomicU64, Ordering},
     libaddress::PhysAddr,
-    libcomponent_loader::{
+    libexception::arch::aarch64::SavedContext,
+    libkickstart_loader::{
         builder::{Builder, ImageArchive, ImageTarget, verify_retained_image},
         keys::boot_key,
         paging::{ADDR_MASK, PAGE},
         retained::RetainedInitMemory,
     },
-    libexception::arch::aarch64::SavedContext,
     libobject::{
         CapError, EventCountOp, FrameKey, InvalidKeyReason, KeyTableKey, NotificationOp, RawKey,
         Rights, WaitSetOp, decode_syscall_result,
@@ -195,7 +195,7 @@ impl Provisioner<'_> {
         assert_eq!(image.archived, 2 * image.image_pages + image.stack_pages);
         #[cfg(feature = "qemu")]
         {
-            let count = libcomponent_loader::paging::image_table_count(builder.retained);
+            let count = libkickstart_loader::paging::image_table_count(builder.retained);
             let (image_start, image_end) = builder.retained.image();
             let (stack_start, stack_end) = builder.retained.stack();
             semi::println!(

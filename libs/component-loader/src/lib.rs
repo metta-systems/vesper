@@ -1,27 +1,22 @@
 #![no_std]
 
-//! Boot-time component provisioning, shared by Kickstart and the e2e test
-//! kernels.
+//! Loading components through capability invocations only (COMPONENTS-38).
 //!
-//! The boot Thread builds translation contexts and loads components through
-//! ordinary capability invocations on its own table (`Untyped.Retype`,
-//! `PageTable.Map`, `Frame.Map`, `CopyDerive`, `Move`); the direct boot-table
-//! address is used only for bootstrap-origin grants and read-only lookups.
+//! A [`loader::Loader`] holds keys and nothing else: an Untyped, its own
+//! table and an ASID pool. With `Untyped.Retype`, `AddressSpace.Bind`,
+//! `PageTable.Map`, `Frame.Map`, `Frame.GetExtent`, `CopyDerive` and `Move` it
+//! builds a component's `AddressSpace` with its own table, maps its segments
+//! and gives its Threads guarded stacks. Where a segment's pages come from is
+//! the caller's [`component::PageSource`]: Kickstart grants them over its
+//! retained image (`libkickstart-loader`), the EL0 loader will take them from
+//! the filesystem server.
 //!
-//! - [`keys`]: the boot table's layout and key/slot composition;
-//! - [`retained`]: the retained init image and stack, granted as Frames;
-//! - [`paging`]: page-table walking and retained-image geometry;
-//! - [`carve`]: kernel-private object carves from the boot Untyped;
-//! - [`builder`]: page-table chains, Frames, the retained image mapped into
-//!   several roots, high execution stacks;
-//! - [`component`]: a complete component `AddressSpace` with its own table,
-//!   root and ASID;
-//! - [`loader`]: loading bundled EL0 components and their guarded stacks.
+//! - [`keys`]: key and slot composition, and a slot cursor;
+//! - [`paging`]: page and table geometry;
+//! - [`loader`]: page tables, Frames and stacks;
+//! - [`component`]: a component's `AddressSpace` and loading its segments.
 
-pub mod builder;
-pub mod carve;
 pub mod component;
 pub mod keys;
 pub mod loader;
 pub mod paging;
-pub mod retained;

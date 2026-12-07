@@ -14,14 +14,14 @@ use {
         bootstrap::{BootState, bootstrap_nucleus, device_untypeds, retained_init_memory},
         drivers::{BootKeys, LoadedDriver, instance_count, load_drivers},
     },
-    libcomponent_loader::{
+    libimage::DriverImage,
+    libkickstart_loader::{
         builder::{Builder, ImageArchive, ImageSummary, ImageTarget, verify_retained_image},
         component::ttbr,
         keys::{SlotCursor, boot_key},
         paging::image_table_count,
         retained::RetainedInitMemory,
     },
-    libimage::DriverImage,
     libobject::{
         KeySlot, KeyTableKey, ObjectType, RawKey, Rights, UntypedKey,
         address_space::AddressSpaceKey,
@@ -76,12 +76,7 @@ impl BootObjects {
             untyped,
             self_table,
         } = self;
-        let builder = Builder {
-            untyped,
-            self_table,
-            boot_table_addr: state.keytable_addr,
-            retained,
-        };
+        let builder = Builder::new(untyped, self_table, state.keytable_addr, retained);
         let devices = device_untypeds();
         let mut slots =
             SlotCursor::starting_at(FIRST_BUILDER_SLOT).avoiding(devices.first_slot, devices.count);

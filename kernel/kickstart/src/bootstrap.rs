@@ -20,13 +20,13 @@ use {
     },
     core::cell::UnsafeCell,
     libaddress::PhysAddr,
-    libcomponent_loader::{
+    libcpu::smp::MAX_CPUS,
+    libexception::arch::aarch64::SavedContext,
+    libkickstart_loader::{
         carve::{carve_bytes, carve_object},
         keys::{BOOT_TABLE_GUARD, BOOT_TABLE_SIZE_BITS},
         retained::RetainedInitMemory,
     },
-    libcpu::smp::MAX_CPUS,
-    libexception::arch::aarch64::SavedContext,
     liblocking::interface::Mutex,
     libmapping::MemAttributes,
     libobject::{

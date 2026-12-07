@@ -2,8 +2,8 @@
 
 use {
     kickstart::bootstrap::{device_untypeds, kernel_owned_device_ranges, video_untypeds},
-    libcomponent_loader::keys::{BOOT_TABLE_GUARD, boot_key},
     libdevicetree::{find_compatible, regions},
+    libkickstart_loader::keys::{BOOT_TABLE_GUARD, boot_key},
     libobject::RawKey,
     nucleus::{api::key_entry::KeyEntry, objects::KeyTable},
 };

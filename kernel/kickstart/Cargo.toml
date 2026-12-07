@@ -40,7 +40,7 @@ libaddress = { workspace = true }
 libboot = { workspace = true }
 libboot-uart = { workspace = true }
 libchainboot-protocol = { workspace = true }
-libcomponent-loader = { workspace = true }
+libkickstart-loader = { workspace = true }
 libconsole = { workspace = true }
 libcpu = { workspace = true }
 libcpu-start = { workspace = true }

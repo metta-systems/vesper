@@ -133,6 +133,7 @@ members = [
   "libs/io-channel",
   "libs/irqchip",
   "libs/kicktest",
+  "libs/kickstart-loader",
   "libs/kernel-state",
   "libs/local-irq",
   "libs/locking",
@@ -259,7 +260,7 @@ libaudio-channel = { path = "libs/audio-channel", package = "vesper-audio-channe
 libblock-channel ={ path = "libs/block-channel", package = "vesper-block-channel" }
 libboot = { path = "libs/boot", package = "vesper-boot" }
 libboot-uart = { path = "libs/boot-uart", package = "vesper-boot-uart" }
-libcomponent-loader = { path = "libs/component-loader", package = "metta-component-loader" }
+libcomponent-loader = { path = "libs/component-loader", package = "vesper-component-loader" }
 vesper-input-event = { path = "libs/input-event" }
 vesper-usb-protocol = { path = "drivers/usb/protocol" }
 driver-protocol = { path = "userspace/tests/driver/protocol" }
@@ -288,6 +289,7 @@ libio-channel = { path = "libs/io-channel", package = "vesper-io-channel" }
 libirqchip = { path = "libs/irqchip", package = "vesper-irqchip" }
 libcpu-start = { path = "libs/cpu-start", package = "vesper-cpu-start" }
 libkicktest = { path = "libs/kicktest", package = "vesper-kicktest" }
+libkickstart-loader = { path = "libs/kickstart-loader", package = "vesper-kickstart-loader" }
 liblocal-irq = { path = "libs/local-irq", package = "vesper-local-irq" }
 liblocking = { path = "libs/locking", package = "vesper-locking" }
 liblog = { path = "libs/log", package = "vesper-log" }

@@ -39,14 +39,14 @@ use {
         image::{BUILDER_ARCHIVE_GUARD, BootImage, BootObjects},
         kickstart_init_el2,
     },
-    libcomponent_loader::{
+    libexception::arch::aarch64::ExceptionOrigin,
+    libimage::ComponentImage,
+    libkickstart_loader::{
         builder::Builder,
         component::{Component, ttbr},
         keys::{BOOT_TABLE_SIZE_BITS, SlotCursor},
         loader::{StackRegion, verify_component, write_init},
     },
-    libexception::arch::aarch64::ExceptionOrigin,
-    libimage::ComponentImage,
     libkicktest::threads,
     libobject::{
         CapError, KeySlot, NotificationKey, ObjectType, RawKey, Rights,

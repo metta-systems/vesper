@@ -39,8 +39,8 @@ use {
         serial::SerialChannelParts,
     },
     libaddress::PhysAddr,
-    libcomponent_loader::builder::Builder,
     libio_channel::{Event, IoRec, NoEvent, Packet, Producer, WaitError},
+    libkickstart_loader::builder::Builder,
     // `libkicktest` supplies the panic handler.
     libkicktest as _,
     libobject::{CapError, EventCountKey},
