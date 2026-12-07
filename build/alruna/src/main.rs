@@ -132,21 +132,7 @@ fn build_arguments(
 /// `--print cfg` output, then `cpu` and `target-feature` from `flags`, for
 /// display.
 fn target_record(cfg: &str, flags: &str) -> String {
-    let value = |line: &str, key: &str| {
-        line.strip_prefix(key)?
-            .strip_prefix("=\"")?
-            .strip_suffix('"')
-            .map(str::to_owned)
-    };
-    let arch = cfg
-        .lines()
-        .find_map(|line| value(line, "target_arch"))
-        .unwrap_or_default();
-    let mut features: Vec<String> = cfg
-        .lines()
-        .filter_map(|line| value(line, "target_feature"))
-        .collect();
-    features.sort();
+    let (arch, features) = arch_and_features(cfg);
 
     // A codegen option is `-C name=value` or `-Cname=value`.
     let mut cpu = String::new();
@@ -171,8 +157,63 @@ fn target_record(cfg: &str, flags: &str) -> String {
     )
 }
 
-/// The target record of a build for `target` with `flags`, from rustc.
-fn resolve_target(target: &Path, flags: &str) -> Result<String> {
+/// The `target_arch` and the sorted `target_feature`s of `cfg`, rustc's
+/// `--print cfg` output.
+fn arch_and_features(cfg: &str) -> (String, Vec<String>) {
+    let value = |line: &str, key: &str| {
+        line.strip_prefix(key)?
+            .strip_prefix("=\"")?
+            .strip_suffix('"')
+            .map(str::to_owned)
+    };
+    let arch = cfg
+        .lines()
+        .find_map(|line| value(line, "target_arch"))
+        .unwrap_or_default();
+    let mut features: Vec<String> = cfg
+        .lines()
+        .filter_map(|line| value(line, "target_feature"))
+        .collect();
+    features.sort();
+    (arch, features)
+}
+
+/// What an image accepts of its components (`VESPER_ACCEPTED_TARGET`, which
+/// image-build checks every component's record against): the architecture
+/// and the union of the features of `cfgs`, one per board of the set and
+/// target spec of the profiles.
+///
+/// # Errors
+///
+/// When the cfgs name different architectures.
+fn accepted_target(cfgs: &[String]) -> Result<String> {
+    let mut arch = None;
+    let mut union: Vec<String> = Vec::new();
+    for cfg in cfgs {
+        let (this_arch, features) = arch_and_features(cfg);
+        match &arch {
+            None => arch = Some(this_arch),
+            Some(known) if *known != this_arch => {
+                bail!("the boards' targets name two architectures, {known} and {this_arch}")
+            }
+            Some(_) => {}
+        }
+        for feature in features {
+            if !union.contains(&feature) {
+                union.push(feature);
+            }
+        }
+    }
+    union.sort();
+    Ok(format!(
+        "arch={}\nfeatures={}\n",
+        arch.unwrap_or_default(),
+        union.join(",")
+    ))
+}
+
+/// rustc's `--print cfg` for `target` with `flags`.
+fn rustc_cfg(target: &Path, flags: &str) -> Result<String> {
     let output = Command::new("rustc")
         .args(["-Zunstable-options", "--print", "cfg", "--target"])
         .arg(target)
@@ -185,7 +226,26 @@ fn resolve_target(target: &Path, flags: &str) -> Result<String> {
             String::from_utf8_lossy(&output.stderr)
         );
     }
-    Ok(target_record(&String::from_utf8(output.stdout)?, flags))
+    Ok(String::from_utf8(output.stdout)?)
+}
+
+/// The target record of a build for `target` with `flags`, from rustc.
+fn resolve_target(target: &Path, flags: &str) -> Result<String> {
+    Ok(target_record(&rustc_cfg(target, flags)?, flags))
+}
+
+/// What an image for `board_set` accepts of its components, from rustc: each
+/// board's baseline on every target spec of the profiles.
+fn resolve_accepted(bsp: &Bsp, profiles: &Profiles, board_set: &str) -> Result<String> {
+    let root = env::current_dir()?;
+    let mut cfgs = Vec::new();
+    for baseline in bsp.baselines(board_set)? {
+        for target in profiles.targets() {
+            let flags = format!("{} {baseline}", profiles.rustflags);
+            cfgs.push(rustc_cfg(&root.join(target), &flags)?);
+        }
+    }
+    accepted_target(&cfgs)
 }
 
 /// Run `command`, and fail as it does.
@@ -233,6 +293,10 @@ fn main() -> Result<ExitCode> {
                 .args(build_arguments(&profiles, profile, &build, &target))
                 .env("CARGO_TARGET_DIR", &build.target_dir)
                 .env("VESPER_TARGET", resolve_target(&target, &flags)?)
+                .env(
+                    "VESPER_ACCEPTED_TARGET",
+                    resolve_accepted(&bsp, &profiles, &build.boards)?,
+                )
                 .env("RUSTFLAGS", flags);
             execute(command)
         }
@@ -249,6 +313,10 @@ fn main() -> Result<ExitCode> {
             command
                 .args(&run.arguments)
                 .env("VESPER_TARGET", resolve_target(&target, &flags)?)
+                .env(
+                    "VESPER_ACCEPTED_TARGET",
+                    resolve_accepted(&bsp, &profiles, &run.boards)?,
+                )
                 .env("RUSTFLAGS", flags);
             execute(command)
         }
@@ -258,7 +326,7 @@ fn main() -> Result<ExitCode> {
 #[cfg(test)]
 mod tests {
     use {
-        super::{Build, build_arguments, rustflags, target_record},
+        super::{Build, accepted_target, build_arguments, rustflags, target_record},
         crate::config::Profiles,
         std::path::{Path, PathBuf},
     };
@@ -299,6 +367,22 @@ mod tests {
             target_record("target_arch=\"aarch64\"\n", "-D warnings"),
             "arch=aarch64\nfeatures=\ncpu=\ntarget-feature=\n"
         );
+    }
+
+    #[test]
+    fn an_image_accepts_the_union_of_its_boards_features() {
+        let rpi3 = "target_arch=\"aarch64\"\ntarget_feature=\"crc\"\n".to_owned();
+        let rpi3_hard =
+            "target_arch=\"aarch64\"\ntarget_feature=\"neon\"\ntarget_feature=\"crc\"\n".to_owned();
+        let rpi5 = "target_arch=\"aarch64\"\ntarget_feature=\"crc\"\ntarget_feature=\"aes\"\n\
+                    target_feature=\"lse\"\n"
+            .to_owned();
+        assert_eq!(
+            accepted_target(&[rpi3.clone(), rpi3_hard, rpi5]).unwrap(),
+            "arch=aarch64\nfeatures=aes,crc,lse,neon\n"
+        );
+        let riscv = "target_arch=\"riscv64\"\n".to_owned();
+        accepted_target(&[rpi3, riscv]).unwrap_err();
     }
 
     #[test]

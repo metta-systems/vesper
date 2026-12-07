@@ -38,6 +38,8 @@ SECTIONS
     .rela.dyn : { *(.rela.dyn .rela.*) } :rodata
     /* NUL-separated device tree `compatible` strings, read by vesper-image-build */
     .irqchip_compatible : { KEEP(*(.irqchip_compatible)) } :rodata
+    /* The target the component was built for (`libimage::target_record!`) */
+    .vesper_target : { KEEP(*(.vesper_target)) } :rodata
 
     . = ALIGN(4096);
     .data :

@@ -66,7 +66,7 @@ SECTIONS
         KEEP(*(.entry_priority))
     }
 
-    /* The target the component was built for: architecture, features, CPU and flags */
+    /* The target the component was built for (`libimage::target_record!`) */
     .vesper_target :
     {
         KEEP(*(.vesper_target))

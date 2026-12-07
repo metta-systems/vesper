@@ -8,6 +8,8 @@
 //! kickstart relocates it into the kernel half and the nucleus calls the
 //! exported [`libirqchip::IrqChipOps`] table (see `libirqchip`).
 
+libimage::target_record!();
+
 use {
     aarch64_cpu::registers::{MPIDR_EL1, Read},
     core::cell::UnsafeCell,

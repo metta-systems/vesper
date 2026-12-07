@@ -20,6 +20,8 @@ host-tests = []
 
 [dependencies]
 arm-gic = { workspace = true }
+# The target record (`target_record!`).
+libimage = { workspace = true }
 libirqchip = { workspace = true }
 
 [dev-dependencies]

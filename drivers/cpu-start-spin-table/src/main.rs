@@ -8,6 +8,8 @@
 //! it and calls the exported [`libcpu_start::CpuStartOps`] table at EL2 with its MMU off
 //! (see `libcpu_start`).
 
+libimage::target_record!();
+
 use {
     core::cell::UnsafeCell,
     cpu_start_spin_table::{ReleaseWord, SpinTable},

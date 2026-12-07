@@ -20,6 +20,35 @@ pub const PAGE_SIZE: u64 = 4096;
 /// [`PAGE_SIZE`] as a byte count.
 pub const PAGE_BYTES: usize = 4096;
 
+/// The section holding the target a component was built for: `key=value`
+/// lines `arch`, `features` (comma-separated, sorted), and `cpu` and
+/// `target-feature` for display only. `alruna` hands it to the build in
+/// `VESPER_TARGET`; [`target_record!`] puts it in the component.
+pub const TARGET_SECTION: &str = ".vesper_target";
+
+/// Put the build's target record (`VESPER_TARGET`, set by `alruna`) in
+/// [`TARGET_SECTION`] of the crate that invokes it; a build that does not go
+/// through `alruna` records an empty section. Invoke it in the crate that
+/// becomes the component, or in one its entry always links: a static in an
+/// unreferenced library object may be dropped.
+#[macro_export]
+macro_rules! target_record {
+    () => {
+        /// The target record `alruna` handed the build.
+        const VESPER_TARGET_RECORD: &[u8] = match option_env!("VESPER_TARGET") {
+            Some(record) => record.as_bytes(),
+            None => b"",
+        };
+
+        /// The component's target record, for assembly and the loader to
+        /// compare with the system's targets.
+        #[cfg_attr(target_os = "vesper", unsafe(link_section = ".vesper_target"))]
+        #[used]
+        static VESPER_TARGET: [u8; VESPER_TARGET_RECORD.len()] =
+            *VESPER_TARGET_RECORD.first_chunk().unwrap();
+    };
+}
+
 /// Access permissions of a section or mapping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Permissions {

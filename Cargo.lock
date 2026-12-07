@@ -961,6 +961,7 @@ name = "cpu-start-psci"
 version = "0.0.1"
 dependencies = [
  "vesper-cpu-start",
+ "vesper-image",
 ]
 
 [[package]]
@@ -970,6 +971,7 @@ dependencies = [
  "aarch64-cpu",
  "vesper-cpu",
  "vesper-cpu-start",
+ "vesper-image",
 ]
 
 [[package]]
@@ -2201,6 +2203,7 @@ dependencies = [
  "arbitrary-int",
  "bitbybit",
  "derive-mmio",
+ "vesper-image",
  "vesper-irqchip",
  "vesper-mmio",
 ]
@@ -2211,6 +2214,7 @@ version = "0.0.1"
 dependencies = [
  "arm-gic",
  "derive-mmio",
+ "vesper-image",
  "vesper-irqchip",
 ]
 
@@ -5837,6 +5841,7 @@ name = "vesper-user-runtime"
 version = "0.0.1"
 dependencies = [
  "cfg-if",
+ "vesper-image",
  "vesper-objects",
  "vesper-print",
  "vesper-qemu",

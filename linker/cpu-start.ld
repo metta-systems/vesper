@@ -39,6 +39,8 @@ SECTIONS
     .rela.dyn : { *(.rela.dyn .rela.*) } :rodata
     /* NUL-separated device tree `enable-method` strings */
     .cpu_start_enable_method : { KEEP(*(.cpu_start_enable_method)) } :rodata
+    /* The target the component was built for (`libimage::target_record!`) */
+    .vesper_target : { KEEP(*(.vesper_target)) } :rodata
 
     . = ALIGN(4096);
     .data :

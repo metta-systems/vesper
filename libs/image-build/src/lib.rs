@@ -81,6 +81,9 @@ pub struct ElfImage {
     /// The `libdevice_driver::CoreSet` mask of the first Thread, from the
     /// `.entry_cores` section (`entry_cores!`); 0, any core, without one
     pub entry_cores: u64,
+    /// The target record from the `.vesper_target` section
+    /// (`libimage::target_record!`); empty without one
+    pub target: String,
 }
 
 /// One further Thread a driver declares (`libdevice_driver::driver_threads!`).
@@ -124,6 +127,7 @@ impl ElfImage {
         let mut driver_threads = Vec::new();
         let mut entry_priority = 0;
         let mut entry_cores = 0;
+        let mut target = String::new();
         for header in &elf.section_headers {
             let Some(name) = elf.shdr_strtab.get_at(header.sh_name) else {
                 continue;
@@ -157,6 +161,10 @@ impl ElfImage {
             }
             if name == ".exports" {
                 exports = parse_exports(&content(), path);
+                continue;
+            }
+            if name == TARGET_SECTION {
+                target = target_text(content(), path);
                 continue;
             }
             if !matches!(name, ".text" | ".rodata" | ".data" | ".bss") || header.sh_size == 0 {
@@ -199,6 +207,7 @@ impl ElfImage {
             driver_threads,
             entry_priority,
             entry_cores,
+            target,
         }
     }
 
@@ -209,6 +218,74 @@ impl ElfImage {
             .find(|(symbol, _, _)| symbol == name)
             .map(|&(_, address, size)| (address, size))
     }
+}
+
+/// The section holding a component's target record (`libimage::TARGET_SECTION`).
+const TARGET_SECTION: &str = ".vesper_target";
+
+/// What the image accepts of its components (`alruna` sets it): `arch` and
+/// the union of its boards' `features`, as `key=value` lines.
+const ACCEPTED_TARGET_VARIABLE: &str = "VESPER_ACCEPTED_TARGET";
+
+/// The text of a target record section.
+fn target_text(content: Vec<u8>, path: &Path) -> String {
+    String::from_utf8(content)
+        .unwrap_or_else(|_| panic!("{}: the target record is not UTF-8", path.display()))
+}
+
+/// Refuse to bundle `binary` when its target `record` is not among what the
+/// image accepts ([`target_accepted`]). A build that does not go through
+/// `alruna` sets no accepted target and checks nothing.
+fn check_component_target(binary: &str, record: &str) {
+    println!("cargo::rerun-if-env-changed={ACCEPTED_TARGET_VARIABLE}");
+    let Ok(accepted) = env::var(ACCEPTED_TARGET_VARIABLE) else {
+        return;
+    };
+    if let Err(reason) = target_accepted(record, &accepted) {
+        panic!("{binary}: {reason}");
+    }
+}
+
+/// Whether a component's target `record` is among what an image `accepted`:
+/// the same architecture, and each of its features among the accepted ones.
+/// The CPU and the flags are only shown.
+///
+/// # Errors
+///
+/// Why the record is not accepted.
+fn target_accepted(record: &str, accepted: &str) -> Result<(), String> {
+    fn field<'a>(text: &'a str, key: &str) -> &'a str {
+        text.lines()
+            .find_map(|line| line.strip_prefix(key)?.strip_prefix('='))
+            .unwrap_or_default()
+    }
+    fn features(text: &str) -> impl Iterator<Item = &str> {
+        field(text, "features")
+            .split(',')
+            .filter(|feature| !feature.is_empty())
+    }
+    if record.is_empty() {
+        return Err("it records no target: it was not built with alruna".to_owned());
+    }
+    if field(record, "arch") != field(accepted, "arch") {
+        return Err(format!(
+            "it is built for {}, the image for {}",
+            field(record, "arch"),
+            field(accepted, "arch")
+        ));
+    }
+    let missing: Vec<&str> = features(record)
+        .filter(|feature| !features(accepted).any(|known| known == *feature))
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "it is built with {}, which no board of the image has (cpu {}, target-feature {})",
+        missing.join(", "),
+        field(record, "cpu"),
+        field(record, "target-feature")
+    ))
 }
 
 /// The NUL-separated strings of a section such as `.driver_compatible`.
@@ -608,6 +685,9 @@ pub struct PrivilegedElf {
     pub ops_offset: u64,
     /// The device tree strings it serves (`kind.list_section`), in order
     pub compatible: Vec<String>,
+    /// The target record from the `.vesper_target` section
+    /// (`libimage::target_record!`); empty without one
+    pub target: String,
 }
 
 /// One family of position-independent components: what its manifest entries are called,
@@ -777,11 +857,22 @@ impl PrivilegedElf {
             .filter(|compatible| !compatible.is_empty())
             .unwrap_or_else(|| panic!("{display}: missing the {} list", kind.list_section));
 
+        let target = elf
+            .section_headers
+            .iter()
+            .find(|header| elf.shdr_strtab.get_at(header.sh_name) == Some(TARGET_SECTION))
+            .map_or_default(|header| {
+                let start = usize::try_from(header.sh_offset).unwrap_or(usize::MAX);
+                let end = start + usize::try_from(header.sh_size).unwrap_or(usize::MAX);
+                target_text(bytes[start..end].to_vec(), path)
+            });
+
         Self {
             segments,
             relocations,
             ops_offset,
             compatible,
+            target,
         }
     }
 }
@@ -821,6 +912,7 @@ fn bundle_pie(manifest: &str, include: &[&str], kind: PieKind) {
         manifest.pie_entries.iter().filter(|entry| entry.key == key)
     {
         let image = PrivilegedElf::read_kind(&find_artifact(binary), kind);
+        check_component_target(binary, &image.target);
         let stem = name.to_uppercase();
 
         let segments: Vec<_> = image
@@ -1153,6 +1245,7 @@ pub fn bundle_components_replacing(
     for component in &components {
         let path = find_component_artifact(&component.binary, &fp_components);
         let image = ElfImage::read(&path);
+        check_component_target(&component.binary, &image.target);
         let fp_simd = scanned_fp_simd_flag(
             &path,
             &component.binary,
@@ -1181,6 +1274,7 @@ pub fn bundle_components_replacing(
     for driver in &driver_entries {
         let path = find_component_artifact(&driver.component.binary, &fp_components);
         let image = ElfImage::read(&path);
+        check_component_target(&driver.component.binary, &image.target);
         let fp_simd = scanned_fp_simd_flag(&path, &driver.component.binary, &fp_components, false);
         assert!(
             !image.driver_compatible.is_empty() || !driver.settings.nodes.is_empty(),
@@ -1370,10 +1464,41 @@ fn component_context(
 #[cfg(test)]
 mod tests {
     use {
-        super::{DriverThread, fp_simd_flag, parse_threads},
+        super::{DriverThread, fp_simd_flag, parse_threads, target_accepted},
         fp_scan::{FpClass, Hit},
         std::path::Path,
     };
+
+    /// An image for rpi3 to rpi5 accepts rpi3 and rpi5 components, soft- and
+    /// hard-float; an rpi3-only image refuses an rpi5 component and a plain
+    /// hard-float `cortex-a53` one (aes, sha2), whatever their CPU says.
+    #[test]
+    fn an_image_accepts_only_its_boards_features() {
+        let rpi3_to_rpi5 = "arch=aarch64\nfeatures=aes,crc,lse,neon,pmuv3,sha2\n";
+        let rpi3 = "arch=aarch64\nfeatures=crc,neon,pmuv3\n";
+        let component = |features: &str, cpu: &str| {
+            format!("arch=aarch64\nfeatures={features}\ncpu={cpu}\ntarget-feature=\n")
+        };
+        let rpi3_soft = component("crc,pmuv3", "cortex-a53");
+        let rpi3_hard = component("crc,neon,pmuv3", "cortex-a53");
+        let rpi5 = component("aes,crc,lse,neon,pmuv3,sha2", "cortex-a76");
+        let plain_a53 = component("aes,crc,neon,pmuv3,sha2", "cortex-a53");
+        for record in [&rpi3_soft, &rpi3_hard, &rpi5, &plain_a53] {
+            assert_eq!(target_accepted(record, rpi3_to_rpi5), Ok(()));
+        }
+        assert_eq!(target_accepted(&rpi3_soft, rpi3), Ok(()));
+        assert_eq!(target_accepted(&rpi3_hard, rpi3), Ok(()));
+        for record in [&rpi5, &plain_a53] {
+            let refusal = target_accepted(record, rpi3).unwrap_err();
+            assert!(refusal.contains("aes"), "{refusal}");
+        }
+        assert!(target_accepted("", rpi3).is_err(), "no record");
+        let riscv = "arch=riscv64\nfeatures=\n";
+        assert!(
+            target_accepted(riscv, rpi3).is_err(),
+            "another architecture"
+        );
+    }
 
     /// A `.driver_threads` record is 24 bytes: the entry, the priority and
     /// seven zeroes, then the `CoreSet` mask (`libdevice_driver::ThreadDeclaration`).

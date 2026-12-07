@@ -8,6 +8,8 @@
 //! kickstart relocates it into the kernel half and the nucleus calls the
 //! exported [`libirqchip::IrqChipOps`] table (see `libirqchip`).
 
+libimage::target_record!();
+
 use {
     core::cell::UnsafeCell,
     irqchip_gicv2::{Gic400, IPI_LINE, LINE_COUNT},

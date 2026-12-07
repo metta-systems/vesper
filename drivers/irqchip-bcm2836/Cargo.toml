@@ -23,6 +23,8 @@ aarch64-cpu = { workspace = true }
 arbitrary-int = { workspace = true }
 bitbybit = { workspace = true }
 derive-mmio = { workspace = true }
+# The target record (`target_record!`).
+libimage = { workspace = true }
 libirqchip = { workspace = true }
 libmmio = { workspace = true }
 

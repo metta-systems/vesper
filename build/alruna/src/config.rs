@@ -53,6 +53,19 @@ impl Bsp {
     ///
     /// A board the BSP does not have.
     pub fn baseline(&self, board_set: &str) -> Result<&str> {
+        self.baselines(board_set)?
+            .first()
+            .copied()
+            .with_context(|| format!("`{board_set}` names no board"))
+    }
+
+    /// The rustflags of the baseline of every board of `board_set`, oldest
+    /// first.
+    ///
+    /// # Errors
+    ///
+    /// A board the BSP does not have.
+    pub fn baselines(&self, board_set: &str) -> Result<Vec<&str>> {
         let wanted: Vec<&str> = board_set.split('+').collect();
         for name in &wanted {
             if !self.boards.iter().any(|board| board.name == *name) {
@@ -67,11 +80,12 @@ impl Bsp {
                 );
             }
         }
-        self.boards
+        Ok(self
+            .boards
             .iter()
-            .find(|board| wanted.contains(&board.name.as_str()))
+            .filter(|board| wanted.contains(&board.name.as_str()))
             .map(|board| board.rustflags.as_str())
-            .with_context(|| format!("`{board_set}` names no board"))
+            .collect())
     }
 }
 
@@ -147,6 +161,17 @@ impl Profiles {
             .iter()
             .find(|profile| profile.name == name)
             .with_context(|| format!("there is no profile `{name}`"))
+    }
+
+    /// Every target spec a profile builds for, once each.
+    pub fn targets(&self) -> Vec<&str> {
+        let mut targets: Vec<&str> = Vec::new();
+        for profile in &self.list {
+            if !targets.contains(&profile.target.as_str()) {
+                targets.push(&profile.target);
+            }
+        }
+        targets
     }
 }
 
@@ -254,6 +279,12 @@ mod tests {
         ] {
             assert_eq!(bsp.baseline(board_set).unwrap(), baseline, "{board_set}");
         }
+        // Every board of a set, oldest first, whatever order the set names.
+        assert_eq!(
+            bsp.baselines("rpi5+rpi3").unwrap(),
+            [rpi3, "-C target-cpu=cortex-a76"]
+        );
+        bsp.baselines("rpi3+pi9").unwrap_err();
     }
 
     #[test]
@@ -271,6 +302,13 @@ mod tests {
             "targets/aarch64-metta-none-hardfloat.json"
         );
         assert_eq!(compositor.cargo_config.len(), 4);
+        assert_eq!(
+            profiles.targets(),
+            [
+                "targets/aarch64-metta-none-eabi.json",
+                "targets/aarch64-metta-none-hardfloat.json"
+            ]
+        );
         assert!(profiles.profile("lint").unwrap().rustflags.is_empty());
         profiles.profile("none").unwrap_err();
     }

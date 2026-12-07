@@ -206,9 +206,12 @@ features, cfgs and tuning.
 - **In this tree** the baselines are in `build/bsp/raspberry-pi.kdl` and the profiles in
   `build/profiles.kdl`, both KDL. An image for several boards is built for the oldest board's
   baseline. `alruna` hands the build its target record (`VESPER_TARGET`: architecture, features,
-  CPU, `target-feature` flags), and the userspace runtime puts it in `.vesper_target` of every
-  EL0 component. Privileged components, Kickstart and the nucleus record nothing yet, and nothing
-  reads or compares the records.
+  CPU, `target-feature` flags), and `libimage::target_record!` puts it in `.vesper_target` of
+  every EL0 component (through the userspace runtime) and every privileged component. `alruna`
+  also passes what the image accepts (`VESPER_ACCEPTED_TARGET`: the architecture and the union
+  of the features of each board of the set on each target spec of the profiles), and image-build
+  refuses to bundle a component whose record is missing or has a feature outside it. Kickstart
+  and the nucleus record nothing yet, and the loader does not compare at run time.
 - Each target multiplies the packages. Packages are keyed by their resolved settings, and
   `vesper.lock` records the hash of these, so changing one profile rebuilds only what uses it.
 
