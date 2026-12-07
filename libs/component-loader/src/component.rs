@@ -9,7 +9,7 @@ use {
     libimage::ComponentImage,
     libobject::{AddressSpaceKey, KeySlot, KeyTableKey, ObjectType, RawKey, Rights},
     nucleus::objects::{
-        ArchObjectsImpl, KeyTable, Nucleus,
+        ArchObjectsImpl, Nucleus,
         arch_objects::{AddressSpaceId, AddressSpaceObject},
     },
 };
@@ -49,8 +49,8 @@ impl Builder<'_> {
     /// Provision a component: carve its table with `guard`, `CopyDerive` its
     /// key into the well-known self-table slot, create its `AddressSpace`
     /// with Retype and bind the table to it (which installs the
-    /// `Thread.Return` sentinel at Slot(1)), grant the self-`AddressSpace`
-    /// slot, then give it a root chain and an ASID. The `AddressSpace`
+    /// `Thread.Return` sentinel at Slot(1)), `CopyDerive` its key into the
+    /// self-`AddressSpace` slot, then give it a root chain and an ASID. The `AddressSpace`
     /// allows FP/SIMD when `image`, the component it is for, does
     /// (`ComponentImage::fp_simd`).
     pub fn component(
@@ -114,22 +114,25 @@ impl Builder<'_> {
             });
         let address_space = self.address_space_id(address_space_key);
         // Drivers map and export through this key (`DriverInit::address_space`).
-        // CopyDerive does not take AddressSpace keys, so it is a bootstrap grant.
-        // SAFETY: Retype initialized the component table's carve, which stays
-        // live while bound; no other borrow is live and no invocation runs
-        // while it is held.
-        unsafe { &mut *KeyTable::at_carve(table_addr) }
-            .insert(
-                KeySlot::SELF_ADDRESS_SPACE,
-                self.entry(address_space_key),
-                guard,
+        let self_address_space_key = self
+            .self_table
+            .copy_derive(
+                address_space_key,
+                &table,
+                KeySlot::SELF_ADDRESS_SPACE.0,
+                Rights::all(),
             )
-            .unwrap_or_else(|failure| {
+            .unwrap_or_else(|error| {
                 panic!(
-                    "component self-AddressSpace grant failed: {:?}",
-                    failure.error.code()
+                    "component self-AddressSpace CopyDerive failed: {:?}",
+                    error.code()
                 )
             });
+        assert_eq!(
+            self_address_space_key,
+            crate::keys::table_key(guard, KeySlot::SELF_ADDRESS_SPACE.0, 1),
+            "the component's self-AddressSpace key must be the one DriverInit names"
+        );
         let l2 = self.root_chain(address_space_key, slots);
         let asid = Self::assign_asid(address_space_key);
         Component {

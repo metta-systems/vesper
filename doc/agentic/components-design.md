@@ -186,7 +186,7 @@ Provided by the [MEMORY-4](memory-design.md#memory-4-frame-memory-attributes): `
 
 ### The component loader
 
-`libs/component-loader` loads components for Kickstart and the test kernels. Today it also links `kernel/nucleus` to carve the boot objects from the boot Untyped's watermark, grant Frames over the retained boot image, write the component's own `KeyTable` and `AddressSpace` keys straight into its table, copy writable segments through the kernel's direct map, and look up kernel identities (table address, `AddressSpaceId`, TTBR). An EL0 loader can do none of these; the sections below are the maintainer's decisions of 2026-12-07.
+`libs/component-loader` loads components for Kickstart and the test kernels. Today it also links `kernel/nucleus` to carve the boot objects from the boot Untyped's watermark, grant Frames over the retained boot image, copy writable segments through the kernel's direct map, and look up kernel identities (table address, `AddressSpaceId`, TTBR). An EL0 loader can do none of these; the sections below are the maintainer's decisions of 2026-12-07.
 
 #### COMPONENTS-38: a loading crate on invocations, and Kickstart's bootstrap layer
 
@@ -196,6 +196,6 @@ The loader is split in two. A loading crate uses only invocations (Retype, `Addr
 
 The loading crate lives in `vesper-sdk`, beside the runtime and `libimage`, since both `vesper-nucleus` (Kickstart) and `vesper-system` (the EL0 loader) use it.
 
-#### COMPONENTS-40: no `SELF_ADDRESS_SPACE` for components
+#### COMPONENTS-40: the component's own `AddressSpace` key by CopyDerive
 
-Components get no key to their own `AddressSpace` in `SELF_ADDRESS_SPACE`, from the EL0 loader or from Kickstart: CopyDerive and Move do not accept `AddressSpace` keys, and no component reads the slot. The boot Thread's own slot and the kicktest fixtures keep it.
+A component keeps a key to its own `AddressSpace` in `SELF_ADDRESS_SPACE`: drivers map their registers and Frames and create their Invocations through it (`DriverInit::address_space`). The loader places it as it places `SELF_KEYTABLE`, by CopyDerive of its own key, which CopyDerive accepts for this ([capabilities contract](capabilities-contract.md), the CopyDerive allowlist); Move and lending through `CallWithKey` do not take it.
