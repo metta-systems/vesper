@@ -1,3 +1,6 @@
+// Kickstart's boot set: the nucleus and its privileged components.
+include "kernel/kickstart/boot.compdl"
+
 // What driver-test bundles (see vesper-image-build): the probe driver, loaded
 // by Kickstart once per enabled device tree node it serves. Its interface
 // directory declares the echo_v1 interface it exports and the imports.if

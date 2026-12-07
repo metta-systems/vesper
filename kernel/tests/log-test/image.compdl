@@ -1,3 +1,6 @@
+// Kickstart's boot set: the nucleus and its privileged components.
+include "kernel/kickstart/boot.compdl"
+
 // What log-test bundles (see vesper-image-build): the PL011 driver, the log
 // server holding its serial channel, the probe whose Threads overflow a stack
 // and panic, and the root dispatcher.

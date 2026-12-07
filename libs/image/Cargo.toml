@@ -1,7 +1,7 @@
 [package]
 name = "vesper-image"
 
-description = "Image descriptions shared by Vesper's boot loader and component builders: sections, permissions, the nucleus and privileged images, and the archive of bundled userspace components."
+description = "The boot image's archive of bundled components, shared by Vesper's boot loader and component builders, and the layout of its nucleus and position-independent components."
 
 authors = { workspace = true }
 categories = { workspace = true }
@@ -16,6 +16,10 @@ version = { workspace = true }
 [dependencies]
 # The archive reader, re-exported for the generated `components.rs`.
 libcomponent-metadata = { workspace = true }
+
+[dev-dependencies]
+# The archive writer, to build the components the tests lay out.
+libcomponent-metadata = { workspace = true, features = ["alloc"] }
 
 [features]
 # Opt in to standard host integration tests, not the freestanding test-device workflow.

@@ -39,6 +39,11 @@ libobject = { workspace = true }
 libprint = { workspace = true }
 libqemu = { workspace = true }
 nucleus = { workspace = true, features = ["smp_test"] }
+# The generated `components.rs` reads the archive through it.
+libimage = { workspace = true }
+
+[build-dependencies]
+libimage-build = { workspace = true }
 
 [[bin]]
 name = "smp-test"

@@ -1,0 +1,33 @@
+// Kickstart's boot set (see vesper-image-build), which every image Kickstart
+// boots includes: the nucleus, and the position-independent components
+// Kickstart lays out itself. Only Kickstart reads them from the archive.
+
+// Built with the nucleus linker script; `binary` is the cargo binary name.
+nucleus {
+    binary "nucleus"
+}
+
+// Privileged (EL1) components, built position-independent with
+// linker/privileged.ld (`just _build-privileged`). Kickstart loads the
+// interrupt controller whose `compatible` list matches the device tree's root
+// interrupt controller; one image carries them all.
+
+privileged "bcm2836" {
+    binary "irqchip-bcm2836"
+}
+
+privileged "gicv2" {
+    binary "irqchip-gicv2"
+}
+
+// Start-method components, built position-independent with linker/cpu-start.ld
+// (`just _build-cpu-start`). Kickstart loads the one whose `enable-method` every
+// `/cpus` node names, and calls it at EL2 to start the secondary cores.
+
+cpu-start "spin_table" {
+    binary "cpu-start-spin-table"
+}
+
+cpu-start "psci" {
+    binary "cpu-start-psci"
+}

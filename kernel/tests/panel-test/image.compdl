@@ -1,3 +1,6 @@
+// Kickstart's boot set: the nucleus and its privileged components.
+include "kernel/kickstart/boot.compdl"
+
 // What panel-test bundles (see vesper-image-build): only what the SPI panel
 // needs on a board, whose lines the log server writes on the UART: the PL011,
 // the mailbox (the core clock's fastest rate), the gpio component (the SPI

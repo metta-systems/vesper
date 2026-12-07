@@ -1,3 +1,6 @@
+// Kickstart's boot set: the nucleus and its privileged components.
+include "kernel/kickstart/boot.compdl"
+
 // What endpoint-test bundles (see vesper-image-build): its userspace
 // components. `binary` is the cargo binary name, built with
 // userspace/runtime/user.ld.

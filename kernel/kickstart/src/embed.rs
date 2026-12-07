@@ -1,12 +1,45 @@
-// Include generated types
-include!(concat!(env!("OUT_DIR"), "/kernel_sections.rs"));
+//! The image's archive (`doc/split.md`, decision 10), which the bundling
+//! image links into its `.components` section (`linker/kickstart.ld`), and
+//! the parts of it only Kickstart reads: the nucleus and the
+//! position-independent components it lays out itself.
 
-/// Privileged components bundled from `image.compdl` (`PRIVILEGED`).
-pub mod privileged {
-    include!(concat!(env!("OUT_DIR"), "/privileged.rs"));
+use libimage::archive::{Archive, Component, Kind};
+
+unsafe extern "C" {
+    static __COMPONENTS_START: u8;
+    static __COMPONENTS_END: u8;
 }
 
-/// Start-method components bundled from `image.compdl` (`CPU_START`).
-pub mod cpu_start {
-    include!(concat!(env!("OUT_DIR"), "/cpu_start.rs"));
+/// The image's archive, checked.
+pub fn archive() -> Archive<'static> {
+    // SAFETY: the linker script brackets the `.components` section, which the
+    // bundling image fills with its archive and nothing writes.
+    let bytes = unsafe {
+        let start = &raw const __COMPONENTS_START;
+        let end = &raw const __COMPONENTS_END;
+        core::slice::from_raw_parts(start, end.offset_from_unsigned(start))
+    };
+    Archive::open(bytes).unwrap_or_else(|error| panic!("the boot archive does not read: {error:?}"))
+}
+
+/// The archive's components of `kind`.
+pub fn of_kind(kind: Kind) -> impl Iterator<Item = Component<'static>> + Clone {
+    archive()
+        .components()
+        .filter(move |component| component.kind() == kind)
+}
+
+/// The nucleus the image bundles.
+pub fn nucleus() -> Component<'static> {
+    of_kind(Kind::Nucleus)
+        .next()
+        .expect("the image bundles no nucleus (include kernel/kickstart/boot.compdl)")
+}
+
+/// The address of the nucleus export `name` (one of image-build's
+/// `NUCLEUS_EXPORTS`).
+pub fn nucleus_export(name: &str) -> u64 {
+    nucleus()
+        .export(name)
+        .unwrap_or_else(|| panic!("the nucleus does not export {name}"))
 }

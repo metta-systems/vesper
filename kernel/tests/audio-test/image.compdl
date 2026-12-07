@@ -1,3 +1,6 @@
+// Kickstart's boot set: the nucleus and its privileged components.
+include "kernel/kickstart/boot.compdl"
+
 // What audio-test bundles (see vesper-image-build): the clock manager component,
 // loaded by Kickstart for the `brcm,bcm2835-cprman` node, and the PWM audio
 // driver, loaded for the `brcm,bcm2835-pwm` node, which only the test tree

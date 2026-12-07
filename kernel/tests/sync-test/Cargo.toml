@@ -50,6 +50,11 @@ libobject = { workspace = true }
 libprint = { workspace = true }
 libqemu = { workspace = true }
 nucleus = { workspace = true }
+# The generated `components.rs` reads the archive through it.
+libimage = { workspace = true }
+
+[build-dependencies]
+libimage-build = { workspace = true }
 
 [[bin]]
 name = "sync-test"

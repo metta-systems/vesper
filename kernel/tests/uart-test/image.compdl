@@ -1,3 +1,6 @@
+// Kickstart's boot set: the nucleus and its privileged components.
+include "kernel/kickstart/boot.compdl"
+
 // What uart-test bundles (see vesper-image-build): the PL011 driver, loaded
 // by Kickstart once per enabled `arm,pl011` node.
 

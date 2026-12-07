@@ -10,7 +10,7 @@
 // holds the PL011's serial channel and writes the lines of the compositor,
 // Wood, the synthesiser, the audio driver, the SD controller, the PCIe root
 // complex and the USB components to the UART.
-include "kernel/kickstart/platform.compdl"
+include "kernel/kickstart/boot.compdl" "kernel/kickstart/platform.compdl"
 
 // The PWM audio driver, loaded for the `brcm,bcm2835-pwm` node, which only the
 // test tree (`just _test-wood`) or the board's `pwm-2chan` overlay enable. Wood's

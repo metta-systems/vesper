@@ -18,6 +18,10 @@
 //! the semihosting exit status is the result; on a board (`just boot-smp-test`) the
 //! console shows `smp-test: PASS` or `smp-test: FAIL`.
 
+mod components {
+    //! The image's archive (generated from `image.compdl`): Kickstart's boot set.
+    include!(concat!(env!("OUT_DIR"), "/components.rs"));
+}
 mod roots;
 
 use {

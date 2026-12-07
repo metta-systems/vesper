@@ -1,3 +1,6 @@
+// Kickstart's boot set: the nucleus and its privileged components.
+include "kernel/kickstart/boot.compdl"
+
 // What usb-test bundles (see vesper-image-build): the DWC2 host controller
 // component, loaded by Kickstart once per enabled `brcm,bcm2708-usb` node, and
 // a test client. The client is a program:

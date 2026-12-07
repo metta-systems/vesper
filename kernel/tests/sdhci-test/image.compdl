@@ -1,3 +1,6 @@
+// Kickstart's boot set: the nucleus and its privileged components.
+include "kernel/kickstart/boot.compdl"
+
 // What sdhci-test bundles (see vesper-image-build): the SDHCI component,
 // loaded by Kickstart for each enabled node it serves, and a test client.
 // The client is a program: Kickstart

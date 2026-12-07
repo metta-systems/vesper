@@ -5,8 +5,14 @@
 struct PageAligned<const N: usize>([u8; N]);
 
 /// The image's archive (`doc/split.md`, decision 10): its components'
-/// loadable pages and records, and the resources they map.
+/// loadable pages and records, and the resources they map. Kickstart reads it
+/// through the `.components` section's bounds, so it is kept even unnamed.
 #[unsafe(link_section = ".components")]
+#[used]
+#[allow(
+    clippy::large_include_file,
+    reason = "the archive is the whole image's content, nucleus included"
+)]
 static ARCHIVE: PageAligned<{{length}}> =
     PageAligned(*include_bytes!(concat!(env!("OUT_DIR"), "/archive.bin")));
 

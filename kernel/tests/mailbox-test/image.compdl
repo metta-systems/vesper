@@ -1,3 +1,6 @@
+// Kickstart's boot set: the nucleus and its privileged components.
+include "kernel/kickstart/boot.compdl"
+
 // What mailbox-test bundles (see vesper-image-build): the mailbox, power and
 // fb components, loaded for the VideoCore mailbox, power management and
 // framebuffer nodes, and a test client. The client is a program:

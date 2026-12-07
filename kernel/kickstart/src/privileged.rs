@@ -2,7 +2,7 @@
 //!
 //! The root interrupt controller is the one the CPU's generic timer is wired
 //! to: the (inherited) `interrupt-parent` of the `arm,armv7-timer` /
-//! `arm,armv8-timer` node. The bundled [`PrivilegedImage`] whose
+//! `arm,armv8-timer` node. The archive's interrupt controller whose
 //! `compatible` list names it is loaded, together with every other enabled
 //! interrupt controller node it drives (cascaded controllers).
 //!
@@ -28,7 +28,7 @@ use {
         },
         is_compatible, phandle, regions,
     },
-    libimage::{PAGE_BYTES, PAGE_SIZE, PrivilegedImage},
+    libimage::{PAGE_BYTES, PAGE_SIZE, archive::Component},
     libirqchip::{
         Controller, IrqChipConfig, MAX_CONTROLLERS, MAX_REGIONS, MAX_SPECIFIER_CELLS, MmioRegion,
         PlatformHandoff, Specifier,
@@ -58,19 +58,18 @@ struct PlannedController {
 
 /// What the device tree asks for, decided before any memory is committed.
 pub struct IrqChipPlan {
-    image: &'static PrivilegedImage,
+    image: Component<'static>,
     controller_count: usize,
     controllers: [PlannedController; MAX_CONTROLLERS],
     physical_timer: Specifier,
 }
 
 /// The first of `node`'s `compatible` strings `image` drives, as a kind.
-fn kind_in(image: &PrivilegedImage, node: &Node<'_, '_, '_>) -> Option<u32> {
+fn kind_in(image: Component<'_>, node: &Node<'_, '_, '_>) -> Option<u32> {
     image
-        .compatible
-        .iter()
+        .compatible()
         .find(|compatible| is_compatible(node, compatible))
-        .and_then(|compatible| image.kind_of(compatible))
+        .and_then(|compatible| libimage::kind_of(image, compatible))
 }
 
 fn plan_controller(kind: u32, node: &Node<'_, '_, '_>) -> PlannedController {
@@ -94,14 +93,13 @@ fn plan_controller(kind: u32, node: &Node<'_, '_, '_>) -> PlannedController {
 /// bundled component, or the timer interrupt cannot be read.
 pub fn plan(
     device_tree: &DeviceTree<'_, '_>,
-    images: &[&'static PrivilegedImage],
+    mut images: impl Iterator<Item = Component<'static>>,
 ) -> Result<IrqChipPlan, &'static str> {
     let tree = device_tree.index();
     let root =
         root_interrupt_controller(tree).ok_or("no generic timer with an interrupt-parent")?;
     let (image, root_kind) = images
-        .iter()
-        .find_map(|image| kind_in(image, &root).map(|kind| (*image, kind)))
+        .find_map(|image| kind_in(image, &root).map(|kind| (image, kind)))
         .ok_or("no bundled component drives the root interrupt controller")?;
 
     let mut plan = IrqChipPlan {
@@ -133,7 +131,7 @@ pub fn plan(
 
     semi::println!(
         "🥾 Interrupt controller: {} ({} controllers), physical timer {:?}",
-        image.name,
+        image.name(),
         plan.controller_count,
         plan.physical_timer.cells()
     );
@@ -147,7 +145,10 @@ pub fn plan(
 /// If memory cannot be allocated or a mapping fails.
 pub fn load(plan: &IrqChipPlan, setup: &mut MmuSetup) -> Result<PlatformHandoff, &'static str> {
     let image = plan.image;
-    let size = image.total_size();
+    let (_, size) = libimage::extent(image);
+    let ops_offset = image
+        .export("IRQCHIP_OPS")
+        .ok_or("the interrupt controller exports no IRQCHIP_OPS")?;
     let phys = setup
         .allocator()
         .alloc_pages(
@@ -158,18 +159,16 @@ pub fn load(plan: &IrqChipPlan, setup: &mut MmuSetup) -> Result<PlatformHandoff,
     // SAFETY: kickstart runs with the MMU off at EL2; the freshly allocated
     // pages are identity-accessible and exclusively ours.
     let memory = unsafe { core::slice::from_raw_parts_mut(phys.as_mut_ptr::<u8>(), size) };
-    image
-        .load_into(memory, PRIVILEGED_BASE)
+    libimage::load_into(image, memory, PRIVILEGED_BASE)
         .map_err(|_load_error| "cannot lay out the interrupt controller component")?;
 
-    for segment in image.segments {
-        let pages = segment.meta.size.div_ceil(PAGE_BYTES) as u64;
-        for page in 0..pages {
-            let offset = segment.meta.virt_addr + page * PAGE_SIZE;
+    for segment in image.segments() {
+        for page in 0..segment.size.div_ceil(PAGE_SIZE) {
+            let offset = segment.virt_addr + page * PAGE_SIZE;
             setup.map_privileged_page(
                 VirtAddr::new(PRIVILEGED_BASE + offset),
                 PhysAddr::new(phys.as_u64() + offset),
-                segment.meta.permissions,
+                MemoryPermissions::of(&segment),
                 ("⚡ Interrupt controller mapping", Alloc::Persistent),
             )?;
         }
@@ -212,15 +211,15 @@ pub fn load(plan: &IrqChipPlan, setup: &mut MmuSetup) -> Result<PlatformHandoff,
 
     semi::println!(
         "🥾 Loaded {} at {:#x}: {} KiB, ops at {:#x}",
-        image.name,
+        image.name(),
         PRIVILEGED_BASE,
         size / 1024,
-        PRIVILEGED_BASE + image.ops_offset
+        PRIVILEGED_BASE + ops_offset
     );
     record_kernel_owned(plan);
     record_controller_order(plan);
     Ok(PlatformHandoff {
-        ops: PRIVILEGED_BASE + image.ops_offset,
+        ops: PRIVILEGED_BASE + ops_offset,
         config,
         physical_timer: plan.physical_timer,
     })

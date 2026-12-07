@@ -1,3 +1,6 @@
+// Kickstart's boot set: the nucleus and its privileged components.
+include "kernel/kickstart/boot.compdl"
+
 // What board-test bundles (see vesper-image-build): the drivers being brought
 // up on new boards, whose lines the log server writes on the UART; Kickstart
 // itself prints on semihosting only once it drops to EL1.

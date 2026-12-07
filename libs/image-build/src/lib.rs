@@ -4,11 +4,9 @@
 //!   `.exports` table and the component's description (its exported
 //!   interfaces and imports, `libcomponent-metadata`) from an `AArch64` ELF
 //!   file.
-//! - [`generate_kernel`] emits the description of the nucleus a manifest
-//!   names, which kickstart loads at boot (`KERNEL: libimage::KernelImage`).
-//! - [`bundle_components`] packs the components a manifest lists into the
-//!   image's archive (`libimage::archive`), linked into a `.components`
-//!   section.
+//! - [`bundle_components`] packs everything a manifest lists, the nucleus and
+//!   Kickstart's position-independent components included, into the image's
+//!   archive (`libimage::archive`), linked into a `.components` section.
 //!
 //! [`manifest`] documents the manifest: a component declaration list,
 //! `image.compdl`.
@@ -24,7 +22,6 @@ use {
         section_header::{SHF_EXECINSTR, SHF_WRITE, SHT_NOBITS},
     },
     libcomponent_metadata::{DESCRIPTION_SECTION, Description, Provider, archive},
-    minijinja::{Environment, Value, context, syntax::SyntaxConfig},
     std::{
         env, fs,
         path::{Path, PathBuf},
@@ -53,12 +50,6 @@ pub struct Section {
     pub executable: bool,
     /// File content (empty for `.bss`)
     pub data: Vec<u8>,
-}
-
-impl Section {
-    fn tag(&self) -> String {
-        self.name.trim_start_matches('.').to_uppercase()
-    }
 }
 
 /// The parts of an ELF image the builders use.
@@ -545,141 +536,27 @@ fn load_manifest(manifest: &str, include: &[&str]) -> (PathBuf, Manifest) {
 
 // ─── Nucleus ────────────────────────────────────────────────────────────
 
-/// Generate `$OUT_DIR/kernel_sections.rs` for the nucleus named by the
-/// manifest's `nucleus` entry: the section blobs, their metadata, and
-/// `KERNEL: libimage::KernelImage`. `include` is as for [`bundle_components`].
-pub fn generate_kernel(manifest: &str, include: &[&str]) {
-    let (manifest_path, manifest) = load_manifest(manifest, include);
-    let binary = manifest
-        .nucleus
-        .unwrap_or_else(|| panic!("{}: expected a `nucleus`", manifest_path.display()));
-    let path = find_artifact(&binary);
-    let image = ElfImage::read(&path);
-    assert!(
-        image.load_sections.iter().any(|section| section.executable),
-        "{}: the nucleus has no code; it was linked without the nucleus linker script \
-         (a test build overwrites it under the same profile)",
-        path.display()
-    );
-    let out = out_dir();
+/// The archive name of the nucleus, which no other entry of a list may take.
+pub const NUCLEUS_NAME: &str = "nucleus";
 
-    let sections: Vec<_> = image
-        .load_sections
-        .iter()
-        .map(|section| {
-            let bin_file = format!("kernel_{}.bin", section.name.trim_start_matches('.'));
-            fs::write(out.join(&bin_file), &section.data)
-                .unwrap_or_else(|error| panic!("cannot write {bin_file}: {error}"));
-            println!(
-                "cargo::warning=info: Extracted {}: vaddr=0x{:016X}, size=0x{:X}, align={}, perms=R{}{}",
-                section.name,
-                section.virt_addr,
-                section.size,
-                section.alignment,
-                if section.writable { "W" } else { "-" },
-                if section.executable { "X" } else { "-" },
-            );
-            context! {
-                name => match section.name.as_str() {
-                    ".text" => "Nucleus code".to_string(),
-                    ".rodata" => "Nucleus read-only data".to_string(),
-                    ".data" => "Nucleus data".to_string(),
-                    other => other.to_string(),
-                },
-                meta_name => format!("{}_META", section.tag()),
-                bin_name => format!("KERNEL_{}_BIN", section.tag()),
-                bin_file,
-                virt_addr => section.virt_addr,
-                size => section.size,
-                align => section.alignment,
-                r => true,
-                w => section.writable,
-                x => section.executable,
-            }
-        })
-        .collect();
+/// The nucleus symbols its archive entry exports, for Kickstart: the vector
+/// table (first), the bottom of the kernel stacks, and the boot-only entries
+/// it calls.
+pub const NUCLEUS_EXPORTS: [&str; 6] = [
+    "__exception_vectors_start",
+    "__STACK_VIRT_BOTTOM",
+    "nucleus_set_anchor",
+    "nucleus_set_platform",
+    "nucleus_set_board_console",
+    "nucleus_secondary_idle",
+];
 
-    let bss = image.bss.as_ref().expect("the nucleus has no .bss section");
-    let (vectors, vectors_size) = image
-        .symbol("__exception_vectors_start")
-        .expect("the nucleus must define __exception_vectors_start");
-    assert_eq!(vectors & 0x7FF, 0, "the vector table must be 2 KiB aligned");
-    let (stack_virt_bottom, _) = image
-        .symbol("__STACK_VIRT_BOTTOM")
-        .expect("the nucleus must define __STACK_VIRT_BOTTOM");
-    let (nucleus_set_anchor_virt, _) = image
-        .symbol("nucleus_set_anchor")
-        .expect("the nucleus must export nucleus_set_anchor");
-    let (nucleus_set_platform_virt, _) = image
-        .symbol("nucleus_set_platform")
-        .expect("the nucleus must export nucleus_set_platform");
-    let (nucleus_set_board_console_virt, _) = image
-        .symbol("nucleus_set_board_console")
-        .expect("the nucleus must export nucleus_set_board_console");
-    let (nucleus_secondary_idle_virt, _) = image
-        .symbol("nucleus_secondary_idle")
-        .expect("the nucleus must export nucleus_secondary_idle");
-
-    render(
-        "kernel_sections.rs",
-        &context! {
-            virt_addr => image.virt_base,
-            sections => sections,
-            bss => context! { virt_addr => bss.virt_addr, size => bss.size, align => bss.alignment },
-            vectors => context! {
-                virt_addr => vectors,
-                size => if vectors_size > 0 { vectors_size } else { 0x800 },
-                align => 2048,
-            },
-            stack_virt_bottom,
-            nucleus_set_anchor_virt,
-            nucleus_set_platform_virt,
-            nucleus_set_board_console_virt,
-            nucleus_secondary_idle_virt,
-        },
-    );
-}
-
-/// Render the template of the generated file `file` in `$OUT_DIR` with
-/// `context`, and write it there.
-fn render(file: &str, context: &Value) {
-    render_as(file, file, context);
-}
-
-/// Render the template `file` with `context` into `$OUT_DIR/<output>`.
-fn render_as(file: &str, output: &str, context: &Value) {
-    let mut environment = Environment::new();
-    environment.set_syntax(
-        SyntaxConfig::builder()
-            .trim_blocks(true)
-            .build()
-            .expect("valid template syntax"),
-    );
-    environment.add_filter("address", |value: usize| format!("0x{value:016X}"));
-    environment.add_filter("hex", |value: usize| format!("0x{value:X}"));
-    // An interface type code: 16 lowercase hex digits.
-    environment.add_filter("code", |value: usize| format!("0x{value:016x}"));
-    // minijinja renders booleans Python-style (`True`/`False`); this replaces
-    // the builtin `bool` filter to emit Rust literals.
-    environment.add_filter("bool", |value: bool| value.to_string());
-    for (name, source) in [
-        (
-            "kernel_sections.rs",
-            include_str!("kernel_sections.template.rs"),
-        ),
-        ("privileged.rs", include_str!("privileged.template.rs")),
-        ("components.rs", include_str!("components.template.rs")),
-    ] {
-        environment
-            .add_template(name, source)
-            .unwrap_or_else(|error| panic!("invalid template for {name}: {error}"));
-    }
-    let rendered = environment
-        .get_template(file)
-        .and_then(|template| template.render(context))
-        .unwrap_or_else(|error| panic!("cannot render {file}: {error:#}"));
-    fs::write(out_dir().join(output), rendered)
-        .unwrap_or_else(|error| panic!("cannot write {output}: {error}"));
+/// Write `$OUT_DIR/components.rs` for an archive of `length` bytes.
+fn render_components(length: usize) {
+    let rendered =
+        include_str!("components.template.rs").replace("{{length}}", &length.to_string());
+    fs::write(out_dir().join("components.rs"), rendered)
+        .unwrap_or_else(|error| panic!("cannot write components.rs: {error}"));
 }
 
 // ─── Privileged components ──────────────────────────────────────────────
@@ -724,9 +601,8 @@ pub struct PieKind {
     pub list_section: &'static str,
     /// Its linker script, for diagnostics
     pub link_script: &'static str,
-    /// The generated file and the static listing every image in it
-    pub output: &'static str,
-    pub list_name: &'static str,
+    /// Its kind in the archive
+    pub archive_kind: archive::Kind,
 }
 
 /// Interrupt-controller components (`libirqchip`): served by `compatible`.
@@ -735,8 +611,7 @@ pub const INTERRUPT_CONTROLLERS: PieKind = PieKind {
     ops_symbol: "IRQCHIP_OPS",
     list_section: ".irqchip_compatible",
     link_script: "linker/privileged.ld",
-    output: "privileged.rs",
-    list_name: "PRIVILEGED",
+    archive_kind: archive::Kind::InterruptController,
 };
 
 /// Start-method components (`libcpu-start`): served by `enable-method`.
@@ -745,8 +620,7 @@ pub const START_METHODS: PieKind = PieKind {
     ops_symbol: "CPU_START_OPS",
     list_section: ".cpu_start_enable_method",
     link_script: "linker/cpu-start.ld",
-    output: "cpu_start.rs",
-    list_name: "CPU_START",
+    archive_kind: archive::Kind::StartMethod,
 };
 
 impl PrivilegedElf {
@@ -899,91 +773,6 @@ impl PrivilegedElf {
     }
 }
 
-/// Bundle the `privileged` entries of `manifest` (relative to the crate)
-/// into `$OUT_DIR/privileged.rs`: one `pub static <NAME>:
-/// libimage::PrivilegedImage` per component plus `pub static PRIVILEGED:
-/// &[&PrivilegedImage]`, empty when the manifest lists none.
-///
-/// Each entry names the component (an identifier) and its cargo `binary`,
-/// built with `linker/privileged.ld` as a PIE. `include` is as for
-/// [`bundle_components`].
-pub fn bundle_privileged(manifest: &str, include: &[&str]) {
-    bundle_pie(manifest, include, INTERRUPT_CONTROLLERS);
-}
-
-/// Bundle the `cpu-start` entries of `manifest` (relative to the crate) into
-/// `$OUT_DIR/cpu_start.rs`: one `pub static <NAME>: libimage::PrivilegedImage` per
-/// start-method component, whose `compatible` lists the `enable-method` values it
-/// implements, plus `pub static CPU_START: &[&PrivilegedImage]`, empty when the manifest
-/// lists none.
-///
-/// Each entry names the component (an identifier) and its cargo `binary`, built with
-/// `linker/cpu-start.ld` as a PIE. `include` is as for [`bundle_components`].
-pub fn bundle_cpu_start(manifest: &str, include: &[&str]) {
-    bundle_pie(manifest, include, START_METHODS);
-}
-
-/// Bundle the manifest entries of `kind` into `$OUT_DIR/<kind.output>`.
-fn bundle_pie(manifest: &str, include: &[&str], kind: PieKind) {
-    let (_, manifest) = load_manifest(manifest, include);
-    let out = out_dir();
-    let key = kind.manifest_key;
-
-    let mut components = Vec::new();
-    for PieEntry { name, binary, .. } in
-        manifest.pie_entries.iter().filter(|entry| entry.key == key)
-    {
-        let image = PrivilegedElf::read_kind(&find_artifact(binary), kind);
-        check_component_target(binary, &image.target);
-        let stem = name.to_uppercase();
-
-        let segments: Vec<_> = image
-            .segments
-            .iter()
-            .enumerate()
-            .map(|(index, segment)| {
-                let bin_file = format!("{key}_{name}_{index}.bin");
-                fs::write(out.join(&bin_file), &segment.data)
-                    .unwrap_or_else(|error| panic!("cannot write {bin_file}: {error}"));
-                context! {
-                    blob => format!("{stem}_SEGMENT_{index}"),
-                    len => segment.data.len(),
-                    bin_file,
-                    offset => segment.offset,
-                    size => segment.mem_size,
-                    writable => segment.writable,
-                    executable => segment.executable,
-                }
-            })
-            .collect();
-        let relocations: Vec<_> = image
-            .relocations
-            .iter()
-            .map(|(offset, addend)| context! { offset, addend })
-            .collect();
-        println!(
-            "cargo::warning=info: Bundled {key} {name} ({binary}): {} segments, {} relocations, serves [{}]",
-            image.segments.len(),
-            image.relocations.len(),
-            image.compatible.join(", ")
-        );
-        components.push(context! {
-            name,
-            binary,
-            stem,
-            compatible => image.compatible,
-            segments,
-            relocations,
-            ops_offset => image.ops_offset,
-        });
-    }
-    render_as(
-        "privileged.rs",
-        kind.output,
-        &context! { components, page_size => PAGE_SIZE, list_name => kind.list_name },
-    );
-}
-
 // ─── Components ─────────────────────────────────────────────────────────
 
 /// A `privileged` or `cpu-start` manifest entry.
@@ -1130,15 +919,17 @@ fn import_problems(described: &[(String, String, Vec<Description>)]) -> Vec<Stri
     problems
 }
 
-/// Bundle the `component`, `program` and `driver` entries of `manifest`
-/// (relative to the crate) into the image's archive (`doc/split.md`,
-/// decision 10), `$OUT_DIR/archive.bin`, and `$OUT_DIR/components.rs`, which
-/// links it page-aligned into the `.components` section and gives
+/// Bundle every entry of `manifest` (relative to the crate) into the image's
+/// archive (`doc/split.md`, decision 10), `$OUT_DIR/archive.bin`, and
+/// `$OUT_DIR/components.rs`, which links it page-aligned into the
+/// `.components` section and gives
 /// `pub fn archive() -> libimage::archive::Archive<'static>`.
 ///
-/// The archive holds every entry's loadable pages and records, in manifest
-/// order (the components and programs, then the drivers), and every resource
-/// they map. A driver's or program's records also carry its image list
+/// The archive holds every entry's loadable pages and records and every
+/// resource they map: first the `nucleus` (named [`NUCLEUS_NAME`], exporting
+/// [`NUCLEUS_EXPORTS`]), the `privileged` and the `cpu-start` entries, which
+/// Kickstart lays out itself, then in manifest order the components and
+/// programs, then the drivers. A driver's or program's records also carry its image list
 /// settings, the strings of its `.driver_compatible` section, its first
 /// Thread's priority (`.entry_priority`) and its `.driver_threads`. A
 /// `program` (with `budget-ns`, `memory`, `video-memory` like a driver's) has
@@ -1179,8 +970,21 @@ pub fn bundle_components_replacing(
     let fp_components = fp_components();
     // Every bundled entry's name, binary and description, for the import check.
     let mut described = Vec::new();
-    // The archive's entries (decision 10), and the resources the components map.
-    let mut archived = Vec::new();
+    // The archive's entries (decision 10): Kickstart's own first, then the
+    // components; and the resources the components map.
+    let mut archived: Vec<_> = manifest
+        .nucleus
+        .iter()
+        .map(|binary| nucleus_entry(binary))
+        .collect();
+    for entry in &manifest.pie_entries {
+        let kind = if entry.key == INTERRUPT_CONTROLLERS.manifest_key {
+            INTERRUPT_CONTROLLERS
+        } else {
+            START_METHODS
+        };
+        archived.push(pie_entry(&entry.name, &entry.binary, kind));
+    }
     let mut archived_resources: Vec<archive::ResourceEntry> = Vec::new();
     for name in components
         .iter()
@@ -1264,7 +1068,7 @@ pub fn bundle_components_replacing(
         problems.join("\n")
     );
     let length = write_archive(&out, &archived, &archived_resources);
-    render("components.rs", &context! { length });
+    render_components(length);
 }
 
 /// Write the image's archive (`doc/split.md`, decision 10) to
@@ -1390,7 +1194,6 @@ fn archive_entry(
         })
         .collect();
     let settings = settings.map(|settings| archive::Settings {
-        compatible: image.driver_compatible.clone(),
         nodes: settings.nodes.clone(),
         budget_ns: settings.budget_ns,
         memory_bits: settings.memory_bits,
@@ -1431,7 +1234,122 @@ fn archive_entry(
         interfaces,
         imports,
         mappings,
+        compatible: image.driver_compatible.clone(),
+        relocations: Vec::new(),
         settings,
+    }
+}
+
+/// The archive entry of the nucleus `binary`: its sections, `.bss`, and as
+/// exports the symbols Kickstart needs (`NUCLEUS_EXPORTS`).
+fn nucleus_entry(binary: &str) -> archive::ComponentEntry {
+    let path = find_artifact(binary);
+    let image = ElfImage::read(&path);
+    assert!(
+        image.load_sections.iter().any(|section| section.executable),
+        "{}: the nucleus has no code; it was linked without the nucleus linker script \
+         (a test build overwrites it under the same profile)",
+        path.display()
+    );
+    // The nucleus records no target yet (`doc/split.md`, build configuration).
+    let bss = image.bss.as_ref().expect("the nucleus has no .bss section");
+    let segments = image
+        .load_sections
+        .iter()
+        .chain([bss])
+        .map(|section| {
+            // Kickstart maps every section with its own permissions.
+            assert_eq!(
+                section.virt_addr % PAGE_SIZE,
+                0,
+                "{}: {} must be page-aligned (use linker/nucleus.ld)",
+                path.display(),
+                section.name
+            );
+            archive::SegmentEntry {
+                name: section.name.clone(),
+                virt_addr: section.virt_addr,
+                size: section.size,
+                alignment: section.alignment.max(1),
+                writable: section.writable,
+                executable: section.executable,
+                data: section.data.clone(),
+            }
+        })
+        .collect();
+    let exports = NUCLEUS_EXPORTS
+        .iter()
+        .map(|symbol| {
+            let (address, _) = image
+                .symbol(symbol)
+                .unwrap_or_else(|| panic!("{}: the nucleus must define {symbol}", path.display()));
+            (symbol.to_string(), address)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        exports[0].1 & 0x7FF,
+        0,
+        "the vector table must be 2 KiB aligned"
+    );
+    println!(
+        "cargo::warning=info: Bundled the nucleus ({binary}): {} sections",
+        image.load_sections.len()
+    );
+    archive::ComponentEntry {
+        name: NUCLEUS_NAME.to_string(),
+        kind: archive::Kind::Nucleus,
+        segments,
+        entry: None,
+        fp_simd: false,
+        exports,
+        interfaces: Vec::new(),
+        imports: Vec::new(),
+        mappings: Vec::new(),
+        compatible: Vec::new(),
+        relocations: Vec::new(),
+        settings: None,
+    }
+}
+
+/// The archive entry of the position-independent component `name` of `kind`
+/// (`binary`): its segments by offset, its relocations, what it serves as
+/// `compatible`, and its operation table as its one export.
+fn pie_entry(name: &str, binary: &str, kind: PieKind) -> archive::ComponentEntry {
+    let image = PrivilegedElf::read_kind(&find_artifact(binary), kind);
+    check_component_target(binary, &image.target);
+    println!(
+        "cargo::warning=info: Bundled {} {name} ({binary}): {} segments, {} relocations, serves [{}]",
+        kind.manifest_key,
+        image.segments.len(),
+        image.relocations.len(),
+        image.compatible.join(", ")
+    );
+    archive::ComponentEntry {
+        name: name.to_string(),
+        kind: kind.archive_kind,
+        segments: image
+            .segments
+            .into_iter()
+            .enumerate()
+            .map(|(index, segment)| archive::SegmentEntry {
+                name: format!("segment {index}"),
+                virt_addr: segment.offset,
+                size: segment.mem_size,
+                alignment: PAGE_SIZE,
+                writable: segment.writable,
+                executable: segment.executable,
+                data: segment.data,
+            })
+            .collect(),
+        entry: None,
+        fp_simd: false,
+        exports: vec![(kind.ops_symbol.to_string(), image.ops_offset)],
+        interfaces: Vec::new(),
+        imports: Vec::new(),
+        mappings: Vec::new(),
+        compatible: image.compatible,
+        relocations: image.relocations,
+        settings: None,
     }
 }
 

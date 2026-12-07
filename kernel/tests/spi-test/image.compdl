@@ -1,3 +1,6 @@
+// Kickstart's boot set: the nucleus and its privileged components.
+include "kernel/kickstart/boot.compdl"
+
 // What spi-test bundles (see vesper-image-build): the PL011 driver, the
 // mailbox (the core clock's fastest rate), the gpio component (the SPI pins and
 // chip selects), the spi component for SPI0 and the probe driver for the panel

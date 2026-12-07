@@ -15,7 +15,7 @@
 use {
     crate::{
         boot_info::{BOOT_INFO, BootInfoMemRegion, DeviceUntypedRange},
-        embed::{NUCLEUS_SET_ANCHOR_VIRT, NUCLEUS_SET_PLATFORM_VIRT},
+        embed::nucleus_export,
         print_my_sp, privileged,
     },
     core::cell::UnsafeCell,
@@ -556,7 +556,7 @@ pub fn bootstrap_nucleus() -> BootState {
     // boot-only one-shot write before any syscall.
     unsafe {
         let setter = core::mem::transmute::<u64, unsafe extern "C" fn(*mut Nucleus<ArchObjectsImpl>)>(
-            NUCLEUS_SET_ANCHOR_VIRT,
+            nucleus_export("nucleus_set_anchor"),
         );
         setter(nucleus_ptr);
     }
@@ -571,7 +571,7 @@ pub fn bootstrap_nucleus() -> BootState {
             let install = core::mem::transmute::<
                 u64,
                 unsafe extern "C" fn(*const libirqchip::PlatformHandoff) -> u32,
-            >(NUCLEUS_SET_PLATFORM_VIRT);
+            >(nucleus_export("nucleus_set_platform"));
             install(handoff)
         };
         assert_ne!(

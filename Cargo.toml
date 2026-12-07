@@ -323,7 +323,6 @@ audio-pwm-bcm2835 = { path = "drivers/audio-pwm-bcm2835" }
 usb = { path = "interfaces/usb/server" }
 usb-client = { path = "interfaces/usb/client" }
 usb-core = { path = "drivers/usb" }
-usb-hid = { path = "drivers/usb-hid" }
 input = { path = "interfaces/input/server" }
 input-client = { path = "interfaces/input/client" }
 compositor-server = { path = "interfaces/compositor/server" }
@@ -397,7 +396,6 @@ tokio-stream = { version = "0.1" }
 # build.rs
 #==========
 goblin = { version = "0.10" }
-minijinja = { version = "3" }
 # The component description format (build/metadata): postcard behind a header
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }

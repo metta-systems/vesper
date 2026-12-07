@@ -1,3 +1,6 @@
+// Kickstart's boot set: the nucleus and its privileged components.
+include "kernel/kickstart/boot.compdl"
+
 // What placement-test bundles (see vesper-image-build): four copies of a
 // program whose one unpinned Thread spins, which Kickstart starts on the boot
 // core, and the root dispatcher, whose idle cores pull them until each core

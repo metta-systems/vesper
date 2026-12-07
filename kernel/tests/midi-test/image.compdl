@@ -1,3 +1,6 @@
+// Kickstart's boot set: the nucleus and its privileged components.
+include "kernel/kickstart/boot.compdl"
+
 // What midi-test bundles (see vesper-image-build): Wood's music path and
 // nothing else. The drivers of audio-test (the gpio component, the clock
 // manager, the DMA controller and the PWM audio driver), the mailbox component

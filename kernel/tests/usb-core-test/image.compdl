@@ -1,3 +1,6 @@
+// Kickstart's boot set: the nucleus and its privileged components.
+include "kernel/kickstart/boot.compdl"
+
 // What usb-core-test bundles (see vesper-image-build): the DWC2 host controller
 // component, loaded by Kickstart once per enabled `brcm,bcm2708-usb` node, the
 // PL011 driver whose serial channel carries the USB core's trace, and the USB

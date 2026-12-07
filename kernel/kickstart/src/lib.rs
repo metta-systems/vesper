@@ -57,6 +57,7 @@ use {
         is_enabled,
         pci::{PciSpace, is_host_bridge, pci_ranges},
     },
+    libimage::archive::Kind,
     liblocking::interface::Mutex,
     libmapping::{AccessPermissions, AttributeFields, MemAttributes},
     libqemu::semihosting as semi,
@@ -434,7 +435,7 @@ pub fn kickstart_init_el2(dtb: u32, run_entry: u64) -> ! {
 
     // Pick the interrupt controller component while the device tree index is
     // live; it is loaded once the kernel half is laid out.
-    let irqchip_plan = privileged::plan(&device_tree, embed::privileged::PRIVILEGED)
+    let irqchip_plan = privileged::plan(&device_tree, embed::of_kind(Kind::InterruptController))
         .inspect_err(|reason| {
             semi::println!("🥾 No interrupt controller: {reason}");
         })
@@ -445,7 +446,7 @@ pub fn kickstart_init_el2(dtb: u32, run_entry: u64) -> ! {
 
     // Pick the start-method component the same way; without one the system runs on
     // the boot core alone.
-    let cpu_start_plan = cpu_start::plan(&device_tree, embed::cpu_start::CPU_START)
+    let cpu_start_plan = cpu_start::plan(&device_tree, embed::of_kind(Kind::StartMethod))
         .inspect_err(|reason| {
             semi::println!("🥾 No secondary cores: {reason}");
         })
@@ -717,7 +718,7 @@ fn el1_entry() -> ! {
         // store, and `base` is the PL011 mapped as device memory for good.
         unsafe {
             let set = core::mem::transmute::<u64, unsafe extern "C" fn(usize)>(
-                embed::NUCLEUS_SET_BOARD_CONSOLE_VIRT,
+                embed::nucleus_export("nucleus_set_board_console"),
             );
             set(base);
         }

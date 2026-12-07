@@ -8,8 +8,8 @@
 // What the language cannot say is checked when the list is read: names are
 // unique identifiers, `memory` is a power of two, paths are relative without
 // `..` (they are looked for in the list's directory, then in the include
-// directories), and an included list names no nucleus, privileged or
-// start-method components and no further lists.
+// directories), an included list names no further lists, and the list with
+// those it includes has at most one nucleus.
 
 document {
     info {

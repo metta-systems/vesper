@@ -1,8 +1,9 @@
 // Boot allocator, Section mapping, memory permissions
 
 use {
-    crate::{boot_info::BOOT_INFO, loader::LoadableSection},
+    crate::boot_info::BOOT_INFO,
     libaddress::{PhysAddr, VirtAddr},
+    libimage::archive,
     liblocking::interface::Mutex,
     libmapping::AttributeFields,
     libqemu::semihosting as semi,
@@ -92,7 +93,36 @@ impl BootAllocator {
 }
 
 /// Memory protection flags (shared with the image descriptions).
-pub use libimage::Permissions as MemoryPermissions;
+/// Access permissions of a boot mapping.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MemoryPermissions {
+    pub readable: bool,
+    pub writable: bool,
+    pub executable: bool,
+}
+
+impl core::fmt::Display for MemoryPermissions {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "{}{}{}",
+            if self.readable { "R" } else { "-" },
+            if self.writable { "W" } else { "-" },
+            if self.executable { "X" } else { "-" }
+        )
+    }
+}
+
+impl MemoryPermissions {
+    /// The permissions of an archive segment, which is always readable.
+    pub const fn of(segment: &archive::Segment<'_>) -> Self {
+        Self {
+            readable: true,
+            writable: segment.writable,
+            executable: segment.executable,
+        }
+    }
+}
 
 /// `AArch64` page-table flags for a boot mapping with `permissions`.
 pub const fn pte_flags(permissions: MemoryPermissions) -> u64 {
@@ -127,8 +157,8 @@ pub struct KernelLayout {
     pub virt_base: VirtAddr,
     /// Total size of kernel in physical memory
     pub total_size: usize,
-    /// Section metadata (for page table setup)
-    pub sections: &'static [LoadableSection],
+    /// The nucleus in the archive: its sections, for page table setup
+    pub nucleus: archive::Component<'static>,
     /// BSS physical address (for zeroing)
     pub bss_phys: PhysAddr,
     /// BSS virtual address (for kernel mapping)
@@ -160,17 +190,18 @@ impl KernelLayout {
         self.vectors_virt.as_u64()
     }
 
+    /// The file-backed sections (`.bss` is [`Self::bss_mapping`]).
     pub fn iter_sections(&self) -> impl Iterator<Item = SectionMapping> + '_ {
-        self.sections.iter().map(move |section| {
-            let offset = section.meta.offset_from_base(self.virt_base.as_u64());
-            SectionMapping {
-                name: section.meta.name,
-                phys_start: PhysAddr::new(self.phys_base.as_u64() + offset),
-                virt_start: VirtAddr::new(section.meta.virt_addr),
-                size: section.meta.size,
-                permissions: section.meta.permissions,
-            }
-        })
+        self.nucleus
+            .segments()
+            .filter(|segment| !segment.data.is_empty())
+            .map(move |segment| SectionMapping {
+                name: segment.name,
+                phys_start: self.virt_to_phys(VirtAddr::new(segment.virt_addr)),
+                virt_start: VirtAddr::new(segment.virt_addr),
+                size: usize::try_from(segment.size).unwrap_or(usize::MAX),
+                permissions: MemoryPermissions::of(&segment),
+            })
     }
 
     pub fn bss_mapping(&self) -> Option<SectionMapping> {

@@ -17,6 +17,11 @@
 #[cfg(feature = "debug_kernel")]
 mod suite;
 
+mod components {
+    //! The image's archive (generated from `image.compdl`): Kickstart's boot set.
+    include!(concat!(env!("OUT_DIR"), "/components.rs"));
+}
+
 // `libkicktest` supplies the panic handler, so it is linked in every build.
 use {kickstart::kickstart_init_el2, libkicktest as _, libqemu::semihosting as semi};
 

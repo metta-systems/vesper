@@ -1,3 +1,6 @@
+// Kickstart's boot set: the nucleus and its privileged components.
+include "kernel/kickstart/boot.compdl"
+
 // What layout-test bundles (see vesper-image-build): the mailbox and fb
 // components, the compositor driving the framebuffer as its one output, and the
 // layout client twice: as `arranger`, which may arrange the outputs

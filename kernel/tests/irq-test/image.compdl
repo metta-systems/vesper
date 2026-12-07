@@ -1,3 +1,6 @@
+// Kickstart's boot set: the nucleus and its privileged components.
+include "kernel/kickstart/boot.compdl"
+
 // What irq-test bundles (see vesper-image-build): its EL0 interrupt
 // receiver. `binary` is the cargo binary name, built with
 // userspace/runtime/user.ld.

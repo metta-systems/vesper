@@ -69,8 +69,11 @@ port exists). Work on the physical split starts after the boundaries hold inside
      parser.
    - For this slice the archive stays inside the Kickstart image, one `include_bytes!` blob in
      place of the generated statics; a separate boot file comes with step 6.
-   - The EL0 components and the resources go in first; the nucleus, the privileged and the
-     cpu-start components stay generated statics until a later slice.
+   - Everything an image bundles is in its one archive: the nucleus, the privileged and the
+     cpu-start components (each with its own kind, which only Kickstart reads) and the EL0
+     components and resources. Every image list includes `kernel/kickstart/boot.compdl`,
+     which names the first three; Kickstart finds the archive through the `.components`
+     section's bounds.
    - A test kernel names a component by its list name, looked up in the archive at boot.
 
 ## Three layers of a running system
@@ -96,7 +99,7 @@ into the boot archive or stored on the volume.
 
 | Today | Generic platform image |
 |---|---|
-| EL0 components are packed in an archive compiled into the Kickstart image; the nucleus and the privileged components are generated statics | Kickstart reads a separate archive; the loader reads packages |
+| The nucleus, the privileged and the EL0 components are packed in an archive compiled into the Kickstart image | Kickstart reads a separate archive; the loader reads packages |
 | Kickstart loads and wires everything at EL1, once, before anything runs | The same wiring, as a library, also runs in an EL0 loader at any later time |
 | An import is linked at boot or never | An import can be linked when its exporter arrives |
 | `via component <name>` names a manifest entry (the namespace until a real one replaces it, components design) | A namespace that also knows components loaded later |
@@ -146,9 +149,7 @@ An interface private to one component's own parts can stay with it.
 ## Self-describing components
 
 The step everything else rests on. Image-build reads each component's interfaces from its ELF
-(decision 9) and packs the EL0 components and resources into an archive (decision 10); the
-nucleus, the privileged and the cpu-start components are still generated Rust compiled into the
-image.
+(decision 9) and packs every component and resource into an archive (decision 10).
 
 1. **The ELF carries its description.** It already has `.exports`, `.driver_compatible`,
    `.driver_threads`, `.entry_priority` and `.entry_cores`, and now the interfaces it exports and
@@ -156,10 +157,12 @@ image.
    `.vesper_description`) and its architecture and features with the CPU and flags for display
    (`.vesper_target`). Still to add: whether it uses FP/SIMD, and the SDK version it was built
    with once there is an SDK repo.
-2. **An archive replaces the generated statics.** For the EL0 components and resources: their
-   pages, page-aligned so the read-only ones still map in place, and fixed-layout records that
-   Kickstart, `component-loader` and the test kernels read in place (`libimage::archive`). The
-   nucleus, the privileged and the cpu-start components are still to move.
+2. **An archive replaces the generated statics.** Every component's pages, page-aligned so the
+   read-only ones still map in place, and fixed-layout records that Kickstart,
+   `component-loader` and the test kernels read in place (`libimage::archive`); the nucleus and
+   the position-independent components carry their exports and relocations there, and Kickstart
+   lays them out with `libimage::load_into`. Still generated: the small `components.rs` that
+   links the archive into the image, until the separate boot file of step 6.
 3. **Assembly only packs.** It picks ELFs, checks that imports match exports by type code, that
    every part has the locked SDK version and that its architecture and features are among the
    requested targets', and writes the archive. It compiles no Rust.

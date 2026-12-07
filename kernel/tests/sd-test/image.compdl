@@ -1,3 +1,6 @@
+// Kickstart's boot set: the nucleus and its privileged components.
+include "kernel/kickstart/boot.compdl"
+
 // What sd-test bundles (see vesper-image-build): the SDHOST component, loaded
 // by Kickstart for the enabled `brcm,bcm2835-sdhost` node, and a test client.
 // The client is a program: Kickstart

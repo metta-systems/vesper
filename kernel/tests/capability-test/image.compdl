@@ -1,0 +1,4 @@
+// What capability-test bundles (see vesper-image-build): only Kickstart's boot
+// set, the nucleus and its privileged components; its checks run in the boot
+// Thread.
+include "kernel/kickstart/boot.compdl"

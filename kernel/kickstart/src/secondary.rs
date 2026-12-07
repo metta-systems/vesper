@@ -369,7 +369,9 @@ extern "C" fn secondary_el1() -> ! {
     // SAFETY: the nucleus is loaded and mapped in the kernel half, and exports its
     // secondary wait as an `extern "C" fn() -> !`.
     let idle = unsafe {
-        core::mem::transmute::<u64, extern "C" fn() -> !>(crate::embed::NUCLEUS_SECONDARY_IDLE_VIRT)
+        core::mem::transmute::<u64, extern "C" fn() -> !>(crate::embed::nucleus_export(
+            "nucleus_secondary_idle",
+        ))
     };
     idle()
 }

@@ -42,10 +42,28 @@ enum Table {
     Threads,
     Names,
     Resources,
+    Relocations,
     Strings,
 }
 
-const TABLES: usize = 12;
+const TABLES: usize = 13;
+
+/// Every table, in header order.
+const ALL_TABLES: [Table; TABLES] = [
+    Table::Components,
+    Table::Segments,
+    Table::Imports,
+    Table::Providers,
+    Table::Links,
+    Table::Interfaces,
+    Table::Exports,
+    Table::Mappings,
+    Table::Threads,
+    Table::Names,
+    Table::Resources,
+    Table::Relocations,
+    Table::Strings,
+];
 
 impl Table {
     /// Bytes of one record (one byte for the string area).
@@ -54,7 +72,11 @@ impl Table {
             Self::Components => 128,
             Self::Segments => 40,
             Self::Imports => 72,
-            Self::Providers | Self::Interfaces | Self::Exports | Self::Resources => 16,
+            Self::Providers
+            | Self::Interfaces
+            | Self::Exports
+            | Self::Resources
+            | Self::Relocations => 16,
             Self::Links => 12,
             Self::Mappings | Self::Threads => 24,
             Self::Names => 8,
@@ -93,6 +115,42 @@ pub enum Kind {
     Driver,
     /// Loaded once at boot, without a node
     Program,
+    /// The kernel, copied by Kickstart into the kernel half
+    Nucleus,
+    /// A position-independent EL1 interrupt controller (`libirqchip`):
+    /// `compatible` lists what it drives, export `IRQCHIP_OPS` is its
+    /// operation table
+    InterruptController,
+    /// A position-independent EL2 start method (`libcpu-start`):
+    /// `compatible` lists the `enable-method`s it implements, export
+    /// `CPU_START_OPS` is its operation table
+    StartMethod,
+}
+
+impl Kind {
+    #[cfg(feature = "alloc")]
+    const fn code(self) -> u8 {
+        match self {
+            Self::Component => 0,
+            Self::Driver => 1,
+            Self::Program => 2,
+            Self::Nucleus => 3,
+            Self::InterruptController => 4,
+            Self::StartMethod => 5,
+        }
+    }
+
+    const fn from_code(code: u8) -> Option<Self> {
+        Some(match code {
+            0 => Self::Component,
+            1 => Self::Driver,
+            2 => Self::Program,
+            3 => Self::Nucleus,
+            4 => Self::InterruptController,
+            5 => Self::StartMethod,
+            _ => return None,
+        })
+    }
 }
 
 /// What a driver or program instance receives beyond its node's registers
@@ -114,7 +172,8 @@ pub enum Extra {
 mod write {
     use {
         super::{
-            Extra, HEADER_BYTES, Kind, MAGIC, PAGE_BYTES, TABLES, Table, VERSION, table_at, u32_at,
+            ALL_TABLES, Extra, HEADER_BYTES, Kind, MAGIC, PAGE_BYTES, TABLES, Table, VERSION,
+            table_at, u32_at,
         },
         alloc::{string::String, vec::Vec},
     };
@@ -163,7 +222,6 @@ mod write {
         reason = "each flag mirrors an independent image list key"
     )]
     pub struct Settings {
-        pub compatible: Vec<String>,
         pub nodes: Vec<String>,
         pub budget_ns: u64,
         pub memory_bits: u8,
@@ -194,6 +252,12 @@ mod write {
         pub imports: Vec<ImportEntry>,
         /// `(resource name, virtual address)` of each resource it maps, in order
         pub mappings: Vec<(String, u64)>,
+        /// The device tree strings it serves: a driver's `compatible`, what an
+        /// interrupt controller drives, a start method's `enable-method`s
+        pub compatible: Vec<String>,
+        /// `(offset, addend)` of each `R_AARCH64_RELATIVE` relocation of a
+        /// position-independent component
+        pub relocations: Vec<(u64, u64)>,
         /// Its settings, for a driver or a program
         pub settings: Option<Settings>,
     }
@@ -288,25 +352,11 @@ mod write {
         }
         let pages_start = offset.next_multiple_of(PAGE_BYTES);
         let mut offset = HEADER_BYTES;
-        let tables = [
-            Table::Components,
-            Table::Segments,
-            Table::Imports,
-            Table::Providers,
-            Table::Links,
-            Table::Interfaces,
-            Table::Exports,
-            Table::Mappings,
-            Table::Threads,
-            Table::Names,
-            Table::Resources,
-            Table::Strings,
-        ];
-        for table in tables {
+        for table in ALL_TABLES {
             archive.extend_from_slice(&pair(length(offset), writer.count(table)));
             offset += writer.tables[table as usize].len();
         }
-        for table in tables {
+        for table in ALL_TABLES {
             archive.extend_from_slice(&writer.tables[table as usize]);
         }
         archive.resize(pages_start, 0);
@@ -402,11 +452,28 @@ mod write {
         }
         let mappings = pair(first_mapping, length(component.mappings.len()));
 
-        let empty = pair(writer.count(Table::Threads), 0);
-        let (threads, compatible, nodes, settings) = match &component.settings {
+        let names = |writer: &mut Writer, list: &[String]| {
+            let first = writer.count(Table::Names);
+            for text in list {
+                let reference = writer.string(text);
+                writer.push(Table::Names, &reference);
+            }
+            pair(first, length(list.len()))
+        };
+        let compatible = names(writer, &component.compatible);
+
+        let first_relocation = writer.count(Table::Relocations);
+        for (offset, addend) in &component.relocations {
+            let mut record = Vec::with_capacity(16);
+            record.extend_from_slice(&offset.to_le_bytes());
+            record.extend_from_slice(&addend.to_le_bytes());
+            writer.push(Table::Relocations, &record);
+        }
+        let relocations = pair(first_relocation, length(component.relocations.len()));
+
+        let (threads, nodes, settings) = match &component.settings {
             None => (
-                empty,
-                pair(writer.count(Table::Names), 0),
+                pair(writer.count(Table::Threads), 0),
                 pair(writer.count(Table::Names), 0),
                 None,
             ),
@@ -420,17 +487,8 @@ mod write {
                     writer.push(Table::Threads, &record);
                 }
                 let threads = pair(first_thread, length(settings.threads.len()));
-                let names = |writer: &mut Writer, list: &[String]| {
-                    let first = writer.count(Table::Names);
-                    for text in list {
-                        let reference = writer.string(text);
-                        writer.push(Table::Names, &reference);
-                    }
-                    pair(first, length(list.len()))
-                };
-                let compatible = names(writer, &settings.compatible);
                 let nodes = names(writer, &settings.nodes);
-                (threads, compatible, nodes, Some(settings))
+                (threads, nodes, Some(settings))
             }
         };
 
@@ -461,12 +519,13 @@ mod write {
         record.extend_from_slice(&budget_ns.to_le_bytes());
         record.extend_from_slice(&cores.to_le_bytes());
         record.extend_from_slice(&flags.to_le_bytes());
-        let kind = match component.kind {
-            Kind::Component => 0,
-            Kind::Driver => 1,
-            Kind::Program => 2,
-        };
-        record.extend_from_slice(&[kind, kind_extra[1], kind_extra[2], kind_extra[3]]);
+        record.extend_from_slice(&[
+            component.kind.code(),
+            kind_extra[1],
+            kind_extra[2],
+            kind_extra[3],
+        ]);
+        record.extend_from_slice(&relocations);
         record.resize(128, 0);
         writer.push(Table::Components, &record);
     }
@@ -579,20 +638,7 @@ impl<'a> Archive<'a> {
             return Err(Error::UnknownVersion(version));
         }
         let archive = Self { bytes };
-        for table in [
-            Table::Components,
-            Table::Segments,
-            Table::Imports,
-            Table::Providers,
-            Table::Links,
-            Table::Interfaces,
-            Table::Exports,
-            Table::Mappings,
-            Table::Threads,
-            Table::Names,
-            Table::Resources,
-            Table::Strings,
-        ] {
+        for table in ALL_TABLES {
             let (offset, count) = table_at(bytes, table);
             let end = count
                 .checked_mul(table.record_bytes())
@@ -694,13 +740,14 @@ impl<'a> Archive<'a> {
                 (48, Table::Threads),
                 (56, Table::Names),
                 (64, Table::Names),
+                (104, Table::Relocations),
             ] {
                 self.check_range(record, at, table)?;
             }
             let Some(&[kind, extra]) = record.get(100..102) else {
                 return Err(Error::OutOfBounds);
             };
-            if kind > 2 || extra > 2 {
+            if Kind::from_code(kind).is_none() || extra > 2 {
                 return Err(Error::Malformed);
             }
         }
@@ -836,6 +883,14 @@ pub struct Mapping<'a> {
     pub size: u64,
     /// The resource's pages, page-aligned in the archive
     pub data: &'a [u8],
+}
+
+/// One `R_AARCH64_RELATIVE` relocation of a position-independent component,
+/// relative to its link address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Relocation {
+    pub offset: u64,
+    pub addend: u64,
 }
 
 /// A further Thread a driver or program declares.
@@ -980,11 +1035,19 @@ impl<'a> Component<'a> {
     }
 
     pub fn kind(&self) -> Kind {
-        match self.record[100] {
-            1 => Kind::Driver,
-            2 => Kind::Program,
-            _ => Kind::Component,
-        }
+        Kind::from_code(self.record[100]).unwrap_or(Kind::Component)
+    }
+
+    /// The `R_AARCH64_RELATIVE` relocations of a position-independent
+    /// component: at load, the word at `offset` becomes the load address
+    /// plus `addend`.
+    pub fn relocations(&self) -> impl Iterator<Item = Relocation> + Clone + use<'a> {
+        self.archive
+            .records(self.record, 104, Table::Relocations)
+            .map(|record| Relocation {
+                offset: u64_at(record, 0),
+                addend: u64_at(record, 8),
+            })
     }
 
     fn flag(&self, bit: u32) -> bool {
@@ -1160,7 +1223,8 @@ mod tests {
     use {
         super::{
             Archive, ComponentEntry, Error, Extra, ImportEntry, Kind, Link, Mapping, PAGE_BYTES,
-            Provider, ResourceEntry, SegmentEntry, Settings, Thread, ThreadEntry, write,
+            Provider, Relocation, ResourceEntry, SegmentEntry, Settings, Thread, ThreadEntry,
+            write,
         },
         alloc::{borrow::ToOwned, vec::Vec},
     };
@@ -1213,8 +1277,9 @@ mod tests {
                 export: "mailbox_v1_property".to_owned(),
             }],
             mappings: alloc::vec![("font".to_owned(), 0x3c00_0000)],
+            compatible: alloc::vec!["brcm,bcm2835-sdhci".to_owned()],
+            relocations: Vec::new(),
             settings: Some(Settings {
-                compatible: alloc::vec!["brcm,bcm2835-sdhci".to_owned()],
                 nodes: alloc::vec!["/soc/sd".to_owned()],
                 budget_ns: 1_000_000,
                 memory_bits: 17,
@@ -1242,13 +1307,29 @@ mod tests {
             interfaces: Vec::new(),
             imports: Vec::new(),
             mappings: Vec::new(),
+            compatible: Vec::new(),
+            relocations: Vec::new(),
+            settings: None,
+        };
+        let controller = ComponentEntry {
+            name: "gicv2".to_owned(),
+            kind: Kind::InterruptController,
+            segments: Vec::new(),
+            entry: None,
+            fp_simd: false,
+            exports: alloc::vec![("IRQCHIP_OPS".to_owned(), 0x1040)],
+            interfaces: Vec::new(),
+            imports: Vec::new(),
+            mappings: Vec::new(),
+            compatible: alloc::vec!["arm,gic-400".to_owned(), "arm,cortex-a15-gic".to_owned()],
+            relocations: alloc::vec![(0x2000, 0x10), (0x2008, 0x1040)],
             settings: None,
         };
         let font = ResourceEntry {
             name: "font".to_owned(),
             data: alloc::vec![7; 100],
         };
-        (alloc::vec![driver, passive], alloc::vec![font])
+        (alloc::vec![driver, passive, controller], alloc::vec![font])
     }
 
     /// Everything written reads back, page data on pages.
@@ -1261,7 +1342,9 @@ mod tests {
             .components()
             .map(|component| component.name())
             .collect();
-        assert_eq!(names, ["sd", "worker"]);
+        assert_eq!(names, ["sd", "worker", "gicv2"]);
+        let loaded: Vec<_> = archive.drivers().map(|driver| driver.name()).collect();
+        assert_eq!(loaded, ["sd"], "Kickstart's own components are not drivers");
 
         let sd = archive.component("sd").unwrap();
         assert_eq!(sd.kind(), Kind::Driver);
@@ -1344,6 +1427,28 @@ mod tests {
         assert_eq!(worker.kind(), Kind::Component);
         assert_eq!(worker.entry(), None);
         assert_eq!(worker.segments().count(), 0);
+        assert_eq!(worker.relocations().count(), 0);
+
+        let controller = archive.component("gicv2").unwrap();
+        assert_eq!(controller.kind(), Kind::InterruptController);
+        assert_eq!(
+            controller.compatible().collect::<Vec<_>>(),
+            ["arm,gic-400", "arm,cortex-a15-gic"]
+        );
+        assert_eq!(controller.export("IRQCHIP_OPS"), Some(0x1040));
+        assert_eq!(
+            controller.relocations().collect::<Vec<_>>(),
+            [
+                Relocation {
+                    offset: 0x2000,
+                    addend: 0x10
+                },
+                Relocation {
+                    offset: 0x2008,
+                    addend: 0x1040
+                }
+            ]
+        );
         assert_eq!(font.len(), PAGE_BYTES);
         assert_eq!(font[..100], [7; 100][..]);
         assert_eq!((font.as_ptr() as usize - base) % PAGE_BYTES, 0);
@@ -1375,6 +1480,11 @@ mod tests {
         let mut swollen = bytes.clone();
         swollen[12..16].copy_from_slice(&1000_u32.to_le_bytes());
         assert_eq!(Archive::open(&swollen).unwrap_err(), Error::OutOfBounds);
+        // A kind no component has.
+        let mut unknown = bytes.clone();
+        let components = u32::from_le_bytes(unknown[8..12].try_into().unwrap()) as usize;
+        unknown[components + 100] = 6;
+        assert_eq!(Archive::open(&unknown).unwrap_err(), Error::Malformed);
         // A segment whose pages do not start on a page.
         let mut shifted = bytes;
         let segments = u32::from_le_bytes(shifted[16..20].try_into().unwrap()) as usize;

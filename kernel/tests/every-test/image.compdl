@@ -1,3 +1,6 @@
+// Kickstart's boot set: the nucleus and its privileged components.
+include "kernel/kickstart/boot.compdl"
+
 // What every-test bundles (see vesper-image-build): three programs exporting
 // echo_v1 (one binary, loaded under three names) and a client that imports it
 // `via every max 2`, so Kickstart links it to the first two in load order.

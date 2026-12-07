@@ -113,11 +113,12 @@ impl Manifest {
     /// registered for rebuilds. The paths in all of them are looked for in the
     /// `include` directories.
     ///
-    /// An included list holds entries several images share (the platform's
-    /// drivers): its entries come before the including list's own, in
-    /// include order. It cannot include further lists or carry
-    /// `nucleus`, `privileged` or `cpu-start`. No two drivers, programs or
-    /// components, nor two resources, of the merged list can share a name.
+    /// An included list holds entries several images share (Kickstart's boot
+    /// set, the platform's drivers): its entries come before the including
+    /// list's own, in include order. It cannot include further lists. The
+    /// merged list has at most one `nucleus`, and no two of its entries, nor
+    /// two resources, share a name (the nucleus is named
+    /// [`crate::NUCLEUS_NAME`]).
     ///
     /// # Panics
     ///
@@ -131,13 +132,11 @@ impl Manifest {
             .map_or_default(|node| list.locate_all(node))
         {
             let included = parse(&included_path);
-            for key in ["include", "nucleus", "privileged", "cpu-start"] {
-                assert!(
-                    included.get(key).is_none(),
-                    "{}: an included list cannot have `{key}`",
-                    included_path.display()
-                );
-            }
+            assert!(
+                included.get("include").is_none(),
+                "{}: an included list cannot have `include`",
+                included_path.display()
+            );
             manifest.append(
                 List {
                     path: &included_path,
@@ -155,7 +154,14 @@ impl Manifest {
     fn append(&mut self, list: List<'_>, document: &KdlDocument) {
         for node in document.nodes() {
             match node.name().value() {
-                "nucleus" => self.nucleus = Some(binary(node)),
+                "nucleus" => {
+                    assert!(
+                        self.nucleus.is_none(),
+                        "{}: a second `nucleus` (including the lists it includes)",
+                        list.path.display()
+                    );
+                    self.nucleus = Some(binary(node));
+                }
                 key @ ("privileged" | "cpu-start") => self.pie_entries.push(PieEntry {
                     key: key.to_string(),
                     name: identifier(list, node),
@@ -207,14 +213,16 @@ impl Manifest {
         }
     }
 
-    /// Panic if two drivers, programs or components, or two resources, of the
-    /// merged list at `path` share a name.
+    /// Panic if two entries, or two resources, of the merged list at `path`
+    /// share a name.
     fn check_unique_names(&self, path: &Path) {
         let components = self
             .components
             .iter()
             .chain(self.drivers.iter().map(|driver| &driver.component))
             .map(|entry| entry.name.as_str())
+            .chain(self.pie_entries.iter().map(|entry| entry.name.as_str()))
+            .chain(self.nucleus.as_ref().map(|_| crate::NUCLEUS_NAME))
             .collect();
         let resources = self
             .resources
@@ -685,16 +693,46 @@ mod tests {
         read_including(&directory);
     }
 
+    /// Kickstart's boot set comes from a fragment every image includes.
     #[test]
-    #[should_panic(expected = "cannot have `nucleus`")]
-    fn a_fragment_cannot_name_the_nucleus() {
+    fn a_fragment_names_the_boot_set() {
         let directory = lists(
-            "nucleus",
+            "boot",
             &[
-                ("platform.compdl", r#"nucleus { binary "nucleus" }"#),
-                ("image.compdl", r#"include "platform.compdl""#),
+                (
+                    "boot.compdl",
+                    r#"nucleus { binary "nucleus" }; privileged "gicv2" { binary "irqchip-gicv2" }"#,
+                ),
+                ("image.compdl", r#"include "boot.compdl""#),
+            ],
+        );
+        let manifest = read_including(&directory);
+        assert_eq!(manifest.nucleus.as_deref(), Some("nucleus"));
+        assert_eq!(manifest.pie_entries[0].name, "gicv2");
+    }
+
+    #[test]
+    #[should_panic(expected = "a second `nucleus`")]
+    fn an_image_has_one_nucleus() {
+        let directory = lists(
+            "nuclei",
+            &[
+                ("boot.compdl", r#"nucleus { binary "nucleus" }"#),
+                (
+                    "image.compdl",
+                    r#"include "boot.compdl"; nucleus { binary "nucleus" }"#,
+                ),
             ],
         );
         read_including(&directory);
+    }
+
+    #[test]
+    #[should_panic(expected = "`nucleus` is named twice")]
+    fn no_entry_takes_the_nucleus_name() {
+        manifest(
+            "nucleus-name",
+            r#"nucleus { binary "nucleus" }; program "nucleus" { binary "shell" }"#,
+        );
     }
 }
