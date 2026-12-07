@@ -27,7 +27,7 @@ Table rights: bit 0 `Derive`, bit 1 `Remove`, bit 2 `Install`, bit 6 `Lend` (the
 
 Copies the entry named by `x2` (a key in the invoked table) into slot `x4` of the table named by `x3` (a key in the caller's table), with the rights in `x5`. `x6` is a badge to set on the copy (0: none); `x7` must be 0. The copy keeps the source's badge. Its rights must be a subset of the source's; asking for more fails with `InsufficientRights`, and a rights word wider than eight bits fails with `InvalidOperation`.
 
-CopyDerive and Move accept `KeyTable`, `Frame` and `DebugConsole` entries, and CopyDerive also accepts `Invocation` and `Notification` entries; other kinds fail with `InvalidObjectType`. A copied Frame starts unmapped. An entry placed by [`CallWithKey`](invocation.md#callwithkey) is never a source of either: that fails with `InvalidOperation`.
+CopyDerive and Move accept `KeyTable`, `Frame` and `DebugConsole` entries, and CopyDerive also accepts `Invocation`, `Notification` and `AddressSpace` entries; other kinds fail with `InvalidObjectType`. A copied Frame starts unmapped. An entry placed by [`CallWithKey`](invocation.md#callwithkey) is never a source of either: that fails with `InvalidOperation`.
 
 #### Setting a badge
 

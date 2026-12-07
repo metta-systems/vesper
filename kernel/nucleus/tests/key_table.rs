@@ -1180,6 +1180,47 @@ fn thread_entries_remain_outside_copy_derive_and_move_allowlist() {
     }
 }
 
+/// An `AddressSpace` entry can be derived, keeping its identity, with rights
+/// attenuated as for any kind, but not moved: a loader gives a component a key
+/// to its own `AddressSpace` while keeping its own.
+#[test_case]
+fn address_space_entries_derive_but_do_not_move() {
+    let address_space = test_id(ObjectType::ADDRESS_SPACE, 0x2000);
+    let entry = KeyEntry::new_carved(address_space, Rights::all(), 0);
+    let mut fx = Fixture::new(FULL);
+    let src = fx.install(0, KeySlot(10), entry);
+    let moved = args(src.to_wire(), fx.self_table_key.to_wire(), 20, 0, 0, 0);
+    assert!(matches!(
+        fx.invoke(fx.self_table_key, 1, &moved),
+        Err(CapError::InvalidObjectType(ObjectType::ADDRESS_SPACE))
+    ));
+    let rights = Rights(Rights::MAP | Rights::CALL);
+    let copied = args(
+        src.to_wire(),
+        fx.self_table_key.to_wire(),
+        20,
+        u64::from(rights.bits()),
+        0,
+        0,
+    );
+    let (key, _) = fx
+        .invoke(fx.self_table_key, 0, &copied)
+        .unwrap_or_else(|error| panic!("CopyDerive of an AddressSpace: {:?}", error.code()));
+    let copy = fx
+        .lookup(0, RawKey::from_wire(key))
+        .unwrap_or_else(|_| panic!("the copy is missing"));
+    assert_eq!(copy.object_type(), ObjectType::ADDRESS_SPACE);
+    assert_eq!(copy.rights(), rights);
+    assert_eq!(
+        copy.address_space_id().map_err(|error| error.code()),
+        entry.address_space_id().map_err(|error| error.code())
+    );
+    assert!(
+        fx.lookup(0, src).is_ok(),
+        "CopyDerive leaves the source in place"
+    );
+}
+
 /// `Invocation` and `Notification` entries can be derived (and badged) but not
 /// moved: the `Move` allow-list is unchanged.
 #[test_case]

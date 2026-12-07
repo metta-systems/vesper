@@ -393,9 +393,12 @@ fn check_copyable(entry: &KeyEntry, _operand: u8) -> Result<(), CapError> {
 }
 
 /// Whether `CopyDerive` may take `entry` as its source: a kind of the common
-/// allow-list or one that can be badged, and not a borrowed (`LENT`) entry.
+/// allow-list, one that can be badged, or an `AddressSpace` (a loader gives a
+/// component a key to its own), and not a borrowed (`LENT`) entry.
 fn check_copy_derivable(entry: &KeyEntry) -> Result<(), CapError> {
-    if KeyEntry::is_badgeable_kind(entry.object_type()) && !entry.is_lent() {
+    let kind = entry.object_type();
+    if (KeyEntry::is_badgeable_kind(kind) || kind == ObjectType::ADDRESS_SPACE) && !entry.is_lent()
+    {
         return Ok(());
     }
     check_copyable(entry, 2)

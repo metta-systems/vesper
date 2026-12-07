@@ -52,7 +52,7 @@ On several cores, Retire returns once no other core still holds the AddressSpace
 
 Binds the KeyTable named by `x2` to this AddressSpace: Threads running in it resolve their keys through that table. [`Untyped.Retype`](../core/untyped.md#retype) creates an AddressSpace with no KeyTable, and Bind can be done once; the binding lasts for the AddressSpace's lifetime. Several AddressSpaces may share one KeyTable.
 
-Before Bind, install a capability to the table itself in its slot 4 (`SELF_KEYTABLE`): the kernel reads the table's guard from it on every invocation. Bind installs the [return key](../core/thread.md#return) in slot 1 and nothing else, so the caller also installs the AddressSpace's own capability in slot 2 (`SELF_ADDRESS_SPACE`) if its Threads need one.
+Before Bind, install a capability to the table itself in its slot 4 (`SELF_KEYTABLE`): the kernel reads the table's guard from it on every invocation. Bind installs the [return key](../core/thread.md#return) in slot 1 and nothing else, so the caller also installs the AddressSpace's own capability in slot 2 (`SELF_ADDRESS_SPACE`) if its Threads need one, with [`KeyTable.CopyDerive`](../core/key_table.md#copyderive) of its own key.
 
 Until it is bound, an AddressSpace cannot be activated, cannot create Invocations and cannot receive Threads ([`Scheduler.ConfigureThread`](../core/scheduler.md#configurethread)); these fail with `NotBound`. Its translation can be set up before binding: [`PageTable.Map`](page_table.md#map), [`Frame.Map`](frame.md#map) and [`ASIDPool.Assign`](asid_pool.md) work on it.
 
