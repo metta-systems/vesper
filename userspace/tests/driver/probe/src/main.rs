@@ -113,6 +113,17 @@ const SLEEP_NS: u64 = 2_000_000;
 /// 10 ms.
 const MAX_LATE_NS: u64 = 5_000_000;
 
+/// How many sleeps must wake within [`MAX_LATE_NS`]: all of them on a board.
+/// Under QEMU's `-icount` the emulated cores run one at a time, and a core
+/// can stand still for several milliseconds while the others run, kernel
+/// included; one such stretch makes a wake or two late, so three may be.
+/// Without priorities nearly every wake is late.
+const ON_TIME_WAKES: u32 = if cfg!(feature = "qemu") {
+    SLEEPS - 3
+} else {
+    SLEEPS
+};
+
 /// Block for good on the probe's `EventCount`, which never reaches the target.
 fn park(init: &DriverInit) -> ! {
     let parked = EventCountKey::from_key(RawKey::from_wire(init.event_count));
@@ -193,20 +204,27 @@ fn urgent(init_va: u64) -> ! {
         sleep();
     }
     let mut latest_ns = 0;
+    let mut late_wakes = 0;
     for _ in 0..SLEEPS {
         let asleep = libuser::clock::now_ns();
         sleep();
         let late_ns = libuser::clock::now_ns().saturating_sub(asleep + SLEEP_NS);
         latest_ns = latest_ns.max(late_ns);
+        if late_ns > MAX_LATE_NS {
+            late_wakes += 1;
+        }
     }
     CHECKED.store(true, Ordering::Release);
     semi::println!(
-        "driver-probe: the high-priority Thread woke at most {} us late beside two spinning Threads",
-        latest_ns / 1000
+        "driver-probe: the high-priority Thread woke at most {} us late beside two spinning Threads, {} of {} wakes over {} us",
+        latest_ns / 1000,
+        late_wakes,
+        SLEEPS,
+        MAX_LATE_NS / 1000
     );
     assert!(
-        latest_ns <= MAX_LATE_NS,
-        "the high-priority Thread woke {latest_ns} ns late: the spinners ran first"
+        SLEEPS - late_wakes >= ON_TIME_WAKES,
+        "the high-priority Thread woke over {MAX_LATE_NS} ns late {late_wakes} times of {SLEEPS}: the spinners ran first"
     );
     timer
         .advance(1)
