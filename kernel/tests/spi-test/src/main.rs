@@ -52,12 +52,12 @@ pub fn run() -> ! {
     let mut boot = BootObjects::bootstrap();
     let mut image = boot.builder_address_space(BUILDER_ARCHIVE_GUARD);
     assert_eq!(
-        enabled_nodes(components::SPI_DRIVER.compatible),
+        enabled_nodes(components::component("spi")),
         1,
         "SPI0 is enabled: boot with targets/spi-panel-test.dtb (just _test-spi)"
     );
     assert_eq!(
-        enabled_nodes(components::PROBE_DRIVER.compatible),
+        enabled_nodes(components::component("probe")),
         1,
         "the panel node on SPI0"
     );
@@ -69,17 +69,17 @@ pub fn run() -> ! {
         .carved_id()
         .unwrap_or_else(|error| panic!("report identity: {:?}", error.code()));
 
-    let started = image.start_drivers(components::DRIVERS, |loaded, _builder| {
-        let name = loaded.driver.component.name;
+    let started = image.start_drivers(components::archive().drivers(), |loaded, _builder| {
+        let name = loaded.driver.name();
         let init = loaded.init;
-        if name == components::SPI.name {
+        if name == "spi" {
             // The bus: the block's registers, the gpio and mailbox imports,
             // the probe as its one client, and a device tree copy.
             assert!(!init.pages().is_empty(), "the SPI0 registers");
             assert_eq!(init.areas().len(), 1, "the probe is the bus's one client");
             assert!(init.device_tree().is_some(), "a device tree copy");
             assert_eq!(init.node_path(), Some("/soc/spi@7e204000"));
-        } else if name == components::PROBE.name {
+        } else if name == "probe" {
             // The panel: no registers (its `reg` is a chip select), `write`
             // of spi_v1 through its parent, and a device tree copy.
             assert!(

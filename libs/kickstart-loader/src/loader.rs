@@ -1,9 +1,10 @@
 //! Loading bundled EL0 components, their init records, and checking their
 //! mappings.
 //!
-//! A component's file-backed segments are page-aligned inside the bundling
-//! image (the `.components` section). The read-only ones are mapped in place:
-//! each page is granted as a Frame over the retained image and mapped at the
+//! A component's file-backed segments and the resources it maps are
+//! page-aligned in the image's archive, inside the bundling image (the
+//! `.components` section). The read-only ones are mapped in place: each page
+//! is granted as a Frame over the retained image and mapped at the
 //! component's link address with its segment's permissions, shared by every
 //! instance of the component. A writable segment is copied into fresh Frames
 //! for each instance through the kernel's direct map. The rest is
@@ -19,8 +20,11 @@ use {
         retained::RetainedInitMemory,
     },
     libaddress::PhysAddr,
-    libcomponent_loader::{component::PageSource, loader::Loader},
-    libimage::{ComponentImage, LoadableSection, PAGE_BYTES, Permissions},
+    libcomponent_loader::{
+        component::{PageSource, bss, page_runs},
+        loader::Loader,
+    },
+    libimage::{PAGE_BYTES, archive},
     libobject::{KeySlot, RawKey},
     nucleus::objects::KeyTable,
 };
@@ -28,8 +32,8 @@ use {
 /// The descriptor bits (AP, PXN, UXN) a segment's pages must carry: code is
 /// read-only and executable at EL0 only, never at EL1; data is never
 /// executable at either level.
-fn expected_descriptor_bits(permissions: Permissions) -> u64 {
-    match (permissions.writable, permissions.executable) {
+fn expected_descriptor_bits(writable: bool, executable: bool) -> u64 {
+    match (writable, executable) {
         (false, true) => AP_RO_USER | PXN,
         (true, false) => AP_RW_USER | PXN | UXN,
         (false, false) => AP_RO_USER | PXN | UXN,
@@ -40,40 +44,33 @@ fn expected_descriptor_bits(permissions: Permissions) -> u64 {
 /// Check every page `image` occupies in the `AddressSpace` with translation
 /// base `ttbr` carries its segment's EL0 permissions, and that none of them
 /// is executable at EL1.
-pub fn verify_component(ttbr: u64, image: &ComponentImage) {
-    let bss = image.bss.map(|bss| {
-        let data = Permissions {
-            readable: true,
-            writable: true,
-            executable: false,
-        };
-        (bss.virt_addr, bss.page_count() as u64, data)
-    });
-    let ranges = image
-        .segments
-        .iter()
-        .map(|segment| {
+pub fn verify_component(ttbr: u64, image: archive::Component<'_>) {
+    let bss = bss(image).map(|bss| (bss.virt_addr, bss.size.div_ceil(PAGE), true, false));
+    let ranges = page_runs(image)
+        .map(|run| {
             (
-                segment.meta.virt_addr,
-                segment.data.len() as u64 / PAGE,
-                segment.meta.permissions,
+                run.virt_addr,
+                run.pages.len() as u64 / PAGE,
+                run.writable,
+                run.executable,
             )
         })
         .chain(bss);
-    for (start, pages, permissions) in ranges {
-        let expected = expected_descriptor_bits(permissions);
+    for (start, pages, writable, executable) in ranges {
+        let expected = expected_descriptor_bits(writable, executable);
         for vaddr in (0..pages).map(|index| start + index * PAGE) {
             let (level, leaf) = read_leaf(ttbr, vaddr);
             assert_eq!(
-                level, 3,
+                level,
+                3,
                 "{} page {vaddr:#x} must be a page leaf",
-                image.name
+                image.name()
             );
             assert_eq!(
                 leaf & (AP_MASK | PXN | UXN),
                 expected,
                 "{} page {vaddr:#x} has the wrong EL0/EL1 permissions",
-                image.name
+                image.name()
             );
         }
     }
@@ -88,10 +85,10 @@ struct RetainedPages<'a> {
 }
 
 impl PageSource for RetainedPages<'_> {
-    fn read_only_page(&mut self, segment: &LoadableSection, index: u64, scratch: u32) -> RawKey {
+    fn read_only_page(&mut self, pages: &[u8], index: u64, scratch: u32) -> RawKey {
         // The bundling image is identity-mapped: its address is the physical
         // address of the retained page.
-        let paddr = segment.data.as_ptr() as u64 + index * PAGE;
+        let paddr = pages.as_ptr() as u64 + index * PAGE;
         // SAFETY: the live boot table; no reference survives the capability
         // calls that follow.
         let table = unsafe { &mut *KeyTable::at_carve(self.boot_table_addr) };
@@ -99,8 +96,8 @@ impl PageSource for RetainedPages<'_> {
             .grant_page(table, KeySlot(scratch), BOOT_TABLE_GUARD, paddr)
     }
 
-    fn copy_page(&mut self, segment: &LoadableSection, index: u64, frame: RawKey) {
-        let source = segment.data.as_ptr() as u64 + index * PAGE;
+    fn copy_page(&mut self, pages: &[u8], index: u64, frame: RawKey) {
+        let source = pages.as_ptr() as u64 + index * PAGE;
         let destination = Loader::frame_paddr(frame);
         // SAFETY: the source is a page of the retained image, the destination
         // a Frame just carved for this component; the direct map covers both,
@@ -125,7 +122,7 @@ impl Builder<'_> {
     pub fn load_component(
         &self,
         component: &Component,
-        image: &ComponentImage,
+        image: archive::Component<'_>,
         archive_guard: u32,
         slots: &mut SlotCursor,
     ) {

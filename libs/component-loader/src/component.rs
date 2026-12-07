@@ -1,11 +1,13 @@
 //! A component's `AddressSpace` with its own table, root chain and ASID, and
 //! loading its segments into it.
 //!
-//! A read-only segment's pages are Frames the caller's [`PageSource`] hands
-//! over, mapped at the component's link address with the segment's
-//! permissions and then moved into an archive table, which keeps their mapping
-//! records. A writable segment (`.data`) is copied into fresh Frames for each
-//! instance, so instances never share statics. `.bss` is fresh, zeroed Frames.
+//! A component comes from the image's archive (`libimage::archive`). A
+//! read-only segment's pages, and those of the resources it maps, are Frames
+//! the caller's [`PageSource`] hands over, mapped at the component's link
+//! address with the segment's permissions and then moved into an archive
+//! table, which keeps their mapping records. A writable segment (`.data`) is
+//! copied into fresh Frames for each instance, so instances never share
+//! statics. `.bss` is fresh, zeroed Frames.
 
 use {
     crate::{
@@ -13,7 +15,7 @@ use {
         loader::Loader,
         paging::{LEAF_SPAN, PAGE},
     },
-    libimage::{ComponentImage, LoadableSection, PAGE_BYTES, Permissions},
+    libimage::{PAGE_BYTES, archive},
     libobject::{AddressSpaceKey, FrameKey, KeySlot, KeyTableKey, ObjectType, RawKey, Rights},
 };
 
@@ -46,19 +48,20 @@ impl Component {
 /// Where a loader gets the pages of a component's file-backed segments.
 pub trait PageSource {
     /// A Frame key in the loader's own table, in slot `scratch`, for page
-    /// `index` of the read-only `segment`. The loader maps it and moves it
-    /// into the component's archive before it asks for the next page.
-    fn read_only_page(&mut self, segment: &LoadableSection, index: u64, scratch: u32) -> RawKey;
+    /// `index` of the read-only `pages` (a segment's or resource's, inside
+    /// the image's archive). The loader maps it and moves it into the
+    /// component's archive table before it asks for the next page.
+    fn read_only_page(&mut self, pages: &[u8], index: u64, scratch: u32) -> RawKey;
 
     /// Fill `frame`, a fresh one-page Frame in the loader's own table, with
-    /// page `index` of the writable `segment`.
-    fn copy_page(&mut self, segment: &LoadableSection, index: u64, frame: RawKey);
+    /// page `index` of the writable segment's `pages`.
+    fn copy_page(&mut self, pages: &[u8], index: u64, frame: RawKey);
 }
 
 /// Frame rights for a segment: code is read-only and executable at EL0, data
 /// is read/write and never executable, everything else read-only.
-fn segment_rights(permissions: Permissions) -> Rights {
-    match (permissions.writable, permissions.executable) {
+fn segment_rights(writable: bool, executable: bool) -> Rights {
+    match (writable, executable) {
         (false, true) => Rights(Rights::READ | Rights::EXECUTE),
         (true, false) => Rights(Rights::READ | Rights::WRITE),
         (false, false) => Rights(Rights::READ),
@@ -76,14 +79,14 @@ impl Loader<'_> {
     /// `Thread.Return` sentinel at Slot(1)), `CopyDerive` its key into the
     /// self-`AddressSpace` slot, then give it a root chain and an ASID. The
     /// `AddressSpace` allows FP/SIMD when `image`, the component it is for,
-    /// does (`ComponentImage::fp_simd`).
+    /// does (`archive::Component::fp_simd`).
     pub fn component(
         &self,
-        image: &ComponentImage,
+        image: archive::Component<'_>,
         guard: u32,
         slots: &mut SlotCursor,
     ) -> Component {
-        self.component_with_fp(guard, image.fp_simd, slots)
+        self.component_with_fp(guard, image.fp_simd(), slots)
     }
 
     /// [`component`](Self::component) with the `AddressSpace`'s FP/SIMD
@@ -175,24 +178,15 @@ impl Loader<'_> {
     pub fn load_component(
         &self,
         component: &Component,
-        image: &ComponentImage,
+        image: archive::Component<'_>,
         archive_guard: u32,
         slots: &mut SlotCursor,
         source: &mut impl PageSource,
     ) {
-        let bss_range = image
-            .bss
-            .map(|bss| (bss.virt_addr, bss.virt_addr + bss.size as u64));
-        let ranges = image
-            .segments
-            .iter()
-            .map(|segment| {
-                (
-                    segment.meta.virt_addr,
-                    segment.meta.virt_addr + segment.data.len() as u64,
-                )
-            })
-            .chain(bss_range);
+        let bss_ranges = bss(image).map(|bss| (bss.virt_addr, bss.virt_addr + bss.size));
+        let ranges = page_runs(image)
+            .map(|run| (run.virt_addr, run.virt_addr + run.pages.len() as u64))
+            .chain(bss_ranges);
         // One L3 table per 2 MiB span any range touches, each carved once.
         let mut carved = [u64::MAX; MAX_SPANS];
         let mut carved_count = 0;
@@ -206,7 +200,7 @@ impl Loader<'_> {
                 assert!(
                     carved_count < MAX_SPANS,
                     "component `{}` spans too much",
-                    image.name
+                    image.name()
                 );
                 carved[carved_count] = span;
                 carved_count += 1;
@@ -217,16 +211,14 @@ impl Loader<'_> {
                 );
             }
         }
-        assert!(loadable, "component `{}` has nothing to load", image.name);
+        assert!(loadable, "component `{}` has nothing to load", image.name());
 
-        let pages: usize = image
-            .segments
-            .iter()
-            .map(|segment| segment.data.len() / PAGE_BYTES)
+        let pages: usize = page_runs(image)
+            .map(|run| run.pages.len() / PAGE_BYTES)
             .sum();
         let bits =
             u8::try_from((pages + 1).next_power_of_two().trailing_zeros()).unwrap_or(u8::MAX);
-        let archive_key = self
+        let frames_key = self
             .untyped
             .retype(
                 ObjectType::KEY_TABLE,
@@ -238,27 +230,27 @@ impl Loader<'_> {
                 Rights::all(),
             )
             .unwrap_or_else(|error| panic!("component archive Retype failed: {:?}", error.code()));
-        let archive = KeyTableKey::from_key(archive_key);
+        let frames_table = KeyTableKey::from_key(frames_key);
         let scratch = slots.take(1);
         let mut next_slot = 1;
-        for segment in image.segments {
-            let rights = segment_rights(segment.meta.permissions);
+        for run in page_runs(image) {
+            let rights = segment_rights(run.writable, run.executable);
             assert_eq!(
-                segment.data.as_ptr() as u64 % PAGE,
+                run.pages.as_ptr() as u64 % PAGE,
                 0,
                 "segment data must be page-aligned"
             );
-            if segment.meta.permissions.writable {
+            if run.writable {
                 // Each instance writes its own statics: a copy in fresh Frames.
                 // Mapped in place, the instances of one driver would share
                 // them, and the first one's writes would be the next one's
                 // starting values.
-                let count = u32::try_from(segment.data.len() as u64 / PAGE).unwrap_or(u32::MAX);
+                let count = u32::try_from(run.pages.len() as u64 / PAGE).unwrap_or(u32::MAX);
                 let first = slots.take(count);
                 let incarnation = self.retype_frames(first, count).incarnation();
                 for index in 0..count {
                     source.copy_page(
-                        segment,
+                        run.pages,
                         u64::from(index),
                         self.key(first + index, incarnation),
                     );
@@ -268,30 +260,30 @@ impl Loader<'_> {
                     incarnation,
                     count,
                     component.address_space_key,
-                    segment.meta.virt_addr,
+                    run.virt_addr,
                     rights,
                 );
                 continue;
             }
-            for index in 0..segment.data.len() as u64 / PAGE {
-                let frame = source.read_only_page(segment, index, scratch);
+            for index in 0..run.pages.len() as u64 / PAGE {
+                let frame = source.read_only_page(run.pages, index, scratch);
                 FrameKey::from_key(frame)
                     .map(
                         component.address_space_key,
-                        segment.meta.virt_addr + index * PAGE,
+                        run.virt_addr + index * PAGE,
                         rights,
                         libobject::FrameAttribute::Default,
                     )
                     .unwrap_or_else(|error| {
                         panic!(
                             "{} {} Frame.Map failed: {:?}",
-                            image.name,
-                            segment.meta.name,
+                            image.name(),
+                            run.name,
                             error.code()
                         )
                     });
                 self.self_table
-                    .transfer(frame, &archive, next_slot)
+                    .transfer(frame, &frames_table, next_slot)
                     .unwrap_or_else(|error| {
                         panic!("component page Move failed: {:?}", error.code())
                     });
@@ -299,8 +291,8 @@ impl Loader<'_> {
             }
         }
 
-        if let Some(bss) = image.bss {
-            let count = u32::try_from(bss.page_count()).unwrap_or(u32::MAX);
+        for bss in bss(image) {
+            let count = u32::try_from(bss.size.div_ceil(PAGE)).unwrap_or(u32::MAX);
             let first = slots.take(count);
             let frames = self.retype_frames(first, count);
             self.map_frames(
@@ -313,4 +305,43 @@ impl Loader<'_> {
             );
         }
     }
+}
+
+/// A run of pages a component maps: a file-backed segment or a resource.
+pub struct PageRun<'a> {
+    /// The segment's or resource's name
+    pub name: &'a str,
+    pub virt_addr: u64,
+    /// Its pages, page-aligned and whole
+    pub pages: &'a [u8],
+    pub writable: bool,
+    pub executable: bool,
+}
+
+/// The pages `image` maps: its file-backed segments, then the resources it
+/// maps, read-only.
+pub fn page_runs<'a>(image: archive::Component<'a>) -> impl Iterator<Item = PageRun<'a>> {
+    let segments = image
+        .segments()
+        .filter(|segment| !segment.data.is_empty())
+        .map(|segment| PageRun {
+            name: segment.name,
+            virt_addr: segment.virt_addr,
+            pages: segment.data,
+            writable: segment.writable,
+            executable: segment.executable,
+        });
+    let resources = image.mappings().map(|mapping| PageRun {
+        name: mapping.name,
+        virt_addr: mapping.virt_addr,
+        pages: mapping.data,
+        writable: false,
+        executable: false,
+    });
+    segments.chain(resources)
+}
+
+/// The segments of `image` without file data (`.bss`): fresh, zeroed Frames.
+pub fn bss<'a>(image: archive::Component<'a>) -> impl Iterator<Item = archive::Segment<'a>> {
+    image.segments().filter(|segment| segment.data.is_empty())
 }

@@ -105,7 +105,7 @@ use {
         },
         phandle, primecell_periphid, reg, regions, write_path,
     },
-    libimage::{DriverImage, Extra, Import, Link, Provider},
+    libimage::archive::{self, Extra, Import, Kind, Link, Provider},
     libkickstart_loader::{
         builder::Builder,
         component::Component,
@@ -212,7 +212,8 @@ impl BootKeys {
 
 /// A loaded driver instance, before its Threads start.
 pub struct LoadedDriver<'a> {
-    pub driver: &'static DriverImage,
+    /// The driver or program, from the image's archive
+    pub driver: archive::Component<'static>,
     /// The node it drives
     pub node: &'a str,
     pub component: &'a Component,
@@ -228,7 +229,7 @@ pub struct LoadedDriver<'a> {
 /// One planned instance: a driver and the node it serves.
 #[derive(Clone)]
 struct Instance {
-    driver: &'static DriverImage,
+    driver: archive::Component<'static>,
     /// Position of the matched string in the driver's `compatible` list
     compatible_index: usize,
     /// The node it serves; none for a program, which has no device
@@ -266,7 +267,7 @@ impl PciLinks {
 
 impl Instance {
     /// An instance of a program: a driver without a device tree node.
-    const fn program(driver: &'static DriverImage) -> Self {
+    const fn program(driver: archive::Component<'static>) -> Self {
         Self {
             driver,
             compatible_index: 0,
@@ -323,7 +324,7 @@ impl Instance {
 /// controllers.
 fn plan_instance(
     tree: &'static DevTreeIndex<'static, 'static>,
-    driver: &'static DriverImage,
+    driver: archive::Component<'static>,
     compatible_index: usize,
     node: &Node<'static, 'static, 'static>,
 ) -> Option<Instance> {
@@ -354,7 +355,7 @@ fn plan_instance(
             size: region.size,
         })?;
     }
-    if driver.extra == Extra::PciHost {
+    if driver.extra() == Extra::PciHost {
         if let Some(controller) = msi_parent(tree, node).filter(|parent| !same_node(parent, node)) {
             instance.pci.msi_region = Some(instance.add_region(first_region(&controller)?)?);
         }
@@ -484,7 +485,9 @@ const SD_HOST_COMPATIBLES: [&str; 3] = [
 /// Every enabled node some driver of `drivers` serves, the first matching
 /// driver taking it; an SD host controller node with a device on it is not
 /// served ([`SD_HOST_COMPATIBLES`]).
-fn plan(drivers: &[&'static DriverImage]) -> ([Option<Instance>; MAX_DRIVER_INSTANCES], usize) {
+fn plan(
+    drivers: impl Iterator<Item = archive::Component<'static>> + Clone,
+) -> ([Option<Instance>; MAX_DRIVER_INSTANCES], usize) {
     let tree = device_tree::at_el1().index();
     let mut instances = [const { None }; MAX_DRIVER_INSTANCES];
     let mut count = 0;
@@ -497,30 +500,28 @@ fn plan(drivers: &[&'static DriverImage]) -> ([Option<Instance>; MAX_DRIVER_INST
             continue;
         }
         // A node the manifest names by path takes compatible index 0.
-        let Some((driver, compatible_index)) = drivers.iter().find_map(|driver| {
+        let Some((driver, compatible_index)) = drivers.clone().find_map(|driver| {
             driver
-                .compatible
-                .iter()
+                .compatible()
                 .position(|entry| is_compatible(&node, entry))
                 .or_else(|| {
                     driver
-                        .nodes
-                        .iter()
+                        .nodes()
                         .any(|path| has_path(&node, path))
                         .then_some(0)
                 })
-                .map(|index| (*driver, index))
+                .map(|index| (driver, index))
         }) else {
             continue;
         };
         let name = node.name().unwrap_or("?");
-        let matched = driver.compatible.get(compatible_index);
-        if matched.is_some_and(|compatible| SD_HOST_COMPATIBLES.contains(compatible))
+        let matched = driver.compatible().nth(compatible_index);
+        if matched.is_some_and(|compatible| SD_HOST_COMPATIBLES.contains(&compatible))
             && let Some(device) = node.children().next()
         {
             crate::early_println!(
                 "🥾 Driver {}: {name} has {} on it, not a card slot, skipped",
-                driver.component.name,
+                driver.name(),
                 device.name().unwrap_or("a device")
             );
             continue;
@@ -528,36 +529,33 @@ fn plan(drivers: &[&'static DriverImage]) -> ([Option<Instance>; MAX_DRIVER_INST
         let Some(instance) = plan_instance(tree, driver, compatible_index, &node) else {
             crate::early_println!(
                 "🥾 Driver {}: {name} has too many registers, skipped",
-                driver.component.name
+                driver.name()
             );
             continue;
         };
         let shares_kernel_pages =
-            matched.is_some_and(|compatible| SHARES_KERNEL_PAGES.contains(compatible));
+            matched.is_some_and(|compatible| SHARES_KERNEL_PAGES.contains(&compatible));
         if !shares_kernel_pages && instance.pages().iter().any(|&page| kernel_owned(page)) {
             crate::early_println!(
                 "🥾 Driver {}: {name} shares a page with the kernel, skipped",
-                driver.component.name
+                driver.name()
             );
             continue;
         }
         assert!(
             count < MAX_DRIVER_INSTANCES,
             "🥾 Driver {}: {name} is past {MAX_DRIVER_INSTANCES} driver instances",
-            driver.component.name
+            driver.name()
         );
         instances[count] = Some(instance);
         count += 1;
     }
     // Programs have no node: one instance each.
-    for driver in drivers
-        .iter()
-        .filter(|driver| driver.compatible.is_empty() && driver.nodes.is_empty())
-    {
+    for driver in drivers.filter(|driver| driver.kind() == Kind::Program) {
         assert!(
             count < MAX_DRIVER_INSTANCES,
             "🥾 Program {}: more than {MAX_DRIVER_INSTANCES} driver instances",
-            driver.component.name
+            driver.name()
         );
         instances[count] = Some(Instance::program(driver));
         count += 1;
@@ -568,7 +566,7 @@ fn plan(drivers: &[&'static DriverImage]) -> ([Option<Instance>; MAX_DRIVER_INST
 /// How many instances [`load_drivers`] loads for `drivers`: one per enabled
 /// node they serve, skipping the nodes it cannot load. For sizing the boot
 /// pools before the nucleus exists.
-pub fn instance_count(drivers: &[&'static DriverImage]) -> usize {
+pub fn instance_count(drivers: impl Iterator<Item = archive::Component<'static>> + Clone) -> usize {
     plan(drivers).1
 }
 
@@ -749,11 +747,11 @@ fn install_boot(builder: &Builder<'_>, entry: KeyEntry, slot: u32) -> RawKey {
 fn follow_links<'a, 'i, 'dt>(
     tree: &'a DevTreeIndex<'i, 'dt>,
     node: Option<&Node<'a, 'i, 'dt>>,
-    links: &[Link],
+    links: archive::Links<'_>,
 ) -> Option<Node<'a, 'i, 'dt>> {
     let mut current = node.cloned();
     for (index, link) in links.iter().enumerate() {
-        current = Some(match *link {
+        current = Some(match link {
             Link::Property(property) => {
                 node_by_phandle(tree, linked_phandle(current.as_ref()?, property)?)?
             }
@@ -775,11 +773,11 @@ fn same_node(first: &Node<'_, '_, '_>, second: &Node<'_, '_, '_>) -> bool {
 /// An import's providers for messages, as `imports.if` spells them: each a
 /// device tree chain, its steps separated by commas, or a component name,
 /// separated by `or`.
-struct Provided(&'static [Provider]);
+struct Provided<'a>(Import<'a>);
 
-impl core::fmt::Display for Provided {
+impl core::fmt::Display for Provided<'_> {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        for (place, provider) in self.0.iter().enumerate() {
+        for (place, provider) in self.0.providers().enumerate() {
             if place > 0 {
                 formatter.write_str(" or ")?;
             }
@@ -819,11 +817,11 @@ fn single_exporter<'a, 'i, 'dt>(
     tree: &'a DevTreeIndex<'i, 'dt>,
     prepared: &[Option<Prepared<'_>>],
     instance: &'a Instance,
-    import: &Import,
+    import: &Import<'_>,
 ) -> Result<Option<usize>, usize> {
     let mut exporter = Ok(None);
-    for provider in import.providers {
-        exporter = match *provider {
+    for provider in import.providers() {
+        exporter = match provider {
             Provider::Device(links) => {
                 let target = follow_links(tree, instance.node.as_ref(), links);
                 Ok(prepared.iter().position(|candidate| {
@@ -837,13 +835,12 @@ fn single_exporter<'a, 'i, 'dt>(
                         }) && candidate
                             .instance
                             .driver
-                            .component
-                            .exports_interface(import.interface, import.type_code)
+                            .exports_interface(import.interface(), import.type_code())
                     })
                 }))
             }
             Provider::Component(name) => {
-                component_exporter(prepared, name, import.interface, import.type_code)
+                component_exporter(prepared, name, import.interface(), import.type_code())
             }
             // Meddle allows `every` only as the one provider of an import,
             // which [`every_exporter`] links instead.
@@ -864,7 +861,7 @@ fn single_exporter<'a, 'i, 'dt>(
 fn every_exporter(
     prepared: &[Option<Prepared<'_>>],
     client: usize,
-    import: &Import,
+    import: &Import<'_>,
     max: u64,
     exporters: &mut [usize; MAX_EVERY_EXPORTERS],
 ) -> (usize, usize) {
@@ -878,8 +875,7 @@ fn every_exporter(
                 candidate
                     .instance
                     .driver
-                    .component
-                    .exports_interface(import.interface, import.type_code)
+                    .exports_interface(import.interface(), import.type_code())
             });
         if !exports {
             continue;
@@ -908,8 +904,8 @@ fn component_exporter(
         .enumerate()
         .filter(|(_, candidate)| {
             candidate.as_ref().is_some_and(|candidate| {
-                let component = candidate.instance.driver.component;
-                component.name == name && component.exports_interface(interface, type_code)
+                let component = candidate.instance.driver;
+                component.name() == name && component.exports_interface(interface, type_code)
             })
         })
         .map(|(index, _)| index);
@@ -938,9 +934,9 @@ fn record_pci_child(
     let calling = prepared[client].as_ref().expect("a loaded client");
     let exporting = prepared[exporter].as_ref().expect("a loaded exporter");
     let name = calling.instance.name();
-    let image = calling.instance.driver.component.name;
+    let image = calling.instance.driver.name();
     let below = calling.instance.node.as_ref().and_then(host_bridge_of);
-    let is_child = exporting.instance.driver.extra == Extra::PciHost
+    let is_child = exporting.instance.driver.extra() == Extra::PciHost
         && below
             .zip(exporting.instance.node.as_ref())
             .is_some_and(|(bridge, own)| same_node(&bridge, own));
@@ -1250,8 +1246,7 @@ fn bind_root_dispatcher(
     let entry = dispatcher
         .instance
         .driver
-        .component
-        .entry
+        .entry()
         .expect("a dispatcher has an entry");
     let mut cores = [CoreDispatch {
         scheduler: 0,
@@ -1401,7 +1396,7 @@ pub fn load_drivers(
     nucleus: &mut Nucleus<ArchObjectsImpl>,
     builder: &Builder<'_>,
     keys: BootKeys,
-    drivers: &[&'static DriverImage],
+    drivers: impl Iterator<Item = archive::Component<'static>> + Clone,
     slots: &mut SlotCursor,
     mut before_start: impl FnMut(&LoadedDriver<'_>),
 ) -> usize {
@@ -1437,7 +1432,7 @@ pub fn load_drivers(
 
     for (number, instance) in instances.iter().flatten().enumerate() {
         let driver = instance.driver;
-        let image = driver.component;
+        let image = driver;
         let name = instance.name();
         let guard = FIRST_DRIVER_GUARD + u32::try_from(number).unwrap_or(0);
         let component = builder.component(image, guard, slots);
@@ -1446,9 +1441,9 @@ pub fn load_drivers(
         let mut stacks = builder.stack_region(&component, STACK_REGION, slots);
         let stack = builder.user_stack(&mut stacks, STACK_PAGES, slots);
         assert!(
-            driver.threads.len() <= MAX_FURTHER_THREADS,
+            driver.threads().count() <= MAX_FURTHER_THREADS,
             "🥾 driver {} declares too many Threads",
-            image.name
+            image.name()
         );
         // Each Thread's stack, the first Thread's first, for the init record.
         let mut thread_stacks = [StackSpan::default(); 1 + MAX_FURTHER_THREADS];
@@ -1456,7 +1451,11 @@ pub fn load_drivers(
             bottom: stack.bottom,
             top: stack.top,
         };
-        for span in thread_stacks.iter_mut().skip(1).take(driver.threads.len()) {
+        for span in thread_stacks
+            .iter_mut()
+            .skip(1)
+            .take(driver.threads().count())
+        {
             let further = builder.user_stack(&mut stacks, STACK_PAGES, slots);
             *span = StackSpan {
                 bottom: further.bottom,
@@ -1478,7 +1477,7 @@ pub fn load_drivers(
                 .unwrap_or_else(|error| {
                     panic!(
                         "🥾 {}: fault handler CreateInvocation failed: {:?}",
-                        image.name,
+                        image.name(),
                         error.code()
                     )
                 });
@@ -1503,7 +1502,7 @@ pub fn load_drivers(
             slot
         };
         let mut init = DriverInit::EMPTY;
-        init.set_name(image.name);
+        init.set_name(image.name());
         init.thread_stacks = thread_stacks;
         init.address_space = component
             .local_key(KeySlot::SELF_ADDRESS_SPACE.0, 1)
@@ -1513,13 +1512,14 @@ pub fn load_drivers(
             .raw()
             .to_wire();
         // ── Registers ───────────────────────────────────────────────────
+        let resource_count = image.mappings().count();
         assert!(
-            image.resources.len() <= MAX_RESOURCES,
+            resource_count <= MAX_RESOURCES,
             "🥾 component {} names too many resources",
-            image.name
+            image.name()
         );
-        init.resource_count = image.resources.len() as u64;
-        for (record, mapping) in init.resources.iter_mut().zip(image.resources) {
+        init.resource_count = resource_count as u64;
+        for (record, mapping) in init.resources.iter_mut().zip(image.mappings()) {
             *record = ResourceRecord {
                 base: mapping.virt_addr,
                 len: mapping.size,
@@ -1535,11 +1535,11 @@ pub fn load_drivers(
             if recorded.is_none() {
                 crate::early_println!(
                     "🥾 Driver {}: {name}'s path is longer than {NODE_PATH_BYTES} bytes",
-                    image.name
+                    image.name()
                 );
             }
         }
-        if driver.device_tree {
+        if driver.device_tree() {
             let blob = device_tree_blob();
             assert!(
                 blob.size <= MAX_DEVICE_TREE_BYTES,
@@ -1574,7 +1574,7 @@ pub fn load_drivers(
                 // Untyped covers the page, so the Frame is minted directly.
                 crate::early_println!(
                     "🥾 Driver {}: {name} receives the kernel-owned page {page:#x}",
-                    image.name
+                    image.name()
                 );
                 DevicePage {
                     paddr: page,
@@ -1653,7 +1653,7 @@ pub fn load_drivers(
         let ram = untyped
             .retype(
                 ObjectType::UNTYPED,
-                driver.memory_bits,
+                driver.memory_bits(),
                 0,
                 1,
                 builder.self_table,
@@ -1670,11 +1670,11 @@ pub fn load_drivers(
         init.memory_bus = instance
             .node
             .as_ref()
-            .and_then(|node| dma_address(node, memory_paddr, 1 << driver.memory_bits))
+            .and_then(|node| dma_address(node, memory_paddr, 1 << driver.memory_bits()))
             .unwrap_or(NO_BUS_ADDRESS);
         init.memory = move_to(builder, &mut self_table, &component, ram, local_slot()).to_wire();
-        init.memory_size = 1 << driver.memory_bits;
-        if driver.extra == Extra::VideoMemory {
+        init.memory_size = 1 << driver.memory_bits();
+        if driver.extra() == Extra::VideoMemory {
             // The blocks move to the first instance that asks for them.
             let video = video_untypeds();
             let blocks = if video_given { 0 } else { video.count };
@@ -1696,7 +1696,7 @@ pub fn load_drivers(
             video_given |= blocks != 0;
         }
         // ── A PCI host bridge: its windows and the memory behind them ──
-        if let (Extra::PciHost, Some(node)) = (driver.extra, instance.node.as_ref()) {
+        if let (Extra::PciHost, Some(node)) = (driver.extra(), instance.node.as_ref()) {
             let tree = device_tree::at_el1().index();
             init.pci = pci_host_record(tree, node, &instance.pci);
             let windows = init.pci.windows;
@@ -1740,7 +1740,7 @@ pub fn load_drivers(
                         &untyped,
                         builder.self_table,
                         slot,
-                        driver.budget_ns,
+                        driver.budget_ns(),
                         Rights(Rights::READ | Rights::WRITE),
                     )
                     .unwrap_or_else(|error| {
@@ -1758,10 +1758,10 @@ pub fn load_drivers(
         // place it on (SMP-35); the root dispatcher's first Thread is the boot
         // core's. The Thread and the Time.
         let mut configure_thread = |entry: u64, stack_top: u64, cores: u64| {
-            let core = if driver.dispatcher {
+            let core = if driver.dispatcher() {
                 boot_core
             } else {
-                log_dropped_cores(driver.component.name, cores, online);
+                log_dropped_cores(driver.name(), cores, online);
                 placement(cores, online, boot_core).0
             };
             let thread = retype_on(ObjectType::THREAD, core);
@@ -1777,7 +1777,7 @@ pub fn load_drivers(
                         stack_pointer: stack_top,
                         // The root dispatcher's first Thread runs the
                         // boot core's Scheduler, and learns which from x0.
-                        argument: if driver.dispatcher {
+                        argument: if driver.dispatcher() {
                             nucleus::core_record::current().index.into()
                         } else {
                             INIT_VA
@@ -1791,14 +1791,14 @@ pub fn load_drivers(
             (thread, time)
         };
         let (thread, time) = configure_thread(
-            image.entry.expect("a driver has an entry"),
+            image.entry().expect("a driver has an entry"),
             stack.top,
-            driver.cores,
+            driver.cores(),
         );
         let mut further_threads = [None; MAX_FURTHER_THREADS];
         for ((record, declared), span) in further_threads
             .iter_mut()
-            .zip(driver.threads)
+            .zip(driver.threads())
             .zip(&thread_stacks[1..])
         {
             *record = Some(configure_thread(declared.entry, span.top, declared.cores));
@@ -1839,14 +1839,14 @@ pub fn load_drivers(
         let self_test_msi = instance
             .node
             .as_ref()
-            .filter(|_| driver.extra == Extra::PciHost)
+            .filter(|_| driver.extra() == Extra::PciHost)
             .and_then(|node| last_msi_interrupt(tree, node));
         // A PCI host bridge that serves its own MSIs raises them on the line
         // its `interrupt-names` calls `msi`.
         let own_msi = instance
             .node
             .as_ref()
-            .filter(|_| driver.extra == Extra::PciHost && init.pci.msi.kind == MSI_OWN)
+            .filter(|_| driver.extra() == Extra::PciHost && init.pci.msi.kind == MSI_OWN)
             .and_then(|node| interrupt_named(tree, node, "msi"));
         // A line the node lists more than once (channels sharing it) is
         // issued once, at its first position.
@@ -1861,7 +1861,7 @@ pub fn load_drivers(
             let Some(controller) = controllers.index_of(interrupt.controller) else {
                 crate::early_println!(
                     "🥾 Driver {}: {name} has an interrupt on a controller the kernel does not drive",
-                    image.name
+                    image.name()
                 );
                 continue;
             };
@@ -1879,7 +1879,7 @@ pub fn load_drivers(
                 Err(CapError::IrqLineActive { line }) => {
                     crate::early_println!(
                         "🥾 Driver {}: {name}'s interrupt line {line} is taken, skipped",
-                        image.name
+                        image.name()
                     );
                     continue;
                 }
@@ -2001,42 +2001,47 @@ pub fn load_drivers(
         let Some(client_instance) = prepared[client].as_ref().map(|loaded| loaded.instance) else {
             continue;
         };
-        let client_image = client_instance.driver.component;
+        let client_image = client_instance.driver;
         let client_name = client_instance.name();
         // Imports of one interface are consecutive: report a missing link once.
         let mut unlinked: Option<&str> = None;
-        for import in client_image.imports {
+        for import in client_image.imports() {
             // The exporters to link the function to: the one its providers
             // find, or with `via every` each loaded instance exporting the
             // interface, in load order.
             let mut exporters = [0_usize; MAX_EVERY_EXPORTERS];
-            let found = if let [Provider::Every(max)] = import.providers {
+            let mut providers = import.providers();
+            let every = match (providers.next(), providers.next()) {
+                (Some(Provider::Every(max)), None) => Some(max),
+                _ => None,
+            };
+            let found = if let Some(max) = every {
                 let (found, beyond) =
-                    every_exporter(prepared, client, import, *max, &mut exporters);
-                if unlinked != Some(import.interface) && (found == 0 || beyond > 0) {
-                    unlinked = Some(import.interface);
+                    every_exporter(prepared, client, &import, max, &mut exporters);
+                if unlinked != Some(import.interface()) && (found == 0 || beyond > 0) {
+                    unlinked = Some(import.interface());
                     crate::early_println!(
                         "🥾 Driver {}: {client_name} links {found} of {} instances exporting {} through `{}`",
-                        client_image.name,
+                        client_image.name(),
                         found + beyond,
-                        import.interface,
-                        Provided(import.providers)
+                        import.interface(),
+                        Provided(import)
                     );
                 }
                 found
             } else {
-                exporters[0] = match single_exporter(tree, prepared, client_instance, import) {
+                exporters[0] = match single_exporter(tree, prepared, client_instance, &import) {
                     Ok(Some(exporter)) => exporter,
                     Ok(None) => {
-                        if unlinked == Some(import.interface) {
+                        if unlinked == Some(import.interface()) {
                             continue;
                         }
-                        unlinked = Some(import.interface);
+                        unlinked = Some(import.interface());
                         crate::early_println!(
                             "🥾 Driver {}: {client_name} links no instance exporting {} through `{}`",
-                            client_image.name,
-                            import.interface,
-                            Provided(import.providers)
+                            client_image.name(),
+                            import.interface(),
+                            Provided(import)
                         );
                         continue;
                     }
@@ -2045,9 +2050,9 @@ pub fn load_drivers(
                         // different provider in the manifest is the fix.
                         crate::early_println!(
                             "🥾 Driver {}: {client_name} imports {} through `{}`, which {count} loaded instances export",
-                            client_image.name,
-                            import.interface,
-                            Provided(import.providers)
+                            client_image.name(),
+                            import.interface(),
+                            Provided(import)
                         );
                         continue;
                     }
@@ -2074,19 +2079,19 @@ pub fn load_drivers(
                         }
                     }
                 };
-                let area = if import.data_bytes == 0 && import.channel_pages == 0 {
+                let area = if import.data_bytes() == 0 && import.channel_pages() == 0 {
                     None
                 } else if let Some(area) = call_areas[client][exporter] {
                     Some(area)
                 } else {
                     // The data area first, then the io-channel: its control page and
                     // data pages.
-                    let channel_bytes = if import.channel_pages == 0 {
+                    let channel_bytes = if import.channel_pages() == 0 {
                         0
                     } else {
-                        (1 + import.channel_pages) * PAGE
+                        (1 + import.channel_pages()) * PAGE
                     };
-                    let bytes = import.data_bytes + channel_bytes;
+                    let bytes = import.data_bytes() + channel_bytes;
                     let base = data_cursor;
                     data_cursor += bytes;
                     assert!(
@@ -2096,7 +2101,7 @@ pub fn load_drivers(
                     // A channel gets an EventCount the exporter advances after
                     // completing packets and the client waits on: one key for
                     // each, narrowed to what it does.
-                    let (exporter_event, client_event) = if import.channel_pages == 0 {
+                    let (exporter_event, client_event) = if import.channel_pages() == 0 {
                         (0, 0)
                     } else {
                         let event = builder
@@ -2154,16 +2159,16 @@ pub fn load_drivers(
                         let record = init.areas.get_mut(index).unwrap_or_else(|| {
                             panic!(
                                 "🥾 driver {} serves more than {MAX_AREAS} data areas",
-                                exporting.instance.driver.component.name
+                                exporting.instance.driver.name()
                             )
                         });
                         *record = ExportedArea {
                             base,
-                            len: import.data_bytes,
-                            channel_base: if import.channel_pages == 0 {
+                            len: import.data_bytes(),
+                            channel_base: if import.channel_pages() == 0 {
                                 0
                             } else {
-                                base + import.data_bytes
+                                base + import.data_bytes()
                             },
                             channel_event: exporter_event,
                         };
@@ -2171,11 +2176,11 @@ pub fn load_drivers(
                     });
                     let pair = PairArea {
                         base,
-                        data_bytes: import.data_bytes,
-                        channel_base: if import.channel_pages == 0 {
+                        data_bytes: import.data_bytes(),
+                        channel_base: if import.channel_pages() == 0 {
                             0
                         } else {
-                            base + import.data_bytes
+                            base + import.data_bytes()
                         },
                         channel_event: client_event,
                     };
@@ -2185,25 +2190,27 @@ pub fn load_drivers(
                 // A function that lends a key gets its pair's window: reserved once,
                 // never reused, so a lent key never lands on another of the
                 // exporter's keys. A function that lends nothing accepts no key.
-                let window = import.lends.then(|| match call_windows[client][exporter] {
-                    Some(window) => window,
-                    None => {
-                        let slots = u32::try_from(import.placement_slots)
-                            .ok()
-                            .filter(|&slots| slots > 0)
-                            .unwrap_or_else(|| {
-                                panic!(
-                                    "🥾 `{}` lends a key without a placement window",
-                                    import.export
-                                )
-                            });
-                        let exporting = prepared[exporter].as_mut().expect("a loaded exporter");
-                        let window = PlacementWindow::new(exporting.next_slot, slots);
-                        exporting.next_slot += slots;
-                        call_windows[client][exporter] = Some(window);
-                        window
-                    }
-                });
+                let window = import
+                    .lends()
+                    .then(|| match call_windows[client][exporter] {
+                        Some(window) => window,
+                        None => {
+                            let slots = u32::try_from(import.placement_slots())
+                                .ok()
+                                .filter(|&slots| slots > 0)
+                                .unwrap_or_else(|| {
+                                    panic!(
+                                        "🥾 `{}` lends a key without a placement window",
+                                        import.export()
+                                    )
+                                });
+                            let exporting = prepared[exporter].as_mut().expect("a loaded exporter");
+                            let window = PlacementWindow::new(exporting.next_slot, slots);
+                            exporting.next_slot += slots;
+                            call_windows[client][exporter] = Some(window);
+                            window
+                        }
+                    });
                 let PairArea {
                     base: area_base,
                     data_bytes: area_len,
@@ -2216,12 +2223,12 @@ pub fn load_drivers(
                 let entry = exporting
                     .instance
                     .driver
-                    .component
-                    .export(import.export)
+                    .export(import.export())
                     .unwrap_or_else(|| {
                         panic!(
                             "🥾 {} exports no `{}`",
-                            exporting.instance.driver.component.name, import.export
+                            exporting.instance.driver.name(),
+                            import.export()
                         )
                     });
                 // The key the client holds carries the identity of its pair as its
@@ -2235,7 +2242,7 @@ pub fn load_drivers(
                 // badge is set by deriving from a key Kickstart makes first in its
                 // own table; the client gets `CALL` only, and a badged key cannot be
                 // badged again whatever its rights.
-                let badge = if import.pin_badged {
+                let badge = if import.pin_badged() {
                     let controller = exporting.instance.node.as_ref().and_then(phandle);
                     let pins = client_instance
                         .node
@@ -2244,8 +2251,8 @@ pub fn load_drivers(
                         .map_or(0, |(node, controller)| gpio_pins(tree, node, controller));
                     PinSet::from_mask(pins).badge()
                 } else if area_base != 0
-                    && client_instance.driver.layout
-                    && import.interface == SURFACE_INTERFACE
+                    && client_instance.driver.layout()
+                    && import.interface() == SURFACE_INTERFACE
                 {
                     // A client with `layout #true` may arrange the
                     // compositor's outputs: its compositor_v1 keys say so.
@@ -2272,7 +2279,7 @@ pub fn load_drivers(
                     .unwrap_or_else(|error| {
                         panic!(
                             "🥾 CreateInvocation `{}` failed: {:?}",
-                            import.export,
+                            import.export(),
                             error.code()
                         )
                     });
@@ -2290,7 +2297,7 @@ pub fn load_drivers(
                         .unwrap_or_else(|error| {
                             panic!(
                                 "🥾 badging the import `{}` failed: {:?}",
-                                import.export,
+                                import.export(),
                                 error.code()
                             )
                         });
@@ -2304,12 +2311,12 @@ pub fn load_drivers(
                     let record = init.imports.get_mut(index).unwrap_or_else(|| {
                         panic!(
                             "🥾 driver {} imports more than {MAX_IMPORTS} functions",
-                            client_image.name
+                            client_image.name()
                         )
                     });
                     *record = ImportRecord {
-                        type_code: import.type_code,
-                        function: import.function,
+                        type_code: import.type_code(),
+                        function: import.function(),
                         invocation: invocation.to_wire(),
                         area_base,
                         area_len,
@@ -2318,7 +2325,7 @@ pub fn load_drivers(
                     };
                     init.import_count += 1;
                 });
-                if import.interface == PCI_INTERFACE && !pci_children[client][exporter] {
+                if import.interface() == PCI_INTERFACE && !pci_children[client][exporter] {
                     pci_children[client][exporter] = true;
                     record_pci_child(prepared, client, exporter, area_base);
                 }
@@ -2334,7 +2341,7 @@ pub fn load_drivers(
     let client = prepared.iter().position(|loaded| {
         loaded
             .as_ref()
-            .is_some_and(|loaded| loaded.instance.driver.serial)
+            .is_some_and(|loaded| loaded.instance.driver.serial())
     });
     if let Some(client) = client {
         let uart = prepared.iter().position(|loaded| {
@@ -2356,11 +2363,9 @@ pub fn load_drivers(
             None => {
                 crate::early_println!(
                     "🥾 Program {} asks for a serial channel and no PL011 driver is loaded",
-                    prepared[client].as_ref().map_or("?", |loaded| loaded
-                        .instance
-                        .driver
-                        .component
-                        .name)
+                    prepared[client]
+                        .as_ref()
+                        .map_or("?", |loaded| loaded.instance.driver.name())
                 );
             }
         }
@@ -2373,8 +2378,9 @@ pub fn load_drivers(
     // `compositor_v1` maps surfaces made of 2 MiB Frames, which need the
     // second-level table only.
     for loaded in prepared.iter_mut().flatten() {
-        let imports = loaded.instance.driver.component.imports;
-        let imports_interface = |name: &str| imports.iter().any(|import| import.interface == name);
+        let image = loaded.instance.driver;
+        let imports_interface =
+            |name: &str| image.imports().any(|import| import.interface() == name);
         let maps_framebuffer = FB_INTERFACES.into_iter().any(imports_interface);
         if !maps_framebuffer && !imports_interface(SURFACE_INTERFACE) {
             continue;
@@ -2434,12 +2440,12 @@ pub fn load_drivers(
         });
         crate::early_println!(
             "🥾 Driver {} for {name}: {} register pages, {} interrupts, {} imports",
-            instance.driver.component.name,
+            instance.driver.name(),
             init.page_count,
             init.interrupt_count,
             init.import_count
         );
-        if instance.driver.dispatcher {
+        if instance.driver.dispatcher() {
             // Bound to the Scheduler once every other Thread is known. It
             // is infrastructure, not a driver: the caller's hook never sees it.
             dispatcher = Some(number);
@@ -2458,12 +2464,11 @@ pub fn load_drivers(
         // with `entry_priority!` and `entry_cores!`, the further ones with
         // `driver_threads!`. It starts on the root Scheduler of the core it
         // was configured on.
-        let declarations = core::iter::once((instance.driver.priority, instance.driver.cores))
+        let declarations = core::iter::once((instance.driver.priority(), instance.driver.cores()))
             .chain(
                 instance
                     .driver
-                    .threads
-                    .iter()
+                    .threads()
                     .map(|declared| (declared.priority, declared.cores)),
             );
         for ((thread, time), (priority, cores)) in core::iter::once((loaded.thread, loaded.time))

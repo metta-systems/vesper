@@ -94,7 +94,7 @@ pub fn run() -> ! {
 
     let mut spinners = [None; SPINNERS];
     let mut count = 0;
-    let started = image.start_drivers(components::DRIVERS, |loaded, builder| {
+    let started = image.start_drivers(components::archive().drivers(), |loaded, builder| {
         // Every spinner starts unpinned, on the boot core.
         let placed = placed_on(builder.entry(loaded.thread));
         assert_eq!(
@@ -102,7 +102,7 @@ pub fn run() -> ! {
             (boot_core, boot_core),
             "an unpinned Thread starts on the boot core"
         );
-        spinners[count] = Some((loaded.driver.component.name, builder.entry(loaded.thread)));
+        spinners[count] = Some((loaded.driver.name(), builder.entry(loaded.thread)));
         count += 1;
     });
     assert_eq!(count, SPINNERS, "four spinners");

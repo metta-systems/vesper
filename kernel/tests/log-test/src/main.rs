@@ -44,32 +44,28 @@ pub fn run() -> ! {
     let mut image = boot.builder_address_space(BUILDER_ARCHIVE_GUARD);
 
     let mut seen = 0;
-    let started = image.start_drivers(components::DRIVERS, |loaded, _builder| {
+    let started = image.start_drivers(components::archive().drivers(), |loaded, _builder| {
         let init = loaded.init;
-        let name = loaded.driver.component.name;
+        let name = loaded.driver.name();
         assert_eq!(init.name(), name, "the init record names the component");
         assert_ne!(init.thread_stacks[0].top, 0, "the first Thread's stack");
         // SAFETY: the component's table was carved at `table_addr` and
         // nothing else uses it before its Threads start.
         let table = unsafe { &*KeyTable::at_carve(loaded.component.table_addr) };
-        let exports_handler = loaded
-            .driver
-            .component
-            .export(FAULT_HANDLER_EXPORT)
-            .is_some();
+        let exports_handler = loaded.driver.export(FAULT_HANDLER_EXPORT).is_some();
         assert_eq!(
             table.fault_handler().is_some(),
             exports_handler,
             "{name}: a fault handler exactly when the image exports one"
         );
-        if name == components::LOG_PROBE.name {
+        if name == "log_probe" {
             assert!(exports_handler, "liblog_client exports the fault handler");
             assert_ne!(
                 init.thread_stacks[1].top, 0,
                 "the overflowing Thread's stack"
             );
             assert_eq!(init.imports().len(), 1, "flush of log_v1");
-        } else if name == components::LOG_SERVER.name {
+        } else if name == "log_server" {
             assert_ne!(init.serial.transmit_submitted, 0, "a serial channel");
             assert_eq!(init.areas().len(), 1, "the probe is its client");
         }

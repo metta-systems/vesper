@@ -208,8 +208,11 @@ impl<Data: Fn(u64) -> *mut u8> Stream<'_, Data> {
 
 pub fn run() -> ! {
     semi::println!("uart-test: enabled MMU and dropped to EL1");
-    let drivers = [&components::UART_DRIVER];
-    let instances = instance_count(&drivers);
+    let instances = instance_count(
+        components::archive()
+            .drivers()
+            .filter(|driver| driver.name() == "uart"),
+    );
     assert_eq!(instances, 1, "the board device tree has one enabled PL011");
 
     let mut boot = BootObjects::bootstrap();
@@ -244,7 +247,7 @@ pub fn run() -> ! {
     );
 
     // ── Load the driver and attach before it starts ───────────────────────
-    image.start_drivers(components::DRIVERS, |loaded, builder| {
+    image.start_drivers(components::archive().drivers(), |loaded, builder| {
         let init = loaded.init;
         assert_eq!(init.interrupts().len(), 1, "{}: one interrupt", loaded.node);
         // Attach before the driver's Threads start, as Kickstart does for

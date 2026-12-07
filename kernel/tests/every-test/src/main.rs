@@ -81,18 +81,18 @@ pub fn run() -> ! {
         .carved_id()
         .unwrap_or_else(|error| panic!("report identity: {:?}", error.code()));
 
-    let started = image.start_drivers(components::DRIVERS, |loaded, builder| {
-        let name = loaded.driver.component.name;
+    let started = image.start_drivers(components::archive().drivers(), |loaded, builder| {
+        let name = loaded.driver.name();
         let init = loaded.init;
         // Where the component's first Thread was placed (SMP-35): the
         // Scheduler that configured it and the Time it runs on, both of the
         // core its pin names, or of the boot core.
         let core = core_record::current().index as usize;
-        let expected = if name == components::ECHO_B.name {
+        let expected = if name == "echo_b" {
             1
-        } else if name == components::ECHO_C.name {
+        } else if name == "echo_c" {
             2
-        } else if name == components::CLIENT.name {
+        } else if name == "client" {
             3
         } else {
             core
@@ -104,7 +104,7 @@ pub fn run() -> ! {
             "{name}'s Scheduler and Time are core {expected}'s"
         );
         semi::println!("every-test: {name} starts on core {expected}");
-        if name == components::CLIENT.name {
+        if name == "client" {
             // One record of `count` per linked exporter, each pair with an
             // area of its own.
             let [first, second] = init.imports() else {
@@ -128,9 +128,9 @@ pub fn run() -> ! {
                 .unwrap_or_else(|failure| {
                     panic!("report grant failed: {:?}", failure.error.code())
                 });
-        } else if name == components::ECHO_A.name || name == components::ECHO_B.name {
+        } else if name == "echo_a" || name == "echo_b" {
             assert_eq!(init.areas().len(), 1, "{name} serves the client");
-        } else if name == components::ECHO_C.name {
+        } else if name == "echo_c" {
             assert!(init.areas().is_empty(), "echo_c is past the client's max");
         }
         semi::println!(

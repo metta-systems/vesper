@@ -58,9 +58,20 @@ port exists). Work on the physical split starts after the boundaries hold inside
      `alruna` builds it with the hard-float profile and tells image-build which binaries are
      hard-float (2026-12-07).
    - No SDK version is recorded until there is an SDK repo to version.
-   - First slice: the ELF becomes the source of exports and imports, the `interfaces` and
-     `exports` lines leave `.compdl`, and image-build still generates the statics from it. The
-     archive comes after.
+   - First slice: the ELF becomes the source of exports and imports, and the `interfaces` and
+     `exports` lines leave `.compdl`. The archive (decision 10) follows.
+10. **An archive replaces the generated statics.**
+   - Assembly decomposes each component's ELF into its loadable pages, page-aligned in the
+     archive so the read-only ones still map in place, and fixed-layout records it writes from
+     the ELF's description and the image list's settings; the rest of the ELF is not kept. The
+     ELF stays the build artifact and assembly's input. Kickstart (and later the EL0 loader)
+     reads the records and pages in place, with no allocator, no postcard decoder and no ELF
+     parser.
+   - For this slice the archive stays inside the Kickstart image, one `include_bytes!` blob in
+     place of the generated statics; a separate boot file comes with step 6.
+   - The EL0 components and the resources go in first; the nucleus, the privileged and the
+     cpu-start components stay generated statics until a later slice.
+   - A test kernel names a component by its list name, looked up in the archive at boot.
 
 ## Three layers of a running system
 
@@ -85,7 +96,7 @@ into the boot archive or stored on the volume.
 
 | Today | Generic platform image |
 |---|---|
-| Components are compiled into the Kickstart image as generated statics | Kickstart reads a packed archive; the loader reads packages |
+| EL0 components are packed in an archive compiled into the Kickstart image; the nucleus and the privileged components are generated statics | Kickstart reads a separate archive; the loader reads packages |
 | Kickstart loads and wires everything at EL1, once, before anything runs | The same wiring, as a library, also runs in an EL0 loader at any later time |
 | An import is linked at boot or never | An import can be linked when its exporter arrives |
 | `via component <name>` names a manifest entry (the namespace until a real one replaces it, components design) | A namespace that also knows components loaded later |
@@ -135,7 +146,9 @@ An interface private to one component's own parts can stay with it.
 ## Self-describing components
 
 The step everything else rests on. Image-build reads each component's interfaces from its ELF
-(decision 9) and still generates Rust that is compiled into the image.
+(decision 9) and packs the EL0 components and resources into an archive (decision 10); the
+nucleus, the privileged and the cpu-start components are still generated Rust compiled into the
+image.
 
 1. **The ELF carries its description.** It already has `.exports`, `.driver_compatible`,
    `.driver_threads`, `.entry_priority` and `.entry_cores`, and now the interfaces it exports and
@@ -143,8 +156,10 @@ The step everything else rests on. Image-build reads each component's interfaces
    `.vesper_description`) and its architecture and features with the CPU and flags for display
    (`.vesper_target`). Still to add: whether it uses FP/SIMD, and the SDK version it was built
    with once there is an SDK repo.
-2. **An archive replaces the generated statics.** Page-aligned, so read-only segments still map in
-   place. Kickstart reads it at boot.
+2. **An archive replaces the generated statics.** For the EL0 components and resources: their
+   pages, page-aligned so the read-only ones still map in place, and fixed-layout records that
+   Kickstart, `component-loader` and the test kernels read in place (`libimage::archive`). The
+   nucleus, the privileged and the cpu-start components are still to move.
 3. **Assembly only packs.** It picks ELFs, checks that imports match exports by type code, that
    every part has the locked SDK version and that its architecture and features are among the
    requested targets', and writes the archive. It compiles no Rust.

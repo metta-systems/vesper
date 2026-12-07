@@ -374,14 +374,17 @@ pub fn run() -> ! {
     }
 
     // ── The workers: one component, one counter page, three stacks ───────
-    let worker = builder.component(&components::WORKER, WORKER_GUARD, &mut slots);
+    let worker = builder.component(components::component("worker"), WORKER_GUARD, &mut slots);
     builder.load_component(
         &worker,
-        &components::WORKER,
+        components::component("worker"),
         WORKER_GUARD ^ 0x80_0000,
         &mut slots,
     );
-    verify_component(ttbr(nucleus, worker.address_space), &components::WORKER);
+    verify_component(
+        ttbr(nucleus, worker.address_space),
+        components::component("worker"),
+    );
     let mut worker_stacks = builder.stack_region(&worker, STACK_REGION, &mut slots);
     let worker_stack_tops: [u64; WORKERS] = core::array::from_fn(|_| {
         builder
@@ -405,16 +408,20 @@ pub fn run() -> ! {
     };
 
     // ── The dispatcher: its component, page and the shared record table ──
-    let dispatcher = builder.component(&components::DISPATCHER, DISPATCHER_GUARD, &mut slots);
+    let dispatcher = builder.component(
+        components::component("dispatcher"),
+        DISPATCHER_GUARD,
+        &mut slots,
+    );
     builder.load_component(
         &dispatcher,
-        &components::DISPATCHER,
+        components::component("dispatcher"),
         DISPATCHER_GUARD ^ 0x80_0000,
         &mut slots,
     );
     verify_component(
         ttbr(nucleus, dispatcher.address_space),
-        &components::DISPATCHER,
+        components::component("dispatcher"),
     );
     let mut dispatcher_stacks = builder.stack_region(&dispatcher, STACK_REGION, &mut slots);
     let dispatcher_stack = builder.user_stack(&mut dispatcher_stacks, STACK_PAGES, &mut slots);
@@ -448,14 +455,17 @@ pub fn run() -> ! {
         .as_mut_ptr::<u8>();
 
     // ── The actors: one component, a page of words per Thread ───────────
-    let actor = builder.component(&components::ACTOR, ACTOR_GUARD, &mut slots);
+    let actor = builder.component(components::component("actor"), ACTOR_GUARD, &mut slots);
     builder.load_component(
         &actor,
-        &components::ACTOR,
+        components::component("actor"),
         ACTOR_GUARD ^ 0x80_0000,
         &mut slots,
     );
-    verify_component(ttbr(nucleus, actor.address_space), &components::ACTOR);
+    verify_component(
+        ttbr(nucleus, actor.address_space),
+        components::component("actor"),
+    );
     let mut actor_stacks = builder.stack_region(&actor, STACK_REGION, &mut slots);
     let actor_stack_tops: [u64; ACTORS + 3] = core::array::from_fn(|_| {
         builder
@@ -617,14 +627,17 @@ pub fn run() -> ! {
     words.write(page::P6_DONE, grant(EXITER_DONE_SLOT, exiter_done_key));
 
     // ── The child domain: a component, a record table and a Thread ───────
-    let child = builder.component(&components::CHILD, CHILD_GUARD, &mut slots);
+    let child = builder.component(components::component("child"), CHILD_GUARD, &mut slots);
     builder.load_component(
         &child,
-        &components::CHILD,
+        components::component("child"),
         CHILD_GUARD ^ 0x80_0000,
         &mut slots,
     );
-    verify_component(ttbr(nucleus, child.address_space), &components::CHILD);
+    verify_component(
+        ttbr(nucleus, child.address_space),
+        components::component("child"),
+    );
     let mut child_stacks = builder.stack_region(&child, STACK_REGION, &mut slots);
     let child_stack = builder.user_stack(&mut child_stacks, STACK_PAGES, &mut slots);
     let child_page =
@@ -701,7 +714,9 @@ pub fn run() -> ! {
                 *thread_key,
                 worker.address_space_key,
                 ThreadStart {
-                    entry: components::WORKER.entry.expect("the worker has an entry"),
+                    entry: components::component("worker")
+                        .entry()
+                        .expect("the worker has an entry"),
                     stack_pointer: worker_stack_tops[index],
                     argument: COUNTER_VA + index as u64 * 64,
                 },
@@ -722,7 +737,9 @@ pub fn run() -> ! {
                 *thread_key,
                 actor.address_space_key,
                 ThreadStart {
-                    entry: components::ACTOR.entry.expect("the actor has an entry"),
+                    entry: components::component("actor")
+                        .entry()
+                        .expect("the actor has an entry"),
                     stack_pointer: actor_stack_tops[index],
                     argument: COUNTER_VA + index as u64 * 64,
                 },
@@ -741,7 +758,9 @@ pub fn run() -> ! {
             timed_thread_key,
             actor.address_space_key,
             ThreadStart {
-                entry: components::ACTOR.entry.expect("the actor has an entry"),
+                entry: components::component("actor")
+                    .entry()
+                    .expect("the actor has an entry"),
                 stack_pointer: actor_stack_tops[ACTORS],
                 argument: COUNTER_VA + TIMED_ACTOR as u64 * 64,
             },
@@ -759,7 +778,9 @@ pub fn run() -> ! {
             receiver_thread_key,
             actor.address_space_key,
             ThreadStart {
-                entry: components::ACTOR.entry.expect("the actor has an entry"),
+                entry: components::component("actor")
+                    .entry()
+                    .expect("the actor has an entry"),
                 stack_pointer: actor_stack_tops[ACTORS + 1],
                 argument: COUNTER_VA + RECEIVER_ACTOR as u64 * 64,
             },
@@ -777,7 +798,9 @@ pub fn run() -> ! {
             exiter_thread_key,
             actor.address_space_key,
             ThreadStart {
-                entry: components::ACTOR.entry.expect("the actor has an entry"),
+                entry: components::component("actor")
+                    .entry()
+                    .expect("the actor has an entry"),
                 stack_pointer: actor_stack_tops[ACTORS + 2],
                 argument: COUNTER_VA + EXITER_ACTOR as u64 * 64,
             },
@@ -825,7 +848,9 @@ pub fn run() -> ! {
             child_thread_key,
             worker.address_space_key,
             ThreadStart {
-                entry: components::WORKER.entry.expect("the worker has an entry"),
+                entry: components::component("worker")
+                    .entry()
+                    .expect("the worker has an entry"),
                 stack_pointer: child_worker_stack.top,
                 argument: COUNTER_VA + CHILD_WORKER as u64 * 64,
             },
@@ -847,7 +872,9 @@ pub fn run() -> ! {
             child_dispatcher_key,
             child.address_space_key,
             ThreadStart {
-                entry: components::CHILD.entry.expect("the child has an entry"),
+                entry: components::component("child")
+                    .entry()
+                    .expect("the child has an entry"),
                 stack_pointer: child_stack.top,
                 argument: PAGE_VA,
             },
@@ -873,8 +900,8 @@ pub fn run() -> ! {
             dispatcher_thread_key,
             dispatcher.address_space_key,
             ThreadStart {
-                entry: components::DISPATCHER
-                    .entry
+                entry: components::component("dispatcher")
+                    .entry()
                     .expect("the dispatcher has an entry"),
                 stack_pointer: dispatcher_stack.top,
                 argument: PAGE_VA,

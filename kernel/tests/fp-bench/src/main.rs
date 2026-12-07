@@ -40,7 +40,7 @@ use {
         kickstart_init_el2,
     },
     libaddress::PhysAddr,
-    libimage::ComponentImage,
+    libimage::archive,
     libkickstart_loader::{
         builder::Builder,
         component::{Component, ttbr},
@@ -94,7 +94,7 @@ const RECORD_VA: u64 = 0x2200_0000;
 fn load(
     nucleus: &mut Nucleus<ArchObjectsImpl>,
     builder: &Builder<'_>,
-    image: &ComponentImage,
+    image: archive::Component<'_>,
     guard: u32,
     slots: &mut SlotCursor,
 ) -> Component {
@@ -108,7 +108,7 @@ fn load(
 /// install it into `destination` at `slot`.
 fn invocation(
     target: &Component,
-    image: &ComponentImage,
+    image: archive::Component<'_>,
     export: &str,
     destination: &KeyTableKey,
     slot: KeySlot,
@@ -208,32 +208,13 @@ pub fn run() -> ! {
         .as_mut_ptr::<u8>();
 
     // ── The components ────────────────────────────────────────────────────
-    assert!(
-        components::BENCH.fp_simd,
-        "fp-bench-worker must be flagged FP"
-    );
-    assert!(!components::PROBE.fp_simd, "fp-probe must be integer-only");
-    let runner = load(
-        nucleus,
-        &builder,
-        &components::BENCH,
-        RUNNER_GUARD,
-        &mut slots,
-    );
-    let target = load(
-        nucleus,
-        &builder,
-        &components::BENCH,
-        TARGET_GUARD,
-        &mut slots,
-    );
-    let probe = load(
-        nucleus,
-        &builder,
-        &components::PROBE,
-        PROBE_GUARD,
-        &mut slots,
-    );
+    let bench_image = components::component("bench");
+    let probe_image = components::component("probe");
+    assert!(bench_image.fp_simd(), "fp-bench-worker must be flagged FP");
+    assert!(!probe_image.fp_simd(), "fp-probe must be integer-only");
+    let runner = load(nucleus, &builder, bench_image, RUNNER_GUARD, &mut slots);
+    let target = load(nucleus, &builder, bench_image, TARGET_GUARD, &mut slots);
+    let probe = load(nucleus, &builder, probe_image, PROBE_GUARD, &mut slots);
     for (component, fp_simd) in [(&runner, true), (&target, true), (&probe, false)] {
         let space = nucleus
             .address_space(component.address_space)
@@ -250,7 +231,7 @@ pub fn run() -> ! {
     let runner_table = runner.table();
     let call_integer = invocation(
         &probe,
-        &components::PROBE,
+        probe_image,
         "nop_entry",
         &runner_table,
         KeySlot(CALL_INTEGER_SLOT),
@@ -258,7 +239,7 @@ pub fn run() -> ! {
     );
     let call_fp = invocation(
         &target,
-        &components::BENCH,
+        bench_image,
         "nop_entry",
         &runner_table,
         KeySlot(CALL_FP_SLOT),
@@ -329,9 +310,7 @@ pub fn run() -> ! {
         nucleus,
         &builder,
         runner.address_space,
-        components::BENCH
-            .entry
-            .expect("fp-bench-worker has an entry"),
+        bench_image.entry().expect("fp-bench-worker has an entry"),
         runner_stack.top,
         0,
     );

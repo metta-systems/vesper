@@ -48,10 +48,10 @@ pub fn run() -> ! {
     semi::println!("panel-test: enabled MMU and dropped to EL1");
     let mut boot = BootObjects::bootstrap();
     let mut image = boot.builder_address_space(BUILDER_ARCHIVE_GUARD);
-    let started = image.start_drivers(components::DRIVERS, |loaded, _builder| {
+    let started = image.start_drivers(components::archive().drivers(), |loaded, _builder| {
         semi::println!(
             "panel-test: {} on {}: {} pages, {} imports",
-            loaded.driver.component.name,
+            loaded.driver.name(),
             loaded.node,
             loaded.init.pages().len(),
             loaded.init.imports().len()

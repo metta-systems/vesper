@@ -60,13 +60,13 @@ pub fn run() -> ! {
         .carved_id()
         .unwrap_or_else(|error| panic!("report identity: {:?}", error.code()));
 
-    let started = image.start_drivers(components::DRIVERS, |loaded, _builder| {
-        let name = loaded.driver.component.name;
-        let bit = if name == components::ARRANGER.name {
-            assert!(loaded.driver.layout, "the arranger may arrange");
+    let started = image.start_drivers(components::archive().drivers(), |loaded, _builder| {
+        let name = loaded.driver.name();
+        let bit = if name == "arranger" {
+            assert!(loaded.driver.layout(), "the arranger may arrange");
             ARRANGER_BIT
-        } else if name == components::READER.name {
-            assert!(!loaded.driver.layout, "the reader may not");
+        } else if name == "reader" {
+            assert!(!loaded.driver.layout(), "the reader may not");
             READER_BIT
         } else {
             return;

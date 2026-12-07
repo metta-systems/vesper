@@ -186,7 +186,7 @@ Provided by the [MEMORY-4](memory-design.md#memory-4-frame-memory-attributes): `
 
 ### The component loader
 
-Components are loaded by `libs/component-loader`, on invocations only, and Kickstart and the test kernels add `libs/kickstart-loader` over it: it links `kernel/nucleus` to carve the boot objects from the boot Untyped's watermark, grant Frames over the retained boot image, copy writable segments through the kernel's direct map, and look up kernel identities (table address, `AddressSpaceId`, TTBR), none of which an EL0 loader can do. The sections below are the maintainer's decisions of 2026-12-07.
+Components are loaded by `libs/component-loader`, on invocations only, and Kickstart and the test kernels add `libs/kickstart-loader` over it: it links `kernel/nucleus` to carve the boot objects from the boot Untyped's watermark, grant Frames over the retained boot image, copy writable segments through the kernel's direct map, and look up kernel identities (table address, `AddressSpaceId`, TTBR), none of which an EL0 loader can do. Both load a component from the image's archive (`libimage::archive`, [split decision 10](../split.md)): its page-aligned segments and the resources it maps, and the records of its description and image list settings, read in place. The sections below are the maintainer's decisions of 2026-12-07.
 
 #### COMPONENTS-38: a loading crate on invocations, and Kickstart's bootstrap layer
 

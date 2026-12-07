@@ -40,7 +40,7 @@ use {
         kickstart_init_el2,
     },
     libexception::arch::aarch64::ExceptionOrigin,
-    libimage::ComponentImage,
+    libimage::archive,
     libkickstart_loader::{
         builder::Builder,
         component::{Component, ttbr},
@@ -92,7 +92,7 @@ fn spawn(
     stacks: &mut StackRegion,
     slots: &mut SlotCursor,
     component: &Component,
-    image: &ComponentImage,
+    image: archive::Component<'_>,
     role: u64,
 ) -> ThreadId {
     let stack = builder.user_stack(stacks, STACK_PAGES, slots);
@@ -100,7 +100,7 @@ fn spawn(
         nucleus,
         builder,
         component.address_space,
-        image.entry.expect("component has an entry"),
+        image.entry().expect("component has an entry"),
         stack.top,
         role,
     )
@@ -163,17 +163,19 @@ pub fn run() -> ! {
     libkicktest::dispatcher::init(nucleus, &builder, builder_as, keys.root_scheduler);
 
     // ── Components ────────────────────────────────────────────────────────
-    let faulter = builder.component(&components::FAULTER, FAULTER_GUARD, &mut slots);
+    let faulter_image = components::component("faulter");
+    let bare_image = components::component("bare");
+    let faulter = builder.component(faulter_image, FAULTER_GUARD, &mut slots);
     builder.load_component(
         &faulter,
-        &components::FAULTER,
+        faulter_image,
         FAULTER_GUARD ^ 0x80_0000,
         &mut slots,
     );
-    verify_component(ttbr(nucleus, faulter.address_space), &components::FAULTER);
-    let bare = builder.component(&components::BARE, BARE_GUARD, &mut slots);
-    builder.load_component(&bare, &components::BARE, BARE_GUARD ^ 0x80_0000, &mut slots);
-    verify_component(ttbr(nucleus, bare.address_space), &components::BARE);
+    verify_component(ttbr(nucleus, faulter.address_space), faulter_image);
+    let bare = builder.component(bare_image, BARE_GUARD, &mut slots);
+    builder.load_component(&bare, bare_image, BARE_GUARD ^ 0x80_0000, &mut slots);
+    verify_component(ttbr(nucleus, bare.address_space), bare_image);
     let mut faulter_stacks = builder.stack_region(&faulter, STACK_REGION, &mut slots);
     let mut bare_stacks = builder.stack_region(&bare, STACK_REGION, &mut slots);
 
@@ -239,7 +241,7 @@ pub fn run() -> ! {
     let handler_pool = builder.fault_handler_pool(&mut faulter_stacks, STACK_PAGES, 1, &mut slots);
     AddressSpaceKey::from_key(faulter.address_space_key)
         .create_invocation(
-            components::FAULTER
+            faulter_image
                 .export("fault_entry")
                 .expect("the faulter exports its fault handler"),
             &faulter.table(),
@@ -251,7 +253,6 @@ pub fn run() -> ! {
         });
     let done = NotificationKey::from_key(done);
     let block = NotificationKey::from_key(block);
-    let faulter_image = &components::FAULTER;
 
     // ── Skip, retry and a Return fault, all handled and resumed ───────────
     let sequence = spawn(
@@ -368,7 +369,7 @@ pub fn run() -> ! {
         &mut bare_stacks,
         &mut slots,
         &bare,
-        &components::BARE,
+        bare_image,
         0,
     );
     spawn(

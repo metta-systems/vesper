@@ -42,7 +42,7 @@ use {
     },
     libaddress::PhysAddr,
     libexception::arch::aarch64::ExceptionOrigin,
-    libimage::ComponentImage,
+    libimage::archive,
     libkickstart_loader::{
         builder::Builder,
         component::{Component, ttbr},
@@ -86,7 +86,7 @@ fn boot_main(dtb: u32) -> ! {
 fn load(
     builder: &Builder<'_>,
     nucleus: &mut Nucleus<ArchObjectsImpl>,
-    image: &ComponentImage,
+    image: archive::Component<'_>,
     guard: u32,
     slots: &mut SlotCursor,
 ) -> Component {
@@ -188,28 +188,28 @@ pub fn run() -> ! {
     let client = load(
         &builder,
         nucleus,
-        &components::CLIENT,
+        components::component("client"),
         CLIENT_GUARD,
         &mut slots,
     );
     let endpoint = load(
         &builder,
         nucleus,
-        &components::ENDPOINT,
+        components::component("endpoint"),
         ENDPOINT_GUARD,
         &mut slots,
     );
     let server = load(
         &builder,
         nucleus,
-        &components::SERVER,
+        components::component("server"),
         SERVER_GUARD,
         &mut slots,
     );
     let hello = load(
         &builder,
         nucleus,
-        &components::HELLO,
+        components::component("hello"),
         HELLO_GUARD,
         &mut slots,
     );
@@ -241,7 +241,9 @@ pub fn run() -> ! {
         nucleus,
         &builder,
         hello.address_space,
-        components::HELLO.entry.expect("hello has an entry"),
+        components::component("hello")
+            .entry()
+            .expect("hello has an entry"),
         hello_stack.top,
         hello_key.to_wire(),
     );
@@ -287,7 +289,7 @@ pub fn run() -> ! {
     let endpoint_pool = builder.stack_pool(&mut endpoint_stacks, 2, 3, &mut slots);
     let endpoint_space = AddressSpaceKey::from_key(endpoint.address_space_key);
     let export = |name: &str, table: &KeyTableKey, slot: u32| {
-        let entry = components::ENDPOINT
+        let entry = components::component("endpoint")
             .export(name)
             .unwrap_or_else(|| panic!("endpoint does not export `{name}`"));
         endpoint_space
@@ -359,7 +361,9 @@ pub fn run() -> ! {
             nucleus,
             &builder,
             client.address_space,
-            components::CLIENT.entry.expect("client has an entry"),
+            components::component("client")
+                .entry()
+                .expect("client has an entry"),
             thread_stack.top,
             index,
         )
@@ -368,7 +372,9 @@ pub fn run() -> ! {
         nucleus,
         &builder,
         server.address_space,
-        components::SERVER.entry.expect("server has an entry"),
+        components::component("server")
+            .entry()
+            .expect("server has an entry"),
         server_thread_stack.top,
         0,
     );

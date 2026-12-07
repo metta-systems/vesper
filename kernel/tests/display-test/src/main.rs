@@ -56,14 +56,14 @@ pub fn run() -> ! {
         .carved_id()
         .unwrap_or_else(|error| panic!("report identity: {:?}", error.code()));
 
-    let started = image.start_drivers(components::DRIVERS, |loaded, _builder| {
-        let name = loaded.driver.component.name;
+    let started = image.start_drivers(components::archive().drivers(), |loaded, _builder| {
+        let name = loaded.driver.name();
         let init = loaded.init;
-        if name == components::FB.name {
+        if name == "fb" {
             // Its probe is its one display_v1 client: one data area, the
             // flush screen's, which a scanout output leaves unused.
             assert_eq!(init.areas().len(), 1, "the probe's display_v1 area");
-        } else if name == components::PROBE.name {
+        } else if name == "probe" {
             // SAFETY: the program's retained table; no invocation overlaps.
             unsafe { &mut *KeyTable::at_carve(loaded.component.table_addr) }
                 .insert(

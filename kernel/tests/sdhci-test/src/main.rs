@@ -58,7 +58,7 @@ pub fn run() -> ! {
 
     // The instances the device tree asks for: the Arasan controller, and on
     // the Raspberry Pi 4 EMMC2 as well.
-    let instances = enabled_nodes(components::SD_DRIVER.compatible);
+    let instances = enabled_nodes(components::component("sd"));
     assert!(
         (1..=2).contains(&instances),
         "the board device tree changed: {instances} controllers"
@@ -75,11 +75,11 @@ pub fn run() -> ! {
     let mut controller_channel = 0;
     let mut client_channel = 0;
     let mut served = 0;
-    image.start_drivers(components::DRIVERS, |loaded, _builder| {
+    image.start_drivers(components::archive().drivers(), |loaded, _builder| {
         let init = loaded.init;
-        let name = loaded.driver.component.name;
+        let name = loaded.driver.name();
         let imports = init.imports();
-        if name == components::SD.name {
+        if name == "sd" {
             // A controller: registers, its interrupt line and the
             // mailbox's `get_clock_rate`. On the Raspberry Pi 4 the
             // Arasan controller and EMMC2 share one line, which the first
@@ -101,7 +101,7 @@ pub fn run() -> ! {
                 }
                 areas => panic!("at most one client, found {}", areas.len()),
             }
-        } else if name == components::MAILBOX.name {
+        } else if name == "mailbox" {
             // The mailbox: its registers, and the controllers as clients.
             assert!(!init.pages().is_empty());
             assert!(imports.is_empty());

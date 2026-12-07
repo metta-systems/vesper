@@ -110,9 +110,9 @@ pub fn run() -> ! {
     let mut power_area = 0;
     let mut fb_area = 0;
     let mut seen = 0;
-    image.start_drivers(components::DRIVERS, |loaded, _builder| {
+    image.start_drivers(components::archive().drivers(), |loaded, _builder| {
         let init = loaded.init;
-        let name = loaded.driver.component.name;
+        let name = loaded.driver.name();
         let imports = init.imports();
         // Every import of the mailbox interface carries the area the
         // client shares with the mailbox: one page, in the data window.
@@ -135,7 +135,7 @@ pub fn run() -> ! {
             );
             assert!(record.area_base >= DATA_WINDOW_VA);
         }
-        if name == components::MAILBOX.name {
+        if name == "mailbox" {
             let page = init
                 .pages()
                 .first()
@@ -161,7 +161,7 @@ pub fn run() -> ! {
                 [DATA_WINDOW_VA, DATA_WINDOW_VA + 4096, DATA_WINDOW_VA + 8192],
                 "areas follow each other in the window"
             );
-        } else if name == components::POWER.name {
+        } else if name == "power" {
             // The power management registers, and `set_power_state` of the
             // mailbox, found through the firmware node by compatible string.
             assert!(init.pages().len() >= 2);
@@ -172,7 +172,7 @@ pub fn run() -> ! {
             assert_eq!(set_power_state.function, 5, "set_power_state");
             assert!(init.areas().is_empty());
             power_area = area_of_mailbox_imports;
-        } else if name == components::FB.name {
+        } else if name == "fb" {
             // No registers; `property` of the mailbox through the firmware
             // link of its own node.
             assert!(init.pages().is_empty());

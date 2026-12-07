@@ -496,7 +496,7 @@ local interface display_layout_v1
   (`libdevice_driver::LAYOUT_BADGE`) for a client whose manifest entry has
   `layout #true`:
   - in image-build, a new field `layout` on `program` and `driver`;
-  - in libimage, `DriverImage.layout`;
+  - in the image's archive, the component's `layout` flag (`libimage::archive`);
   - in Kickstart, `badge | LAYOUT_BADGE` for that client's `compositor_v1`
     imports only.
 

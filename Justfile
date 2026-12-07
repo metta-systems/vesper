@@ -1311,10 +1311,10 @@ _test-dispatcher-host: (_host-test 'root-dispatcher' 'policy')
 _test-log-host: (_host-test 'vesper-log-protocol' 'protocol')
 
 # Run alruna's unit tests (the BSP and profile configs, the order of rustflags and cargo's
-# arguments, the target records) and the component description format's (records read back,
-# foreign ones refused)
+# arguments, the target records), the component description format's (records read back,
+# foreign ones refused) and the boot archive's (read back in place, damaged ones refused)
 _test-alruna-host:
-    cargo test -p alruna -p vesper-component-metadata
+    cargo test -p alruna -p vesper-component-metadata --features vesper-component-metadata/alloc
 
 # Run makesd's unit tests: the KDL config, FAT volumes read back (long names, directories, reproducible, FAT32 by request) and the MBR's bytes
 _test-makesd-host:

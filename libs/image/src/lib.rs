@@ -8,13 +8,15 @@
 //!
 //! - [`KernelImage`]: the nucleus, copied into fresh memory at boot and mapped
 //!   in the kernel half;
-//! - [`ComponentImage`]: a userspace component whose file-backed segments are
-//!   page-aligned inside the bundling image, so they can be mapped in place as
-//!   Frames, and whose `.bss` is allocated and mapped separately;
 //! - [`PrivilegedImage`]: a position-independent EL1 component (e.g. an
-//!   interrupt controller), copied, relocated and mapped in the kernel half.
+//!   interrupt controller), copied, relocated and mapped in the kernel half;
+//! - the userspace components, in the image's [`archive`] (`doc/split.md`,
+//!   decision 10): their pages page-aligned inside the bundling image, so the
+//!   read-only ones map in place as Frames, and their records.
 
 use core::fmt;
+
+pub use libcomponent_metadata::archive;
 
 pub const PAGE_SIZE: u64 = 4096;
 /// [`PAGE_SIZE`] as a byte count.
@@ -137,208 +139,9 @@ impl KernelImage {
     }
 }
 
-/// A procedure a component exports for `AddressSpace.CreateInvocation`.
-#[derive(Debug, Clone, Copy)]
-pub struct Export {
-    pub name: &'static str,
-    /// Entry address in the component's own address space
-    pub address: u64,
-}
-
-/// An interface a component exports (one of its `interfaces/<name>_vN.if`
-/// files): each of its functions is the export `<name>_<function>`.
-#[derive(Debug, Clone, Copy)]
-pub struct InterfaceExport {
-    pub name: &'static str,
-    /// The interface version's fingerprint
-    pub type_code: u64,
-}
-
-/// One step of the chain leading from a client's node to the instance it
-/// calls (see `Provider::Device`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Link {
-    /// The node the current node's property of this name holds the phandle of
-    Property(&'static str),
-    /// The one enabled node with this `compatible` string; only a chain's
-    /// first step
-    Compatible(&'static str),
-    /// The current node's parent: the bus a device on a non-memory-mapped
-    /// bus (SPI, I2C) sits on
-    Parent,
-}
-
-/// How an import finds the instance it calls.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Provider {
-    /// The device tree chain from the client's node to the exporting node
-    Device(&'static [Link]),
-    /// The manifest component of this name; the one loaded instance of it
-    /// that exports the interface is the exporter
-    Component(&'static str),
-    /// Every loaded instance that exports the interface, in load order, at
-    /// most this many: the function is linked once to each (`via every`), and
-    /// this is the import's only provider
-    Every(u64),
-}
-
-/// One function of another component's interface that a component calls,
-/// declared in its `interfaces/imports.if`.
-#[derive(Debug, Clone, Copy)]
-pub struct Import {
-    /// The interface, as named in its exporter's [`InterfaceExport`]
-    pub interface: &'static str,
-    pub type_code: u64,
-    /// The function's declaration index in the interface
-    pub function: u64,
-    /// How the exporting instance is found: the providers in the order they
-    /// are tried; the first that finds a loaded instance exporting the
-    /// interface names the exporter
-    pub providers: &'static [Provider],
-    /// Bytes of the data area the interface shares between a client and its
-    /// exporter (zero: none)
-    pub data_bytes: u64,
-    /// Slots of the exporter's table reserved for each client's lent keys
-    /// (zero: none)
-    pub placement_slots: u64,
-    /// Data pages of the io-channel the interface shares between a client and
-    /// its exporter, besides its control page (zero: none)
-    pub channel_pages: u64,
-    /// The interface says `badged by pins;`: the client's key is badged with
-    /// the GPIO pins its device tree node names (`libdevice_driver::PinSet`)
-    pub pin_badged: bool,
-    /// The function lends a key through `Invocation.CallWithKey`: its
-    /// Invocation is created with the client's placement window
-    pub lends: bool,
-    /// The exporter's export name for the function
-    pub export: &'static str,
-}
-/// A userspace component bundled into a boot image.
-///
-/// Every segment's `data` is page-aligned and padded to whole pages inside
-/// the bundling image, so its pages can be granted as Frames and mapped at
-/// `meta.virt_addr` without copying.
-#[derive(Debug)]
-pub struct ComponentImage {
-    pub name: &'static str,
-    /// File-backed segments (`.text`, `.rodata`, `.data`), by address
-    pub segments: &'static [LoadableSection],
-    /// `.bss`, allocated and zeroed separately, if the component has one
-    pub bss: Option<SectionMeta>,
-    /// Address of the component's entry symbol, if it has one; a passive
-    /// component only exports procedures
-    pub entry: Option<u64>,
-    pub exports: &'static [Export],
-    /// The interfaces the exports implement
-    pub interfaces: &'static [InterfaceExport],
-    /// The functions of other components this one calls
-    pub imports: &'static [Import],
-    /// The resources mapped read-only among `segments`, in the order the
-    /// component's manifest entry names them
-    pub resources: &'static [ResourceMapping],
-    /// Whether the component uses FP/SIMD: image-build found FP/SIMD
-    /// instructions in it, and it is built for the hard-float target. Its
-    /// `AddressSpace` is created with the FP/SIMD flag.
-    pub fp_simd: bool,
-}
-
-/// Where a bundled resource (a `resource` data file) is mapped in the
-/// component that names it.
-#[derive(Debug, Clone, Copy)]
-pub struct ResourceMapping {
-    pub name: &'static str,
-    pub virt_addr: u64,
-    /// Bytes of the file (the mapping is padded to whole pages)
-    pub size: u64,
-}
-
 /// Where the first resource of a component is mapped; further resources
 /// follow page-aligned.
 pub const RESOURCE_BASE: u64 = 0x3c00_0000;
-
-/// What a driver instance receives beyond its node's registers and
-/// interrupts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Extra {
-    Nothing,
-    /// The `VideoCore` memory Untypeds (`video-memory #true`)
-    VideoMemory,
-    /// What a PCI host bridge driver needs (`pci-host #true`): its node's
-    /// windows, the device memory behind them, its MSI controller and its
-    /// resets (`libdevice_driver::PciHost`)
-    PciHost,
-}
-
-/// A device driver bundled into a boot image: an active EL0 component that
-/// Kickstart loads once per enabled device tree node whose `compatible` it
-/// names (see `libdevice_driver`).
-#[derive(Debug)]
-#[allow(
-    clippy::struct_excessive_bools,
-    reason = "each flag mirrors an independent manifest key"
-)]
-pub struct DriverImage {
-    pub component: &'static ComponentImage,
-    /// Device tree `compatible` strings the driver serves
-    pub compatible: &'static [&'static str],
-    /// Full paths of device tree nodes the driver serves besides
-    /// (`nodes "..." ...`), for nodes without `compatible` such as a function
-    /// behind a PCI bridge
-    pub nodes: &'static [&'static str],
-    /// Budget each instance's Time receives
-    pub budget_ns: u64,
-    /// Size exponent of each instance's RAM Untyped
-    pub memory_bits: u8,
-    /// What each instance receives beyond its node's registers and
-    /// interrupts
-    pub extra: Extra,
-    /// Whether the instance is attached to the PL011 driver's serial channel
-    /// (`serial #true`; see `libserial-channel`)
-    pub serial: bool,
-    /// Whether the instance may arrange the compositor's outputs
-    /// (`layout #true`): Kickstart badges its `compositor_v1` keys with
-    /// `libdevice_driver::LAYOUT_BADGE`, and the `display_layout_v1` keys the
-    /// compositor installs for it carry the same badge
-    pub layout: bool,
-    /// Whether the instance gets a read-only copy of the device tree at
-    /// `libdevice_driver::DEVICE_TREE_VA` and the path of its node
-    /// (`device-tree #true`), to read the properties of its node itself
-    pub device_tree: bool,
-    /// Whether the program is the root dispatcher (`dispatcher #true`): the
-    /// Scheduler binds its Thread rather than the loader starting it
-    pub dispatcher: bool,
-    /// The priority level the root dispatcher gives the Thread at the
-    /// component's entry (`libdevice_driver::Priority`)
-    pub priority: u8,
-    /// The cores the Thread at the component's entry may run on, as a
-    /// `libdevice_driver::CoreSet` mask (0: any): its manifest entry's
-    /// `cores` if it names them, its `entry_cores!` otherwise
-    pub cores: u64,
-    /// The further Threads each instance runs besides the one at the
-    /// component's entry
-    pub threads: &'static [ThreadImage],
-}
-
-/// A further Thread of a driver or program.
-#[derive(Debug, Clone, Copy)]
-pub struct ThreadImage {
-    /// Its entry
-    pub entry: u64,
-    /// The priority level the root dispatcher gives it
-    /// (`libdevice_driver::Priority`)
-    pub priority: u8,
-    /// The cores it may run on, as a `libdevice_driver::CoreSet` mask (0:
-    /// any): its manifest entry's `cores` if it names them, what
-    /// `driver_threads!` declares otherwise
-    pub cores: u64,
-}
-
-impl DriverImage {
-    /// Whether the driver serves the `compatible` string.
-    pub fn serves(&self, compatible: &str) -> bool {
-        self.compatible.contains(&compatible)
-    }
-}
 
 /// The `length` bytes of `memory` at image offset `offset`, if inside it.
 fn span(memory: &mut [u8], offset: u64, length: usize) -> Option<&mut [u8]> {
@@ -428,24 +231,5 @@ impl PrivilegedImage {
             .iter()
             .position(|entry| *entry == compatible)
             .and_then(|kind| u32::try_from(kind).ok())
-    }
-}
-
-impl ComponentImage {
-    /// The address of the export called `name`.
-    pub fn export(&self, name: &str) -> Option<u64> {
-        self.exports
-            .iter()
-            .find(|export| export.name == name)
-            .map(|export| export.address)
-    }
-}
-
-impl ComponentImage {
-    /// Whether the component exports `interface` at version `type_code`.
-    pub fn exports_interface(&self, interface: &str, type_code: u64) -> bool {
-        self.interfaces
-            .iter()
-            .any(|exported| exported.name == interface && exported.type_code == type_code)
     }
 }

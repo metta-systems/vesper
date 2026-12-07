@@ -291,7 +291,7 @@ libirqchip = { path = "libs/irqchip", package = "vesper-irqchip" }
 libcpu-start = { path = "libs/cpu-start", package = "vesper-cpu-start" }
 libkicktest = { path = "libs/kicktest", package = "vesper-kicktest" }
 libkickstart-loader = { path = "libs/kickstart-loader", package = "vesper-kickstart-loader" }
-libcomponent-metadata = { path = "build/metadata", package = "vesper-component-metadata" }
+libcomponent-metadata = { path = "build/metadata", package = "vesper-component-metadata", default-features = false }
 liblocal-irq = { path = "libs/local-irq", package = "vesper-local-irq" }
 liblocking = { path = "libs/locking", package = "vesper-locking" }
 liblog = { path = "libs/log", package = "vesper-log" }

@@ -156,12 +156,12 @@ fn run_probe(
     let probe_component = builder.component_with_fp(guard, fp_simd, slots);
     builder.load_component(
         &probe_component,
-        &components::PROBE,
+        components::component("probe"),
         guard ^ 0x80_0000,
         slots,
     );
     let probe_ttbr = ttbr(nucleus, probe_component.address_space);
-    verify_component(probe_ttbr, &components::PROBE);
+    verify_component(probe_ttbr, components::component("probe"));
     // The probe's main stack and its fault handler's stack, each guarded.
     let mut stacks = builder.stack_region(&probe_component, STACK_REGION, slots);
     let main_stack = builder.user_stack(&mut stacks, STACK_PAGES, slots);
@@ -215,7 +215,7 @@ fn run_probe(
     // The probe's own fault handler, at the well-known slot of its table.
     AddressSpaceKey::from_key(probe_component.address_space_key)
         .create_invocation(
-            components::PROBE
+            components::component("probe")
                 .export("fault_entry")
                 .expect("fp-probe exports its fault handler"),
             &probe_component.table(),
@@ -230,7 +230,9 @@ fn run_probe(
         nucleus,
         builder,
         probe_component.address_space,
-        components::PROBE.entry.expect("fp-probe has an entry"),
+        components::component("probe")
+            .entry()
+            .expect("fp-probe has an entry"),
         main_stack.top,
         if fp_simd { ROLE_FP } else { ROLE_INTEGER },
     );

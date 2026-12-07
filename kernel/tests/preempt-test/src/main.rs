@@ -466,14 +466,17 @@ pub fn run() -> ! {
     let done = NotificationKey::from_key(done_key);
 
     // ── The EL0 spinner: its own AddressSpace, image, stack and counter ───
-    let spinner = builder.component(&components::SPINNER, SPINNER_GUARD, &mut slots);
+    let spinner = builder.component(components::component("spinner"), SPINNER_GUARD, &mut slots);
     builder.load_component(
         &spinner,
-        &components::SPINNER,
+        components::component("spinner"),
         SPINNER_GUARD ^ 0x80_0000,
         &mut slots,
     );
-    verify_component(ttbr(nucleus, spinner.address_space), &components::SPINNER);
+    verify_component(
+        ttbr(nucleus, spinner.address_space),
+        components::component("spinner"),
+    );
     assert_eq!(spinner.asid, 2);
     let mut stacks = builder.stack_region(&spinner, STACK_REGION, &mut slots);
     let stack = builder.user_stack(&mut stacks, STACK_PAGES, &mut slots);
@@ -501,14 +504,17 @@ pub fn run() -> ! {
     let limited_stack = builder.user_stack(&mut stacks, STACK_PAGES, &mut slots);
 
     // ── The EL0 reader: a dispatcher's view of the record table ──────
-    let reader = builder.component(&components::READER, READER_GUARD, &mut slots);
+    let reader = builder.component(components::component("reader"), READER_GUARD, &mut slots);
     builder.load_component(
         &reader,
-        &components::READER,
+        components::component("reader"),
         READER_GUARD ^ 0x80_0000,
         &mut slots,
     );
-    verify_component(ttbr(nucleus, reader.address_space), &components::READER);
+    verify_component(
+        ttbr(nucleus, reader.address_space),
+        components::component("reader"),
+    );
     assert_eq!(reader.asid, 3);
     let mut reader_stacks = builder.stack_region(&reader, STACK_REGION, &mut slots);
     let reader_stack = builder.user_stack(&mut reader_stacks, STACK_PAGES, &mut slots);
@@ -637,7 +643,9 @@ pub fn run() -> ! {
             spinner_thread_key,
             spinner.address_space_key,
             ThreadStart {
-                entry: components::SPINNER.entry.expect("the spinner has an entry"),
+                entry: components::component("spinner")
+                    .entry()
+                    .expect("the spinner has an entry"),
                 stack_pointer: stack.top,
                 argument: COUNTER_VA,
             },
@@ -666,7 +674,9 @@ pub fn run() -> ! {
             limited_thread_key,
             spinner.address_space_key,
             ThreadStart {
-                entry: components::SPINNER.entry.expect("the spinner has an entry"),
+                entry: components::component("spinner")
+                    .entry()
+                    .expect("the spinner has an entry"),
                 stack_pointer: limited_stack.top,
                 argument: COUNTER_VA + 0x1000,
             },
@@ -694,7 +704,9 @@ pub fn run() -> ! {
             reader_thread_key,
             reader.address_space_key,
             ThreadStart {
-                entry: components::READER.entry.expect("the reader has an entry"),
+                entry: components::component("reader")
+                    .entry()
+                    .expect("the reader has an entry"),
                 stack_pointer: reader_stack.top,
                 argument: COUNTER_VA,
             },

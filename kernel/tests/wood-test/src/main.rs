@@ -76,7 +76,7 @@ pub fn run() -> ! {
     // The PWM node is enabled by the test tree (`just _test-wood`) or the
     // board's `pwm-2chan` overlay; without it no audio driver loads and Wood
     // runs silent.
-    let audio_nodes = enabled_nodes(components::AUDIO_DRIVER.compatible);
+    let audio_nodes = enabled_nodes(components::component("audio"));
     semi::println!("wood-test: {audio_nodes} enabled PWM node for the audio driver");
 
     let report = image.notification();
@@ -87,9 +87,9 @@ pub fn run() -> ! {
         .unwrap_or_else(|error| panic!("report identity: {:?}", error.code()));
 
     // ── Driver loading: what the device tree asks for ─────────────────────
-    let started = image.start_drivers(components::DRIVERS, |loaded, _builder| {
-        let name = loaded.driver.component.name;
-        if name == components::COMPOSITOR.name {
+    let started = image.start_drivers(components::archive().drivers(), |loaded, _builder| {
+        let name = loaded.driver.name();
+        if name == "compositor" {
             // SAFETY: the driver's retained table; no invocation overlaps.
             unsafe { &mut *KeyTable::at_carve(loaded.component.table_addr) }
                 .insert(

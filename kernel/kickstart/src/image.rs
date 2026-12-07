@@ -14,7 +14,7 @@ use {
         bootstrap::{BootState, bootstrap_nucleus, device_untypeds, retained_init_memory},
         drivers::{BootKeys, LoadedDriver, instance_count, load_drivers},
     },
-    libimage::DriverImage,
+    libimage::archive,
     libkickstart_loader::{
         builder::{Builder, ImageArchive, ImageSummary, ImageTarget, verify_retained_image},
         component::ttbr,
@@ -157,16 +157,17 @@ impl BootImage<'_> {
             .unwrap_or_else(|error| panic!("Notification Retype failed: {:?}", error.code()))
     }
 
-    /// Load and start `drivers` (usually the image's `components::DRIVERS`),
-    /// one instance per enabled device tree node a driver serves and one per
-    /// program, calling `before_start` on each but the root dispatcher before
-    /// it starts. Every planned instance starts; returns how many did.
+    /// Load and start `drivers` (usually the image archive's
+    /// `components::archive().drivers()`), one instance per enabled device
+    /// tree node a driver serves and one per program, calling `before_start`
+    /// on each but the root dispatcher before it starts. Every planned
+    /// instance starts; returns how many did.
     pub fn start_drivers(
         &mut self,
-        drivers: &[&'static DriverImage],
+        drivers: impl Iterator<Item = archive::Component<'static>> + Clone,
         mut before_start: impl FnMut(&LoadedDriver<'_>, &Builder<'_>),
     ) -> usize {
-        let planned = instance_count(drivers);
+        let planned = instance_count(drivers.clone());
         let builder = &self.builder;
         let started = load_drivers(
             self.nucleus,

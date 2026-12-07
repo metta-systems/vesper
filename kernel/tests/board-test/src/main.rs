@@ -60,28 +60,32 @@ pub fn run() -> ! {
     // The builder's own address space, as in the other driver test kernels.
     let mut image = boot.builder_address_space(BUILDER_ARCHIVE_GUARD);
 
+    // The drivers and programs it loads, by list name.
+    let loaded_names = [
+        "uart",
+        "log_server",
+        "mailbox",
+        "sd",
+        "pcie",
+        "xhci",
+        "usb_core",
+        "usb_hid",
+        "input_trace",
+        "pci_probe",
+        // On the boards only, by request (`--cfg test_boot_panic`): its
+        // panic on purpose would end a QEMU run.
+        #[cfg(all(not(feature = "qemu"), test_boot_panic))]
+        "log_probe",
+        "dispatcher",
+    ];
     let started = image.start_drivers(
-        &[
-            &components::UART_DRIVER,
-            &components::LOG_SERVER_DRIVER,
-            &components::MAILBOX_DRIVER,
-            &components::SD_DRIVER,
-            &components::PCIE_DRIVER,
-            &components::XHCI_DRIVER,
-            &components::USB_CORE_DRIVER,
-            &components::USB_HID_DRIVER,
-            &components::INPUT_TRACE_DRIVER,
-            &components::PCI_PROBE_DRIVER,
-            // On the boards only, by request (`--cfg test_boot_panic`): its
-            // panic on purpose would end a QEMU run.
-            #[cfg(all(not(feature = "qemu"), test_boot_panic))]
-            &components::LOG_PROBE_DRIVER,
-            &components::DISPATCHER_DRIVER,
-        ],
+        components::archive()
+            .drivers()
+            .filter(|driver| loaded_names.contains(&driver.name())),
         |loaded, _builder| {
             semi::println!(
                 "board-test: {} on {}: {} pages, {} interrupts, {} imports",
-                loaded.driver.component.name,
+                loaded.driver.name(),
                 loaded.node,
                 loaded.init.pages().len(),
                 loaded.init.interrupts().len(),

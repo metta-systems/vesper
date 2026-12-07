@@ -78,7 +78,7 @@ pub fn run() -> ! {
 
     // The instances the device tree asks for.
     assert_eq!(
-        enabled_nodes(components::PROBE_DRIVER.compatible),
+        enabled_nodes(components::component("probe")),
         INSTANCES,
         "the board device tree changed"
     );
@@ -94,7 +94,7 @@ pub fn run() -> ! {
     // ── Driver matching ───────────────────────────────────────────────────
     let mut seen = [Seen::default(); INSTANCES];
     let mut count = 0;
-    image.start_drivers(components::DRIVERS, |loaded, _builder| {
+    image.start_drivers(components::archive().drivers(), |loaded, _builder| {
         let init = loaded.init;
         // The record matches the device tree node.
         let node = tree
@@ -141,7 +141,7 @@ pub fn run() -> ! {
         }
         semi::println!(
             "driver-test: {} on {}: compatible {}, {} pages from {:#x}, {} interrupts",
-            loaded.driver.component.name,
+            loaded.driver.name(),
             loaded.node,
             init.compatible_index,
             init.pages().len(),

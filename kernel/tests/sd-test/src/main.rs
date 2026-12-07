@@ -57,7 +57,7 @@ pub fn run() -> ! {
 
     // The card is on the Raspberry Pi 3's SDHOST node.
     assert_eq!(
-        enabled_nodes(components::SD_DRIVER.compatible),
+        enabled_nodes(components::component("sd")),
         1,
         "one enabled SDHOST node"
     );
@@ -73,11 +73,11 @@ pub fn run() -> ! {
     let mut controller_channel = 0;
     let mut client_channel = 0;
     let mut seen = 0;
-    let started = image.start_drivers(components::DRIVERS, |loaded, _builder| {
+    let started = image.start_drivers(components::archive().drivers(), |loaded, _builder| {
         let init = loaded.init;
-        let name = loaded.driver.component.name;
+        let name = loaded.driver.name();
         let imports = init.imports();
-        if name == components::SD.name {
+        if name == "sd" {
             // The controller: registers, three imports (the mailbox, for
             // the core clock, and the gpio component, for the card's
             // pins), and one client with an io-channel and no data area.
@@ -112,7 +112,7 @@ pub fn run() -> ! {
             assert_ne!(init.export_pool, 0, "the controller serves calls on a pool");
             assert!(area.channel_base >= DATA_WINDOW_VA);
             controller_channel = area.channel_base;
-        } else if name == components::MAILBOX.name || name == components::GPIO.name {
+        } else if name == "mailbox" || name == "gpio" {
             // The mailbox and the gpio component: their registers, and
             // the controller as a client.
             assert!(!init.pages().is_empty());

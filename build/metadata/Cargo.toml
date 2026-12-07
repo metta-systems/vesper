@@ -1,7 +1,7 @@
 [package]
 name = "vesper-component-metadata"
 
-description = "The description a Vesper component carries in its ELF: its exported interfaces and its imports, as postcard behind a magic and format-version header. Written by Meddle and component build scripts, read by image-build and, later, the EL0 loader."
+description = "The description a Vesper component carries in its ELF: its exported interfaces and its imports, as postcard behind a magic and format-version header. Written by Meddle and component build scripts, read by image-build and, later, the EL0 loader; and the boot archive of an image's components, read in place without an allocator."
 
 authors = { workspace = true }
 categories = { workspace = true }
@@ -13,9 +13,15 @@ readme = { workspace = true }
 repository = { workspace = true }
 version = { workspace = true }
 
+[features]
+# The description records and the archive writer, for host tools; the archive
+# reader needs no allocator. Off by default: a workspace build would otherwise
+# turn it on for Kickstart and the test kernels, which have no allocator.
+alloc = ["dep:postcard", "dep:serde"]
+
 [dependencies]
-postcard = { workspace = true }
-serde = { workspace = true }
+postcard = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
 
 [lints]
 workspace = true

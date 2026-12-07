@@ -6,9 +6,9 @@
 //!   file.
 //! - [`generate_kernel`] emits the description of the nucleus a manifest
 //!   names, which kickstart loads at boot (`KERNEL: libimage::KernelImage`).
-//! - [`bundle_components`] emits the components a manifest lists as
-//!   page-aligned segments in a `.components` link section plus their
-//!   `libimage::ComponentImage` descriptions.
+//! - [`bundle_components`] packs the components a manifest lists into the
+//!   image's archive (`libimage::archive`), linked into a `.components`
+//!   section.
 //!
 //! [`manifest`] documents the manifest: a component declaration list,
 //! `image.compdl`.
@@ -23,7 +23,7 @@ use {
         header::EM_AARCH64,
         section_header::{SHF_EXECINSTR, SHF_WRITE, SHT_NOBITS},
     },
-    libcomponent_metadata::{DESCRIPTION_SECTION, Description, Link, Provider},
+    libcomponent_metadata::{DESCRIPTION_SECTION, Description, Provider, archive},
     minijinja::{Environment, Value, context, syntax::SyntaxConfig},
     std::{
         env, fs,
@@ -1075,73 +1075,6 @@ const DEFAULT_DRIVER_BUDGET_NS: u64 = u64::MAX;
 /// Default size of a driver's RAM Untyped.
 const DEFAULT_DRIVER_MEMORY: u64 = 64 * 1024;
 
-/// The interfaces `image` exports and the functions it imports, for the
-/// components template, from its description records (its
-/// `<interface>_export!` macros and its `imports.if`, recorded at build time).
-fn interface_contexts(image: &ElfImage) -> (Vec<Value>, Vec<Value>) {
-    let mut interfaces = Vec::new();
-    let mut imports = Vec::new();
-    for description in &image.descriptions {
-        match description {
-            Description::Export(interface) => interfaces.push(context! {
-                name => &interface.name,
-                type_code => interface.type_code,
-            }),
-            Description::Imports(imported) => {
-                for import in imported {
-                    // A device provider is a chain of links; a component
-                    // provider has a name.
-                    let providers: Vec<_> = import
-                        .providers
-                        .iter()
-                        .map(|provider| match provider {
-                            Provider::Device(links) => context! {
-                                component => None::<String>,
-                                links => links
-                                    .iter()
-                                    .map(|link| match link {
-                                        Link::Property(name) => {
-                                            context! { property => true, name }
-                                        }
-                                        Link::Compatible(name) => {
-                                            context! { property => false, name }
-                                        }
-                                        Link::Parent => context! { parent => true },
-                                    })
-                                    .collect::<Vec<_>>(),
-                            },
-                            Provider::Component(name) => context! {
-                                component => Some(name.clone()),
-                                links => Vec::<Value>::new(),
-                            },
-                            Provider::Every(max) => context! {
-                                component => None::<String>,
-                                every => Some(*max),
-                                links => Vec::<Value>::new(),
-                            },
-                        })
-                        .collect();
-                    for function in &import.functions {
-                        imports.push(context! {
-                            interface => &import.interface,
-                            type_code => import.type_code,
-                            function => function.index,
-                            providers => &providers,
-                            data_bytes => import.data_bytes,
-                            placement_slots => import.placement_slots,
-                            channel_pages => import.channel_pages,
-                            pin_badged => import.pin_badged,
-                            lends => function.lends,
-                            export => &function.export,
-                        });
-                    }
-                }
-            }
-        }
-    }
-    (interfaces, imports)
-}
-
 /// What is wrong with the imports of an image's components, given each one's
 /// manifest name, binary and description: an import of an interface that a
 /// bundled component exports under another type code (another version), and
@@ -1197,35 +1130,21 @@ fn import_problems(described: &[(String, String, Vec<Description>)]) -> Vec<Stri
     problems
 }
 
-/// Pad `data` with zeros to whole pages.
-fn page_padded(mut data: Vec<u8>) -> Vec<u8> {
-    let length = data
-        .len()
-        .next_multiple_of(usize::try_from(PAGE_SIZE).unwrap_or(4096));
-    data.resize(length.max(usize::try_from(PAGE_SIZE).unwrap_or(4096)), 0);
-    data
-}
-
 /// Bundle the `component`, `program` and `driver` entries of `manifest`
-/// (relative to the crate) into
-/// `$OUT_DIR/components.rs`.
+/// (relative to the crate) into the image's archive (`doc/split.md`,
+/// decision 10), `$OUT_DIR/archive.bin`, and `$OUT_DIR/components.rs`, which
+/// links it page-aligned into the `.components` section and gives
+/// `pub fn archive() -> libimage::archive::Archive<'static>`.
 ///
-/// For each component this emits one page-aligned, page-padded static per
-/// file-backed segment in the `.components` link section, and a
-/// `pub static <NAME>: libimage::ComponentImage`, plus
-/// `pub static COMPONENTS: &[&ComponentImage]`. A driver is an active
-/// component plus a `pub static <NAME>_DRIVER: libimage::DriverImage` with
-/// the strings of its `.driver_compatible` section, the device tree paths its
-/// entry's `nodes` names, its first Thread's
-/// priority (`.entry_priority`), the entries and
-/// priorities of its `.driver_threads` section, its `budget-ns` and its
-/// `memory` size, all listed in
-/// `pub static DRIVERS: &[&DriverImage]`, followed by the programs: a
-/// `program` entry (with `budget-ns`, `memory`,
-/// `video-memory` like a driver's) gets a `DriverImage` with no `compatible`
-/// strings, which Kickstart loads once without a device tree node. The
-/// bundling image's linker
-/// script must place `.components` page-aligned inside its retained image.
+/// The archive holds every entry's loadable pages and records, in manifest
+/// order (the components and programs, then the drivers), and every resource
+/// they map. A driver's or program's records also carry its image list
+/// settings, the strings of its `.driver_compatible` section, its first
+/// Thread's priority (`.entry_priority`) and its `.driver_threads`. A
+/// `program` (with `budget-ns`, `memory`, `video-memory` like a driver's) has
+/// no `compatible` strings: Kickstart loads it once, without a device tree
+/// node. The bundling image's linker script must place `.components`
+/// page-aligned inside its retained image.
 ///
 /// `include` lists the directories (relative to the crate) that the paths in
 /// the manifest and the lists it includes are looked for in, after the list's
@@ -1246,7 +1165,6 @@ pub fn bundle_components_replacing(
     let (_, manifest) = load_manifest(manifest, include);
     let out = out_dir();
 
-    let mut bundled = Vec::new();
     let mut components = manifest.components;
     for component in &mut components {
         if let Some((_, replacement)) = replacements
@@ -1259,9 +1177,34 @@ pub fn bundle_components_replacing(
     let driver_entries = manifest.drivers;
     let resources = manifest.resources;
     let fp_components = fp_components();
-    let mut programs = Vec::new();
     // Every bundled entry's name, binary and description, for the import check.
     let mut described = Vec::new();
+    // The archive's entries (decision 10), and the resources the components map.
+    let mut archived = Vec::new();
+    let mut archived_resources: Vec<archive::ResourceEntry> = Vec::new();
+    for name in components
+        .iter()
+        .chain(driver_entries.iter().map(|driver| &driver.component))
+        .flat_map(|entry| &entry.resources)
+    {
+        if archived_resources
+            .iter()
+            .any(|resource| resource.name == *name)
+        {
+            continue;
+        }
+        let file = &resources
+            .iter()
+            .find(|resource| resource.name == *name)
+            .unwrap_or_else(|| panic!("`{name}` is mapped, but no `resource` entry defines it"))
+            .file;
+        rerun_if_changed(file);
+        archived_resources.push(archive::ResourceEntry {
+            name: name.clone(),
+            data: fs::read(file)
+                .unwrap_or_else(|error| panic!("cannot read resource {}: {error}", file.display())),
+        });
+    }
     for component in &components {
         let path = find_component_artifact(&component.binary, &fp_components);
         let image = ElfImage::read(&path);
@@ -1277,19 +1220,19 @@ pub fn bundle_components_replacing(
             &image.target,
             component.expects_fp_trap,
         );
-        let stem = component.name.to_uppercase();
-        let driver = component
-            .program
-            .as_ref()
-            .map(|settings| driver_context(settings, &image, "Program"));
-        if driver.is_some() {
-            programs.push(stem.clone());
-        }
-        bundled.push(component_context(
-            &out, component, &image, fp_simd, &resources, driver,
+        archived.push(archive_entry(
+            component,
+            if component.program.is_some() {
+                archive::Kind::Program
+            } else {
+                archive::Kind::Component
+            },
+            &image,
+            fp_simd,
+            component.program.as_ref(),
+            &archived_resources,
         ));
     }
-    let mut drivers = Vec::new();
     for driver in &driver_entries {
         let path = find_component_artifact(&driver.component.binary, &fp_components);
         let image = ElfImage::read(&path);
@@ -1305,14 +1248,13 @@ pub fn bundle_components_replacing(
             "{}: a driver declares its compatible strings with driver_compatible! or its manifest entry names nodes",
             driver.component.binary
         );
-        drivers.push(driver.component.name.to_uppercase());
-        bundled.push(component_context(
-            &out,
+        archived.push(archive_entry(
             &driver.component,
+            archive::Kind::Driver,
             &image,
             fp_simd,
-            &resources,
-            Some(driver_context(&driver.settings, &image, "Driver")),
+            Some(&driver.settings),
+            &archived_resources,
         ));
     }
     let problems = import_problems(&described);
@@ -1321,62 +1263,74 @@ pub fn bundle_components_replacing(
         "the image's imports do not fit its exports:\n{}",
         problems.join("\n")
     );
-    // Programs start after the drivers: they load without a device tree node.
-    drivers.extend(programs);
-    render(
-        "components.rs",
-        &context! { components => bundled, drivers },
-    );
+    let length = write_archive(&out, &archived, &archived_resources);
+    render("components.rs", &context! { length });
 }
 
-/// The `DriverImage` of a component an instance of which Kickstart loads, for
-/// the components template: a driver per device tree node it serves, a
-/// program once (its `compatible` list is empty). `what` names it in the
-/// static's documentation.
-fn driver_context(settings: &Settings, image: &ElfImage, what: &str) -> Value {
-    context! {
-        what,
-        compatible => &image.driver_compatible,
-        nodes => &settings.nodes,
-        budget_ns => settings.budget_ns,
-        memory_bits => settings.memory_bits,
-        extra => settings.extra,
-        serial => settings.serial,
-        layout => settings.layout,
-        device_tree => settings.device_tree,
-        dispatcher => settings.dispatcher,
-        priority => image.entry_priority,
-        // The manifest's `cores` overrides every Thread's declaration (SMP-33).
-        cores => settings.cores.unwrap_or(image.entry_cores),
-        threads => image
-            .driver_threads
-            .iter()
-            .map(|thread| context! {
-                entry => thread.entry,
-                priority => thread.priority,
-                cores => settings.cores.unwrap_or(thread.cores),
-            })
-            .collect::<Vec<Value>>(),
-    }
-}
-
-/// The segment statics and the `ComponentImage` of `component` (read as
-/// `image`, with the FP/SIMD flag `fp_simd`), and its `DriverImage` if
-/// Kickstart loads it (`driver`), for the components template. Writes the
-/// segment and resource blobs to `out`.
-fn component_context(
+/// Write the image's archive (`doc/split.md`, decision 10) to
+/// `$OUT_DIR/archive.bin`, checking that it reads back with every entry;
+/// returns its length.
+fn write_archive(
     out: &Path,
+    components: &[archive::ComponentEntry],
+    resources: &[archive::ResourceEntry],
+) -> usize {
+    let bytes = archive::write(components, resources);
+    let read = archive::Archive::open(&bytes)
+        .unwrap_or_else(|error| panic!("the archive does not read back: {error:?}"));
+    for component in components {
+        let entry = read
+            .component(&component.name)
+            .unwrap_or_else(|| panic!("the archive lost `{}`", component.name));
+        assert_eq!(
+            entry.segments().count(),
+            component.segments.len(),
+            "the archive lost segments of `{}`",
+            component.name
+        );
+        assert_eq!(
+            entry.imports().count(),
+            component.imports.len(),
+            "the archive lost imports of `{}`",
+            component.name
+        );
+    }
+    fs::write(out.join("archive.bin"), &bytes)
+        .unwrap_or_else(|error| panic!("cannot write archive.bin: {error}"));
+    bytes.len()
+}
+
+/// The entry address of `component` (read as `image`): its `entry` symbol, or
+/// `_start`, for an active one; none for a passive one.
+fn entry_address(component: &ManifestEntry, image: &ElfImage) -> Option<u64> {
+    assert!(
+        component.active || component.entry.is_none(),
+        "{}: `entry` is set but the component is not `active`",
+        component.binary
+    );
+    component.active.then(|| {
+        let symbol = component.entry.as_deref().unwrap_or("_start");
+        let (address, _) = image
+            .symbol(symbol)
+            .unwrap_or_else(|| panic!("{}: missing entry symbol `{symbol}`", component.binary));
+        address
+    })
+}
+
+/// The archive entry of `component` (read as `image`, with the FP/SIMD flag
+/// `fp_simd`): its loadable pages and records (`doc/split.md`, decision 10).
+/// `settings` are a driver's or program's; the resources it maps are placed
+/// from `RESOURCE_BASE` on, one after another, each on whole pages.
+fn archive_entry(
     component: &ManifestEntry,
+    kind: archive::Kind,
     image: &ElfImage,
     fp_simd: bool,
-    resources: &[ResourceEntry],
-    driver: Option<Value>,
-) -> Value {
-    let stem = component.name.to_uppercase();
-
-    let mut blobs = Vec::new();
-    let mut segments = Vec::new();
-    for section in &image.load_sections {
+    settings: Option<&Settings>,
+    resources: &[archive::ResourceEntry],
+) -> archive::ComponentEntry {
+    let segment = |section: &Section| {
+        // Read-only pages map in place and writable ones copy page by page.
         assert_eq!(
             section.virt_addr % PAGE_SIZE,
             0,
@@ -1384,108 +1338,100 @@ fn component_context(
             component.binary,
             section.name
         );
-        let data = page_padded(section.data.clone());
-        let bin_file = format!(
-            "component_{}_{}.bin",
-            component.name,
-            section.name.trim_start_matches('.')
-        );
-        fs::write(out.join(&bin_file), &data)
-            .unwrap_or_else(|error| panic!("cannot write {bin_file}: {error}"));
-        let blob = format!("{stem}_{}_BLOB", section.tag());
-        blobs.push(context! { name => &blob, len => data.len(), bin_file });
-        segments.push(context! {
-            name => &section.name,
-            virt_addr => section.virt_addr,
-            size => section.size,
-            align => section.alignment.max(1),
-            writable => section.writable,
-            executable => section.executable,
-            blob,
-        });
-    }
-    let mut mappings = Vec::new();
-    let mut resource_address = RESOURCE_BASE;
-    for name in &component.resources {
-        let resource = resources
-            .iter()
-            .find(|resource| resource.name == *name)
-            .unwrap_or_else(|| {
-                panic!(
-                    "{}: names the resource `{name}`, which no `resource` entry defines",
-                    component.binary
-                )
-            });
-        rerun_if_changed(&resource.file);
-        let content = fs::read(&resource.file).unwrap_or_else(|error| {
-            panic!("cannot read resource {}: {error}", resource.file.display())
-        });
-        let size = content.len();
-        let data = page_padded(content);
-        let bin_file = format!("component_{}_resource_{name}.bin", component.name);
-        fs::write(out.join(&bin_file), &data)
-            .unwrap_or_else(|error| panic!("cannot write {bin_file}: {error}"));
-        let blob = format!("{stem}_RESOURCE_{}_BLOB", name.to_uppercase());
-        blobs.push(context! { name => &blob, len => data.len(), bin_file });
-        segments.push(context! {
-            name,
-            virt_addr => resource_address,
-            size,
-            align => PAGE_SIZE,
-            writable => false,
-            executable => false,
-            blob,
-        });
-        mappings.push(context! { name, virt_addr => resource_address, size });
-        resource_address += data.len() as u64;
-    }
-    let bss = image.bss.as_ref().map(|bss| {
-        assert_eq!(
-            bss.virt_addr % PAGE_SIZE,
-            0,
-            "{}: .bss must be page-aligned (use the userspace linker script)",
-            component.binary
-        );
-        context! {
-            virt_addr => bss.virt_addr,
-            size => bss.size,
-            align => bss.alignment.max(1),
-            writable => bss.writable,
-            executable => bss.executable,
+        archive::SegmentEntry {
+            name: section.name.clone(),
+            virt_addr: section.virt_addr,
+            size: section.size,
+            alignment: section.alignment.max(1),
+            writable: section.writable,
+            executable: section.executable,
+            data: section.data.clone(),
         }
-    });
-    assert!(
-        component.active || component.entry.is_none(),
-        "{}: `entry` is set but the component is not `active`",
-        component.binary
-    );
-    let entry = component.active.then(|| {
-        let symbol = component.entry.as_deref().unwrap_or("_start");
-        let (address, _) = image
-            .symbol(symbol)
-            .unwrap_or_else(|| panic!("{}: missing entry symbol `{symbol}`", component.binary));
-        address
-    });
-    let (interfaces, imports) = interface_contexts(image);
-    let exports: Vec<_> = image
-        .exports
+    };
+    let mut imports = Vec::new();
+    let mut interfaces = Vec::new();
+    for description in &image.descriptions {
+        match description {
+            Description::Export(interface) => {
+                interfaces.push((interface.name.clone(), interface.type_code));
+            }
+            Description::Imports(imported) => {
+                for import in imported {
+                    for function in &import.functions {
+                        imports.push(archive::ImportEntry {
+                            interface: import.interface.clone(),
+                            type_code: import.type_code,
+                            function: function.index,
+                            providers: import.providers.clone(),
+                            data_bytes: import.data_bytes,
+                            placement_slots: import.placement_slots,
+                            channel_pages: import.channel_pages,
+                            pin_badged: import.pin_badged,
+                            lends: function.lends,
+                            export: function.export.clone(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    let mut resource_address = RESOURCE_BASE;
+    let mappings = component
+        .resources
         .iter()
-        .map(|(name, address)| context! { name, address })
+        .map(|name| {
+            let size = resources
+                .iter()
+                .find(|resource| resource.name == *name)
+                .map_or(0, |resource| resource.data.len() as u64);
+            let mapping = (name.clone(), resource_address);
+            resource_address += size.next_multiple_of(PAGE_SIZE);
+            mapping
+        })
         .collect();
-    context! {
-        name => &component.name,
-        binary => &component.binary,
-        stem,
-        blobs,
-        segments,
-        bss,
-        entry,
-        exports,
+    let settings = settings.map(|settings| archive::Settings {
+        compatible: image.driver_compatible.clone(),
+        nodes: settings.nodes.clone(),
+        budget_ns: settings.budget_ns,
+        memory_bits: settings.memory_bits,
+        extra: match settings.extra {
+            "VideoMemory" => archive::Extra::VideoMemory,
+            "PciHost" => archive::Extra::PciHost,
+            _ => archive::Extra::Nothing,
+        },
+        serial: settings.serial,
+        layout: settings.layout,
+        device_tree: settings.device_tree,
+        dispatcher: settings.dispatcher,
+        priority: image.entry_priority,
+        // The manifest's `cores` overrides every Thread's declaration (SMP-33).
+        cores: settings.cores.unwrap_or(image.entry_cores),
+        threads: image
+            .driver_threads
+            .iter()
+            .map(|thread| archive::ThreadEntry {
+                entry: thread.entry,
+                priority: thread.priority,
+                cores: settings.cores.unwrap_or(thread.cores),
+            })
+            .collect(),
+    });
+    archive::ComponentEntry {
+        name: component.name.clone(),
+        kind,
+        segments: image
+            .load_sections
+            .iter()
+            .chain(&image.bss)
+            .map(segment)
+            .collect(),
+        entry: entry_address(component, image),
+        fp_simd,
+        exports: image.exports.clone(),
         interfaces,
         imports,
-        resources => mappings,
-        fp_simd,
-        driver,
+        mappings,
+        settings,
     }
 }
 

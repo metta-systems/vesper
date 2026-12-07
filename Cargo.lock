@@ -5663,6 +5663,9 @@ dependencies = [
 [[package]]
 name = "vesper-image"
 version = "0.0.1"
+dependencies = [
+ "vesper-component-metadata",
+]
 
 [[package]]
 name = "vesper-image-build"

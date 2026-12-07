@@ -196,14 +196,21 @@ pub fn run() -> ! {
     ));
 
     // ── The receiver: component, Thread and its own Time ─────────────────
-    let receiver = builder.component(&components::RECEIVER, RECEIVER_GUARD, &mut slots);
+    let receiver = builder.component(
+        components::component("receiver"),
+        RECEIVER_GUARD,
+        &mut slots,
+    );
     builder.load_component(
         &receiver,
-        &components::RECEIVER,
+        components::component("receiver"),
         RECEIVER_GUARD ^ 0x80_0000,
         &mut slots,
     );
-    verify_component(ttbr(nucleus, receiver.address_space), &components::RECEIVER);
+    verify_component(
+        ttbr(nucleus, receiver.address_space),
+        components::component("receiver"),
+    );
     let mut stacks = builder.stack_region(&receiver, STACK_REGION, &mut slots);
     let stack = builder.user_stack(&mut stacks, STACK_PAGES, &mut slots);
 
@@ -226,8 +233,8 @@ pub fn run() -> ! {
             receiver_thread,
             receiver.address_space_key,
             ThreadStart {
-                entry: components::RECEIVER
-                    .entry
+                entry: components::component("receiver")
+                    .entry()
                     .expect("the receiver has an entry"),
                 stack_pointer: stack.top,
                 argument: 0,

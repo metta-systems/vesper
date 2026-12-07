@@ -93,12 +93,12 @@ pub fn run() -> ! {
     // One clock manager and one enabled PWM node: the stock trees leave the
     // PWM node disabled.
     assert_eq!(
-        enabled_nodes(components::CPRMAN_DRIVER.compatible),
+        enabled_nodes(components::component("cprman")),
         1,
         "the clock manager node"
     );
     assert_eq!(
-        enabled_nodes(components::AUDIO_DRIVER.compatible),
+        enabled_nodes(components::component("audio")),
         1,
         "no enabled PWM node: boot with the test tree (just _test-audio) or the pwm-2chan overlay"
     );
@@ -116,11 +116,11 @@ pub fn run() -> ! {
     let mut dma_channel = 0;
     let mut stream_channel = 0;
     let mut client_channel = 0;
-    let started = image.start_drivers(components::DRIVERS, |loaded, _builder| {
+    let started = image.start_drivers(components::archive().drivers(), |loaded, _builder| {
         let init = loaded.init;
-        let name = loaded.driver.component.name;
+        let name = loaded.driver.name();
         let imports = init.imports();
-        if name == components::AUDIO.name {
+        if name == "audio" {
             // The audio driver: the PWM block's page, four functions of
             // clock_v1, set_function of gpio_v1, the jack's pins from the
             // node's pin group, the serial channel, and the test client
@@ -174,7 +174,7 @@ pub fn run() -> ! {
             assert_ne!(area.channel_base, 0, "audio_v1 has an io-channel");
             assert_ne!(area.channel_event, 0, "the io-channel has an EventCount");
             stream_channel = area.channel_base;
-        } else if name == components::CLIENT.name {
+        } else if name == "client" {
             // The test client: every function of audio_v1, sharing one
             // io-channel with the audio driver; no registers.
             assert!(init.pages().is_empty());
@@ -205,7 +205,7 @@ pub fn run() -> ! {
                 .unwrap_or_else(|failure| {
                     panic!("report grant failed: {:?}", failure.error.code())
                 });
-        } else if name == components::DMA.name {
+        } else if name == "dma" {
             // The DMA controller: its page, the channel mask, each
             // interrupt line once (the node lists line 27 four times),
             // no imports, and the audio driver as its client.
@@ -234,13 +234,13 @@ pub fn run() -> ! {
             assert_ne!(area.channel_base, 0, "dma_v1 has an io-channel");
             assert_ne!(area.channel_event, 0, "the io-channel has an EventCount");
             dma_channel = area.channel_base;
-        } else if name == components::CPRMAN.name {
+        } else if name == "cprman" {
             // The clock manager: its two pages, no imports, and the audio
             // driver as its client.
             assert_eq!(init.pages().len(), 2, "the clock manager's two pages");
             assert!(imports.is_empty());
             assert_ne!(init.export_pool, 0, "the clock manager serves calls");
-        } else if name != components::DISPATCHER.name {
+        } else if name != "dispatcher" {
             // The gpio component and the PL011 driver: their registers.
             assert!(!init.pages().is_empty());
             assert!(imports.is_empty());

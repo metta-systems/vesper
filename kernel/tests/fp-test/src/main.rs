@@ -64,7 +64,7 @@ use {
     },
     libaddress::PhysAddr,
     libexception::arch::aarch64::ExceptionOrigin,
-    libimage::ComponentImage,
+    libimage::archive,
     libkickstart_loader::{
         builder::Builder,
         component::{Component, ttbr},
@@ -174,7 +174,7 @@ extern "C" fn checker() -> ! {
 fn load(
     nucleus: &mut Nucleus<ArchObjectsImpl>,
     builder: &Builder<'_>,
-    image: &ComponentImage,
+    image: archive::Component<'_>,
     guard: u32,
     slots: &mut SlotCursor,
 ) -> Component {
@@ -188,7 +188,7 @@ fn load(
 /// install it into `destination` at `slot`.
 fn invocation(
     target: &Component,
-    image: &ComponentImage,
+    image: archive::Component<'_>,
     export: &str,
     destination: &KeyTableKey,
     slot: KeySlot,
@@ -234,29 +234,13 @@ pub fn run() -> ! {
     libkicktest::dispatcher::init(nucleus, &builder, builder_as, keys.root_scheduler);
 
     // ── The components: the scan's flags pick the AddressSpaces ───────────
-    assert!(components::WORKER.fp_simd, "fp-worker must be flagged FP");
-    assert!(!components::PROBE.fp_simd, "fp-probe must be integer-only");
-    let worker_a = load(
-        nucleus,
-        &builder,
-        &components::WORKER,
-        WORKER_A_GUARD,
-        &mut slots,
-    );
-    let worker_b = load(
-        nucleus,
-        &builder,
-        &components::WORKER,
-        WORKER_B_GUARD,
-        &mut slots,
-    );
-    let probe = load(
-        nucleus,
-        &builder,
-        &components::PROBE,
-        PROBE_GUARD,
-        &mut slots,
-    );
+    let worker_image = components::component("worker");
+    let probe_image = components::component("probe");
+    assert!(worker_image.fp_simd(), "fp-worker must be flagged FP");
+    assert!(!probe_image.fp_simd(), "fp-probe must be integer-only");
+    let worker_a = load(nucleus, &builder, worker_image, WORKER_A_GUARD, &mut slots);
+    let worker_b = load(nucleus, &builder, worker_image, WORKER_B_GUARD, &mut slots);
+    let probe = load(nucleus, &builder, probe_image, PROBE_GUARD, &mut slots);
     for (component, fp_simd) in [(&worker_a, true), (&worker_b, true), (&probe, false)] {
         let space = nucleus
             .address_space(component.address_space)
@@ -283,7 +267,7 @@ pub fn run() -> ! {
     let table_a = worker_a.table();
     let call_fp = invocation(
         &worker_b,
-        &components::WORKER,
+        worker_image,
         "zero_check_entry",
         &table_a,
         KeySlot(CALL_FP_SLOT),
@@ -291,7 +275,7 @@ pub fn run() -> ! {
     );
     let call_integer = invocation(
         &probe,
-        &components::PROBE,
+        probe_image,
         "probe_call_entry",
         &table_a,
         KeySlot(CALL_INTEGER_SLOT),
@@ -299,7 +283,7 @@ pub fn run() -> ! {
     );
     invocation(
         &worker_a,
-        &components::WORKER,
+        worker_image,
         "fault_check_entry",
         &table_a,
         KeySlot::FAULT_HANDLER,
@@ -307,7 +291,7 @@ pub fn run() -> ! {
     );
     invocation(
         &probe,
-        &components::PROBE,
+        probe_image,
         "fault_entry",
         &probe.table(),
         KeySlot::FAULT_HANDLER,
@@ -372,7 +356,7 @@ pub fn run() -> ! {
     // ── Run ───────────────────────────────────────────────────────────────
     NUCLEUS.store(&raw mut *nucleus, Ordering::Release);
     START_TICKS.store(ticks(), Ordering::Relaxed);
-    let entry = components::WORKER.entry.expect("fp-worker has an entry");
+    let entry = worker_image.entry().expect("fp-worker has an entry");
     let spinner_a = threads::spawn_el0(
         nucleus,
         &builder,

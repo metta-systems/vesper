@@ -273,7 +273,7 @@ pub fn kickstart_run() -> ! {
 /// Notification nobody signals, for the boot Thread to park on.
 fn start_drivers(image: &mut BootImage<'_>) -> NotificationKey {
     let park = image.notification();
-    let started = image.start_drivers(components::DRIVERS, |_loaded, _builder| {});
+    let started = image.start_drivers(components::archive().drivers(), |_loaded, _builder| {});
     semi::println!("🥾 Started {started} driver instances");
     NotificationKey::from_key(park)
 }

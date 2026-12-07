@@ -56,11 +56,11 @@ pub fn run() -> ! {
         .unwrap_or_else(|error| panic!("report identity: {:?}", error.code()));
 
     // ── Driver loading: what the device tree asks for ─────────────────────
-    image.start_drivers(components::DRIVERS, |loaded, _builder| {
+    image.start_drivers(components::archive().drivers(), |loaded, _builder| {
         let init = loaded.init;
-        let name = loaded.driver.component.name;
+        let name = loaded.driver.name();
         let imports = init.imports();
-        if name == components::COMPOSITOR.name {
+        if name == "compositor" {
             // The compositor serves window-events, which has an event
             // channel; the report key goes in the compositor's table only.
             assert_eq!(init.areas().len(), 1, "window-events is its client");
@@ -75,7 +75,7 @@ pub fn run() -> ! {
                 .unwrap_or_else(|failure| {
                     panic!("report grant failed: {:?}", failure.error.code())
                 });
-        } else if name == components::WINDOW_EVENTS.name {
+        } else if name == "window_events" {
             // window-events: four functions of compositor_v1 and its
             // event channel.
             assert_eq!(imports.len(), 4, "four functions of compositor_v1");

@@ -57,7 +57,7 @@ pub fn run() -> ! {
     // The test drives the DWC2 controller: the Raspberry Pi 3's one node
     // (QEMU's raspi3b).
     assert_eq!(
-        enabled_nodes(components::USB_DRIVER.compatible),
+        enabled_nodes(components::component("usb")),
         1,
         "the board device tree has one enabled DWC2 node"
     );
@@ -72,11 +72,11 @@ pub fn run() -> ! {
     // ── Driver loading ────────────────────────────────────────────────────
     let mut controller_area = 0;
     let mut client_area = 0;
-    image.start_drivers(components::DRIVERS, |loaded, _builder| {
+    image.start_drivers(components::archive().drivers(), |loaded, _builder| {
         let init = loaded.init;
-        let name = loaded.driver.component.name;
+        let name = loaded.driver.name();
         let imports = init.imports();
-        if name == components::USB.name {
+        if name == "usb" {
             // The controller: registers, one import (the mailbox, to power
             // its domain), and one client with a data area and a stack of
             // its own.
@@ -94,7 +94,7 @@ pub fn run() -> ! {
             assert_ne!(init.export_pool, 0, "the controller serves calls on a pool");
             assert!(area.base >= DATA_WINDOW_VA);
             controller_area = area.base;
-        } else if name == components::MAILBOX.name {
+        } else if name == "mailbox" {
             // The mailbox: its registers, and the controller as a client.
             assert!(!init.pages().is_empty());
             assert!(imports.is_empty());

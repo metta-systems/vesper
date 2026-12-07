@@ -57,7 +57,7 @@ pub fn run() -> ! {
 
     // The keyboard is on the Raspberry Pi 3's DWC2 controller.
     assert_eq!(
-        enabled_nodes(components::USB_DRIVER.compatible),
+        enabled_nodes(components::component("usb")),
         1,
         "one enabled DWC2 node"
     );
@@ -71,11 +71,11 @@ pub fn run() -> ! {
 
     // ── Driver loading ────────────────────────────────────────────────────
     let mut seen = 0;
-    let started = image.start_drivers(components::DRIVERS, |loaded, _builder| {
+    let started = image.start_drivers(components::archive().drivers(), |loaded, _builder| {
         let init = loaded.init;
-        let name = loaded.driver.component.name;
+        let name = loaded.driver.name();
         let imports = init.imports();
-        if name == components::USB.name {
+        if name == "usb" {
             // The controller: registers, one import (the mailbox, to power
             // its domain), and a client each for usb-core and usb-hid, each
             // with a data area and a channel.
@@ -83,17 +83,17 @@ pub fn run() -> ! {
             assert_eq!(imports.len(), 1, "set_power_state of mailbox_v1");
             assert_eq!(init.areas().len(), 2, "usb-core and usb-hid");
             assert!(init.areas().iter().all(|area| area.channel_event != 0));
-        } else if name == components::UART.name {
+        } else if name == "uart" {
             // The serial driver: its registers, and a client attached.
             assert!(!init.pages().is_empty());
             assert!(imports.is_empty());
-        } else if name == components::USB_CORE.name {
+        } else if name == "usb_core" {
             // usb-core: the functions of `usb_hcd_v1` it uses, and usb_v1
             // served to usb-hid.
             assert!(init.pages().is_empty());
             assert_eq!(imports.len(), 7, "the seven functions of usb_hcd_v1");
             assert_eq!(init.areas().len(), 1, "usb-hid is its client");
-        } else if name == components::USB_HID.name {
+        } else if name == "usb_hid" {
             // usb-hid: usb_v1 from the core, one function of usb_hcd_v1,
             // and the compositor as its only client.
             assert!(init.pages().is_empty());
@@ -101,7 +101,7 @@ pub fn run() -> ! {
             assert_eq!(init.areas().len(), 1, "the compositor is its client");
             assert_ne!(init.areas()[0].channel_base, 0);
             assert_ne!(init.areas()[0].channel_event, 0);
-        } else if name == components::COMPOSITOR.name {
+        } else if name == "compositor" {
             // The compositor: the five functions of display_v1 from the one
             // output, the two of input_v1 and the serial channel; the report
             // key goes in its table only.

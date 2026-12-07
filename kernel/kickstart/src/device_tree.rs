@@ -105,15 +105,15 @@ pub fn at_el1() -> &'static DeviceTree<'static, 'static> {
 }
 
 /// How many enabled nodes of the boot device tree are compatible with one of
-/// `compatible` (a driver's `DriverImage::compatible` list).
-pub fn enabled_nodes(compatible: &[&str]) -> usize {
+/// the `compatible` strings `driver` serves.
+pub fn enabled_nodes(driver: libimage::archive::Component<'_>) -> usize {
     at_el1()
         .index()
         .nodes()
         .filter(|node| libdevicetree::is_enabled(node))
         .filter(|node| {
-            compatible
-                .iter()
+            driver
+                .compatible()
                 .any(|name| libdevicetree::is_compatible(node, name))
         })
         .count()

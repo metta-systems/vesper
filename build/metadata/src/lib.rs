@@ -10,9 +10,16 @@
 //! misread. Each exported interface is a record of its own, written by the
 //! Meddle-generated `<interface>_export!` macro; the imports are one record,
 //! written by the component's build script from its `imports.if`.
+//!
+//! [`archive`] is the boot archive an image's components are packed in; its
+//! reader needs no allocator. Everything else needs the `alloc` feature.
 
+#[cfg(feature = "alloc")]
 extern crate alloc;
 
+pub mod archive;
+
+#[cfg(feature = "alloc")]
 use {
     alloc::{string::String, vec::Vec},
     serde::{Deserialize, Serialize},
@@ -32,6 +39,7 @@ pub const VERSION: u16 = 1;
 pub const HEADER_BYTES: usize = 10;
 
 /// One record of a component's description.
+#[cfg(feature = "alloc")]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Description {
     /// An interface the component exports
@@ -41,6 +49,7 @@ pub enum Description {
 }
 
 /// An interface a component exports.
+#[cfg(feature = "alloc")]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExportedInterface {
     pub name: String,
@@ -50,6 +59,7 @@ pub struct ExportedInterface {
 
 /// An interface a component imports functions of, as its `imports.if`
 /// declares it.
+#[cfg(feature = "alloc")]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Import {
     /// The interface, as its exporter names it
@@ -73,6 +83,7 @@ pub struct Import {
 }
 
 /// One imported function.
+#[cfg(feature = "alloc")]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportedFunction {
     /// The function's declaration index in the interface
@@ -84,6 +95,7 @@ pub struct ImportedFunction {
 }
 
 /// How the exporting instance of an import is found.
+#[cfg(feature = "alloc")]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Provider {
     /// The device tree chain from the client's node to the exporting node
@@ -95,6 +107,7 @@ pub enum Provider {
 }
 
 /// One step of a device tree chain.
+#[cfg(feature = "alloc")]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Link {
     /// The node the current node's property of this name holds the phandle of
@@ -106,6 +119,7 @@ pub enum Link {
 }
 
 /// Why a description section cannot be read.
+#[cfg(feature = "alloc")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     /// A record ends past the section
@@ -123,6 +137,7 @@ pub enum Error {
 /// # Panics
 ///
 /// If the payload exceeds `u32::MAX` bytes.
+#[cfg(feature = "alloc")]
 pub fn encode(description: &Description) -> Vec<u8> {
     let payload =
         postcard::to_allocvec(description).unwrap_or_else(|_| panic!("unencodable description"));
@@ -141,6 +156,7 @@ pub fn encode(description: &Description) -> Vec<u8> {
 ///
 /// The first record that is truncated, lacks the magic, has another version
 /// or does not decode.
+#[cfg(feature = "alloc")]
 pub fn decode(mut section: &[u8]) -> Result<Vec<Description>, Error> {
     let mut descriptions = Vec::new();
     while !section.is_empty() {
@@ -165,6 +181,7 @@ pub fn decode(mut section: &[u8]) -> Result<Vec<Description>, Error> {
 }
 
 #[cfg(test)]
+#[cfg(feature = "alloc")]
 mod tests {
     use {
         super::{

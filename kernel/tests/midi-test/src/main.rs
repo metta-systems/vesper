@@ -70,7 +70,7 @@ pub fn run() -> ! {
     // The music needs the audio driver: the stock trees leave the PWM node
     // disabled.
     assert_eq!(
-        enabled_nodes(components::AUDIO_DRIVER.compatible),
+        enabled_nodes(components::component("audio")),
         1,
         "no enabled PWM node: boot with the test tree (just _test-midi) or the pwm-2chan overlay"
     );
@@ -84,11 +84,11 @@ pub fn run() -> ! {
 
     // ── Driver loading ────────────────────────────────────────────────────
     let mut seen = 0;
-    let started = image.start_drivers(components::DRIVERS, |loaded, _builder| {
+    let started = image.start_drivers(components::archive().drivers(), |loaded, _builder| {
         let init = loaded.init;
-        let name = loaded.driver.component.name;
+        let name = loaded.driver.name();
         let imports = init.imports();
-        if name == components::PLAYER.name {
+        if name == "player" {
             // The player: the four functions of audio_v1, the six of
             // midi_synth_v1, `flush` of log_v1, each set on its
             // io-channel, `get_clock_rate` of mailbox_v1 (a data area, no
@@ -137,7 +137,7 @@ pub fn run() -> ! {
                 .unwrap_or_else(|failure| {
                     panic!("report grant failed: {:?}", failure.error.code())
                 });
-        } else if name == components::MIDI_SYNTH.name {
+        } else if name == "midi_synth" {
             // The MIDI synthesiser: `flush` of log_v1 with its io-channel,
             // its SoundFont, and the player as its one client, on an
             // io-channel.
@@ -151,7 +151,7 @@ pub fn run() -> ! {
                 );
             };
             assert_ne!(area.channel_event, 0, "midi_synth_v1 has an io-channel");
-        } else if name == components::AUDIO.name {
+        } else if name == "audio" {
             // The audio driver: the player is its one client, on an
             // io-channel; its trace goes to the log server.
             assert_eq!(init.serial.transmit_submitted, 0, "no serial channel");
@@ -162,7 +162,7 @@ pub fn run() -> ! {
                 );
             };
             assert_ne!(area.channel_event, 0, "audio_v1 has an io-channel");
-        } else if name == components::LOG_SERVER.name {
+        } else if name == "log_server" {
             // The log server: the serial channel, and the player, the
             // synthesiser and the audio driver as its clients, each on an
             // io-channel (of the eight it serves).

@@ -5,7 +5,7 @@
 use {
     crate::builder::Builder,
     core::ops::Deref,
-    libimage::ComponentImage,
+    libimage::archive,
     nucleus::objects::{
         ArchObjectsImpl, Nucleus,
         arch_objects::{AddressSpaceId, AddressSpaceObject},
@@ -37,7 +37,7 @@ impl Builder<'_> {
     /// and look up its kernel identities.
     pub fn component(
         &self,
-        image: &ComponentImage,
+        image: archive::Component<'_>,
         guard: u32,
         slots: &mut crate::keys::SlotCursor,
     ) -> Component {

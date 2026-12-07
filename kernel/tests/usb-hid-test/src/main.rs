@@ -55,7 +55,7 @@ pub fn run() -> ! {
     // The test drives the DWC2 controller: the Raspberry Pi 3's one node
     // (QEMU's raspi3b).
     assert_eq!(
-        enabled_nodes(components::USB_DRIVER.compatible),
+        enabled_nodes(components::component("usb")),
         1,
         "the board device tree has one enabled DWC2 node"
     );
@@ -68,11 +68,11 @@ pub fn run() -> ! {
         .unwrap_or_else(|error| panic!("report identity: {:?}", error.code()));
 
     // ── Driver loading ────────────────────────────────────────────────────
-    image.start_drivers(components::DRIVERS, |loaded, _builder| {
+    image.start_drivers(components::archive().drivers(), |loaded, _builder| {
         let init = loaded.init;
-        let name = loaded.driver.component.name;
+        let name = loaded.driver.name();
         let imports = init.imports();
-        if name == components::USB.name {
+        if name == "usb" {
             // The controller: registers, one import (the mailbox, to power
             // its domain), and a client each for usb-core and usb-hid, each
             // with a data area and a channel.
@@ -80,15 +80,15 @@ pub fn run() -> ! {
             assert_eq!(imports.len(), 1, "set_power_state of mailbox_v1");
             assert_eq!(init.areas().len(), 2, "usb-core and usb-hid");
             assert!(init.areas().iter().all(|area| area.channel_event != 0));
-        } else if name == components::UART.name {
+        } else if name == "uart" {
             // The serial driver: its registers, and a client attached.
             assert!(!init.pages().is_empty());
             assert!(imports.is_empty());
-        } else if name == components::MAILBOX.name {
+        } else if name == "mailbox" {
             // The mailbox: its registers, and the controller as a client.
             assert!(!init.pages().is_empty());
             assert!(imports.is_empty());
-        } else if name == components::USB_CORE.name {
+        } else if name == "usb_core" {
             // usb-core: the functions of `usb_hcd_v1` it uses, and usb_v1
             // served to usb-hid and to input-trace (its trace).
             assert!(init.pages().is_empty());
@@ -98,7 +98,7 @@ pub fn run() -> ! {
                 2,
                 "usb-hid and input-trace are its clients"
             );
-        } else if name == components::USB_HID.name {
+        } else if name == "usb_hid" {
             // usb-hid: usb_v1 from the core, one function of usb_hcd_v1,
             // and input-trace as its client.
             assert!(init.pages().is_empty());
@@ -106,7 +106,7 @@ pub fn run() -> ! {
             assert_eq!(init.areas().len(), 1, "input-trace is its client");
             assert_ne!(init.areas()[0].channel_base, 0);
             assert_ne!(init.areas()[0].channel_event, 0);
-        } else if name == components::INPUT_TRACE.name {
+        } else if name == "input_trace" {
             // input-trace: three functions of input_v1, usb_v1's trace and
             // the serial channel; the report key goes in its table only.
             assert_ne!(init.serial.transmit_submitted, 0, "a serial channel");

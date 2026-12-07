@@ -16,7 +16,7 @@ allow-listed by `_audit-fp-simd`), the counters, and the entry guard behind
 against a fake unit, the routines against the hardware registers) and by
 `fp-trap-test`, whose FP AddressSpace executes FP at EL0 (`_test-fp-trap`,
 `_test-fp-entry-trap`). On the build side: the hard-float target, the
-crates' `hard-float` marker, `tools/fp-scan` deciding `ComponentImage::fp_simd`
+crates' `hard-float` marker, `tools/fp-scan` deciding a component's FP flag in the image's archive
 in image-build and running `_audit-fp-simd`, `Builder::component` taking the
 flag from the image, and the `libsyscall` FP clobbers. `fp-test` exercises it
 end to end in QEMU (`_test-fp`): two FP components preempted with sentinels in
@@ -619,17 +619,17 @@ Each of these satisfies SIMD-14 to SIMD-17.
     - the `mrs`/`msr` encodings for FPCR and FPSR.
   - It reports each hit with the symbol it falls in.
   - **The image-build library uses it (SIMD-6).** When `libs/image-build` packs a
-    component, a hit sets `ComponentImage`'s FP flag. `Builder::component`
-    (`libs/component-loader/src/component.rs`) takes the image and passes its flag to
-    Retype's `x3`, so no loader can create a component's AddressSpace with the wrong
-    flag. No manifest key selects FP.
-  - **The scan is checked against `fp_components`.** The Justfile exports the list to
-    image-build (`VESPER_FP_COMPONENTS`), which also finds those binaries in the
-    hard-float target's directory.
-    - A component that the scan finds FP in, but that is not on the list, fails the
-      build. A component built hard-float by mistake, or one with stray FP assembly,
-      therefore fails instead of quietly becoming an FP component.
-    - A listed component with no hits is allowed. It runs trapped and never traps.
+    component, a hit sets its FP flag in the image's archive. `Builder::component`
+    (`libs/component-loader/src/component.rs`) takes the archive's component and passes
+    its flag to Retype's `x3`, so no loader can create a component's AddressSpace with
+    the wrong flag. No manifest key selects FP.
+  - **The scan is checked against how the component was built.** image-build reads that
+    from the component's target record, and finds the hard-float binaries alruna lists
+    (`VESPER_FP_COMPONENTS`) in the hard-float target's directory.
+    - A component that the scan finds FP in, but that was not built hard-float, fails
+      the build. A component with stray FP assembly therefore fails instead of quietly
+      becoming an FP component.
+    - A hard-float component with no hits is allowed. It runs trapped and never traps.
     - fp-trap-test's probe executes one FP instruction to show that it traps. Its
       manifest entry says so (`expects_fp_trap = true`): its hits are allowed, it stays
       integer-only, and a probe without hits fails the build.
