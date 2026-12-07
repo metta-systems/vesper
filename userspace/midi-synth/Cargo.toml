@@ -63,6 +63,11 @@ required-features = ["fp-mode"]
 name = "session"
 required-features = ["host-tests"]
 
+[package.metadata.vesper]
+# `midi-synth-fp` (with `fp-mode`, AUDIO-20) is built for the hard-float target,
+# into an AddressSpace that allows FP/SIMD; `midi-synth` is soft-float.
+hard-float = ["midi-synth-fp"]
+
 [build-dependencies]
 # Records the imports in the ELF (build.rs).
 libmeddle = { workspace = true }

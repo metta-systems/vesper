@@ -68,7 +68,7 @@ contract, and the history in version control.
 ## P-SIMD-3: build side
 
 - [x] Target: `targets/aarch64-metta-none-hardfloat.json`; the `user-fp` build profile
-  names it, and `_build-components` builds `fp_components` (`fp-worker`) with it.
+  names it, and alruna builds the crates marked `hard-float` (`fp-worker`) with it.
   Linted by `_clippy-fp` in `just clippy`.
 - [x] `tools/fp-scan`: encoding classes (bits 27:26, SVE, FPCR/FPSR), `$d` data skipped,
   hits with their symbol; library and binary. Host tests in `just _test-fp-scan-host`.
@@ -110,3 +110,11 @@ contract, and the history in version control.
   `kernel/nucleus/src/user_memory.rs`; `ArchObjects::copy_to_user`/`copy_from_user` are gone.
 - [x] SIMD-13 on the Pi 4: `just boot-fp-test` passes without and with `fp_entry_trap`,
   the handled fault through the fault area included.
+- [x] N-SIMD-1, a crate marker for hard-float builds (SIMD-5): `[package.metadata.vesper]
+  hard-float` in the compositor, fp-worker, fp-bench-worker and midi-synth (`midi-synth-fp`);
+  alruna reads it from `cargo metadata` (`build/alruna/src/components.rs`), builds the marked
+  crates with `user-fp` and sets `VESPER_FP_COMPONENTS`. Exercised by alruna's host tests and
+  every build of them.
+- [x] N-SIMD-2, the scan checked against the build (SIMD-6): image-build compares the
+  `fp-scan` result with the component's target record (`neon` among its features).
+  Exercised by image-build's host tests and every image build.

@@ -53,6 +53,10 @@ port exists). Work on the physical split starts after the boundaries hold inside
      metadata format.
    - Whether a component uses FP/SIMD follows from its target record (`neon` among its features)
      and fp-scan; the Justfile's `fp_components` list goes.
+   - A component that needs hard float says so in its `Cargo.toml`
+     (`[package.metadata.vesper] hard-float = true`, or the names of its hard-float binaries);
+     `alruna` builds it with the hard-float profile and tells image-build which binaries are
+     hard-float (2026-12-07).
    - No SDK version is recorded until there is an SDK repo to version.
    - First slice: the ELF becomes the source of exports and imports, the `interfaces` and
      `exports` lines leave `.compdl`, and image-build still generates the statics from it. The
@@ -169,7 +173,7 @@ untrusted input.
 | `target-cpu` per board set | stays: set by whoever starts the build, from the BSP's baseline; recorded in the ELF, checked at assembly ([Build configuration](#build-configuration)) |
 | `qemu` feature (semihosting output, `brcm,bcm2835-sdhci` matching) | leave components: lines go to the log server; matching by device tree or assembly option |
 | `debug_kernel` cfg | leave components where it only adds diagnostics; stays a nucleus variant |
-| soft or hard float | a property of the component, in its own metadata, in place of the Justfile's `fp_components` |
+| soft or hard float | a property of the component, in its own metadata (done: `[package.metadata.vesper] hard-float`) |
 | `fp-mode` and similar | a second package |
 
 Each component then carries what is its own: kind (EL0, privileged), hard float, linker script,
@@ -296,7 +300,9 @@ platform "raspberry-pi" {
 3. **Board names inside generic components.** Eleven `imports.if` files name `brcm,…` or
    `raspberrypi,…` nodes as providers, among them those of `sdhci`, xHCI, the USB core and HID, the panel and
    the shell. A generic component needs a provider named by role, bound by the device tree or the
-   platform list.
+   platform list. Since the imports are recorded in the binary (decision 9), an image cannot
+   change a component's providers any more, which makes this more pressing
+   ([N-COMPONENTS-8](agentic/components-decisions.md#future-work)).
 4. **Symlinked interfaces** (`block_v1`, `usb_hcd_v1`, `pipe_v1`) do not survive across repos.
 5. **Test kernels.** Every one uses kicktest, which links kickstart and nucleus internals. Kernel
    tests stay with the nucleus. Driver and end-to-end tests become a platform image plus a test program that

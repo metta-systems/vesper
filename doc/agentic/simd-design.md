@@ -16,7 +16,7 @@ allow-listed by `_audit-fp-simd`), the counters, and the entry guard behind
 against a fake unit, the routines against the hardware registers) and by
 `fp-trap-test`, whose FP AddressSpace executes FP at EL0 (`_test-fp-trap`,
 `_test-fp-entry-trap`). On the build side: the hard-float target, the
-Justfile's `fp_components`, `tools/fp-scan` deciding `ComponentImage::fp_simd`
+crates' `hard-float` marker, `tools/fp-scan` deciding `ComponentImage::fp_simd`
 in image-build and running `_audit-fp-simd`, `Builder::component` taking the
 flag from the image, and the `libsyscall` FP clobbers. `fp-test` exercises it
 end to end in QEMU (`_test-fp`): two FP components preempted with sentinels in
@@ -71,16 +71,20 @@ restores `q8..q15`, FPCR and FPSR. Call and Return follow the
 [register table](capabilities-contract.md#call-invocationcall-op-0); a fault
 follows [fault delivery](capabilities-contract.md#fault-delivery).
 
-## SIMD-5: a Justfile list chooses the hard-float crates
+## SIMD-5: a marker in the crate chooses the hard-float crates
 
-2026-11-19. A list in the Justfile, `fp_components`, chooses which crates build
-hard-float. A marker in the crate itself is future work (N-SIMD-1).
+2026-12-07. A crate that needs hard float says so in its `Cargo.toml`:
+`[package.metadata.vesper] hard-float = true`, or the names of its hard-float
+binaries (`midi-synth-fp`). `alruna` builds the marked crates with the hard-float
+profile of the one asked for (`user` names `user-fp`) and passes image-build the
+hard-float binaries in `VESPER_FP_COMPONENTS`, where it finds their artifacts.
 
 ## SIMD-6: the runtime FP flag comes from scanning the ELF
 
 2026-11-19. The runtime FP flag is derived by scanning the ELF. The Rust
 checker that does it also replaces the disassembly in `_audit-fp-simd`. A
-component with FP hits that is not in `fp_components` fails the build.
+component with FP hits that was not built hard-float (`neon` missing from its
+target record) fails the build.
 
 ## SIMD-7: a fault handler can inspect the FP state
 
@@ -603,9 +607,8 @@ Each of these satisfies SIMD-14 to SIMD-17.
   ABI, `+neon,+fp-armv8`. Soft-float and hard-float objects cannot be linked together,
   so shared libraries are built for both targets. Cargo keeps them in separate
   `target/<spec>/` directories.
-- **The Justfile builds FP components separately (SIMD-5).** An `fp_components` list
-  is built with alruna's `user-fp` profile (`build/profiles.kdl`), which names the target spec.
-  A marker in the crate itself is future work (N-SIMD-1).
+- **alruna builds FP components separately (SIMD-5).** A crate marked `hard-float` is
+  built with alruna's `user-fp` profile (`build/profiles.kdl`), which names the target spec.
 - **One Rust checker, `fp-scan`.** It is a host crate under `tools/`, with a library and
   a binary.
   - It reads an ELF and tests every 32-bit word of its executable segments against the

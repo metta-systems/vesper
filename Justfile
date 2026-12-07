@@ -40,26 +40,18 @@ stacktrace := 'off'
 stacktrace_rustflags := if stacktrace == 'on' { ' --cfg stacktrace -C force-frame-pointers=yes' } else if stacktrace == 'off' { '' } else { error('stacktrace is on or off, not ' + stacktrace) }
 
 # Sort components alphabetically!
-# EL0 userspace components, linked with the userspace runtime's user.ld
-user_components := 'audio-pwm-bcm2835 audio-test-client cprman-bcm2835 dispatch-actor dispatch-child dispatch-dispatcher dma-bcm2835 driver-probe endpoint-client endpoint-component endpoint-server fault-bare fault-faulter fb-impl fp-probe gpio-bcm2835 hello input-trace irq-receiver mailbox-impl mailbox-test-client panel-ili9341 pci-probe pcie-brcmstb power-impl preempt-reader preempt-spinner root-dispatcher sd-test-client sdhci sdhost-bcm2835 shell spi-bcm2835 spi-test-probe uart-pl011 usb-core usb-hcd-dwc2 usb-hcd-xhci usb-hid usb-test-client window-events'
-# EL0 components built for the hard-float `fp_target`, loaded into an AddressSpace that allows
-# FP/SIMD (packages, built by `_build-components`). The compositor is one so that its
-# compositing loops can be vectorized; it is also a driver component (`fp_driver_components`).
-fp_components := 'compositor fp-worker fp-bench-worker'
+# EL0 userspace components, linked with the userspace runtime's user.ld. Those that need hard
+# float (`[package.metadata.vesper] hard-float` in their Cargo.toml: the compositor, fp-worker,
+# fp-bench-worker) alruna builds for the hard-float `fp_target`, with the user-fp profile.
+user_components := 'audio-pwm-bcm2835 audio-test-client compositor cprman-bcm2835 dispatch-actor dispatch-child dispatch-dispatcher dma-bcm2835 driver-probe endpoint-client endpoint-component endpoint-server fault-bare fault-faulter fb-impl fp-bench-worker fp-probe fp-worker gpio-bcm2835 hello input-trace irq-receiver mailbox-impl mailbox-test-client panel-ili9341 pci-probe pcie-brcmstb power-impl preempt-reader preempt-spinner root-dispatcher sd-test-client sdhci sdhost-bcm2835 shell spi-bcm2835 spi-test-probe uart-pl011 usb-core usb-hcd-dwc2 usb-hcd-xhci usb-hid usb-test-client window-events'
 fp_target       := 'aarch64-metta-none-hardfloat'
-# Every FP component binary, the packages above and `midi-synth-fp` (the midi-synth package with
-# `fp-mode`, AUDIO-20, built by `_build-midi-synth-fp`). image-build checks the list
-# (VESPER_FP_COMPONENTS): FP code in an unlisted component fails the build.
-fp_binaries := fp_components + ' midi-synth-fp'
-export VESPER_FP_COMPONENTS := fp_binaries
 # Privileged components every kickstart image bundles (see kernel/kickstart/image.compdl)
 privileged_components := 'irqchip-bcm2836 irqchip-gicv2'
 # Start-method components Kickstart picks one of by the device tree's `enable-method` (SMP)
 cpu_start_components := 'cpu-start-spin-table cpu-start-psci'
 # EL0 driver and program components the kickstart image bundles (see kernel/kickstart/image.compdl
-# and the platform.compdl it includes), and those of them built for the hard-float `fp_target`
-driver_components := 'cprman-bcm2835 dma-bcm2835 fb-impl gpio-bcm2835 mailbox-impl panel-ili9341 pcie-brcmstb power-impl root-dispatcher sdhci shell spi-bcm2835 uart-pl011 usb-core usb-hcd-dwc2 usb-hcd-xhci usb-hid'
-fp_driver_components := 'compositor'
+# and the platform.compdl it includes)
+driver_components := 'compositor cprman-bcm2835 dma-bcm2835 fb-impl gpio-bcm2835 mailbox-impl panel-ili9341 pcie-brcmstb power-impl root-dispatcher sdhci shell spi-bcm2835 uart-pl011 usb-core usb-hcd-dwc2 usb-hcd-xhci usb-hid'
 
 qemu            := env('QEMU', 'qemu-system-aarch64')
 qemu_machine    := env('QEMU_MACHINE', 'raspi3b')
@@ -195,7 +187,6 @@ _build-cpu-start board=boards image_features='': (_alruna-build cpu_start_compon
 # Build the EL0 driver components the kickstart image bundles (with semihosting output under 'qemu')
 _build-drivers board=boards features='' image_features=features:
     "{{ just_executable() }}" _alruna-build '{{ driver_components }}' '{{ board }}' user '{{ if features =~ "qemu" { "qemu" } else { "" } }}' '{{ image_features }}'
-    "{{ just_executable() }}" _alruna-build '{{ fp_driver_components }}' '{{ board }}' user-fp '{{ if features =~ "qemu" { "qemu" } else { "" } }}' '{{ image_features }}'
 
 # Build kernel for a board set (features: '' for hw, 'qemu' for emulation) into target/images/kernel-<config>.bin
 [group("build")]
@@ -211,7 +202,7 @@ _build-kernel board features config=(board + (if features == '' { '' } else { '-
 
 # Build the EL0 userspace components (linked with the userspace runtime's user.ld) for the
 # image configuration `board` + `image_features`
-_build-components board=boards features='qemu' image_features=features: (_alruna-build user_components board 'user' features image_features) (_alruna-build fp_components board 'user-fp' features image_features)
+_build-components board=boards features='qemu' image_features=features: (_alruna-build user_components board 'user' features image_features)
 
 # === E2E test kernels (Kickstart images with test programs) ===
 
@@ -365,7 +356,7 @@ _build-midi-player board=boards features='qemu' image_features=features: (_alrun
 _build-midi-test board=boards: (_build-components board 'qemu' test_kernel_features) (_build-midi-player board 'qemu' test_kernel_features) (_build-test-kernel 'midi-test' board)
 
 # Build the MIDI synthesiser with the f64 engine, `midi-synth-fp` (AUDIO-20): the
-# midi-synth package with `fp-mode`, for the hard-float target, an FP component (`fp_binaries`).
+# midi-synth package with `fp-mode`, for the hard-float target, an FP component (its Cargo.toml names it `hard-float`).
 # The two synthesiser crates build at opt-level 3 (the `user-fp` profile): the workspace's 's' keeps
 # rustc's vectorizers off, and fat LTO optimises at the linked crate's level, so midi-synth needs
 # it too (`_synth-fp-vectorized` checks the result)
@@ -1370,7 +1361,7 @@ _clippy-fp board=boards features='': _alruna
     VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ board }}' --profile lint -- \
     cargo clippy -Zjson-target-spec --target='{{ justfile_directory() / 'targets' / fp_target + '.json' }}' \
       {{ if features != '' { '--features=' + features } else { '' } }} \
-      {{ rust_std }} -p {{ replace(fp_components, ' ', ' -p ') }} \
+      {{ rust_std }} $(for package in $({{ alruna }} hard-float --packages); do printf -- '-p %s ' "$package"; done) \
       -- --deny warnings --allow deprecated
 
 # Run shortened clippy (default features for the board set and for the Raspberry Pi 5 alone) and the host-test linting
@@ -1570,7 +1561,7 @@ _audit-fp-simd: (build boards) (build boards 'qemu') (_build-test-kernel 'capabi
     fp_scan="{{ target_root }}/release/fp-scan"
     # Every soft-float ELF executable built for the board set, in every configuration of
     # it (`<boards>` and `<boards>-<features>`; other directories are left from other board
-    # sets). The FP components (`fp_components`) build for the hard-float target, in
+    # sets). The hard-float components (`alruna hard-float`) build for the hard-float target, in
     # another directory.
     images=()
     for directory in "{{ target_root }}/{{ boards }}/{{ target }}/{{ image_profile }}" "{{ target_root }}/{{ boards }}"-*/{{ target }}/{{ image_profile }}; do

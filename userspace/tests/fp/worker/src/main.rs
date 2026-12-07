@@ -4,7 +4,7 @@
 #![cfg_attr(feature = "qemu", feature(format_args_nl))]
 
 //! An FP/SIMD component, and `fp-test`'s FP worker. It is built for the
-//! hard-float target (it is on the Justfile's `fp_components` list), so the
+//! hard-float target (its `Cargo.toml` marks it `hard-float`), so the
 //! compiler uses FP/SIMD registers freely, and image-build's FP scan flags
 //! it, so it is loaded into an `AddressSpace` that allows FP/SIMD.
 //!

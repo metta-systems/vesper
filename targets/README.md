@@ -9,7 +9,7 @@ They are very much based on Robigalia's [sel4-targets](https://gitlab.com/robiga
 - `aarch64-metta-none-eabi`: soft-float, no FP/SIMD. The kernel and every integer-only
   component.
 - `aarch64-metta-none-hardfloat`: hard-float with NEON. Components whose AddressSpace allows
-  FP/SIMD (the Justfile's `fp_components`). The two ABIs do not link together, so shared
+  FP/SIMD (marked `[package.metadata.vesper] hard-float` in their `Cargo.toml`). The two ABIs do not link together, so shared
   libraries are built for each.
 
 ## Status

@@ -23,9 +23,11 @@ profile cpu-start {
     linker-script "linker/cpu-start.ld"
     rustflags "-C relocation-model=pie -C link-arg=--pie"
 }
-// EL0 components, linked with the userspace runtime's user.ld
+// EL0 components, linked with the userspace runtime's user.ld; those that need hard float
+// (`[package.metadata.vesper] hard-float` in their Cargo.toml) build with user-fp instead
 profile user {
     linker-script "userspace/runtime/user.ld"
+    hard-float "user-fp"
 }
 // EL0 components for an AddressSpace that allows FP/SIMD. opt-level 3, where rustc's vectorizers
 // run, for the compositor, its drawing code and the synthesiser (`midi-synth-fp`)

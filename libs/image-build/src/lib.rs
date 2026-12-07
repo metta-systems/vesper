@@ -260,6 +260,26 @@ fn check_component_target(binary: &str, record: &str) {
     }
 }
 
+/// The value of `key` among the `key=value` lines of a target record.
+fn record_field<'a>(record: &'a str, key: &str) -> &'a str {
+    record
+        .lines()
+        .find_map(|line| line.strip_prefix(key)?.strip_prefix('='))
+        .unwrap_or_default()
+}
+
+/// The `features` of a target record.
+fn record_features(record: &str) -> impl Iterator<Item = &str> {
+    record_field(record, "features")
+        .split(',')
+        .filter(|feature| !feature.is_empty())
+}
+
+/// Whether a component was built hard-float: its target record has `neon`.
+fn built_hard_float(record: &str) -> bool {
+    record_features(record).any(|feature| feature == "neon")
+}
+
 /// Whether a component's target `record` is among what an image `accepted`:
 /// the same architecture, and each of its features among the accepted ones.
 /// The CPU and the flags are only shown.
@@ -268,16 +288,8 @@ fn check_component_target(binary: &str, record: &str) {
 ///
 /// Why the record is not accepted.
 fn target_accepted(record: &str, accepted: &str) -> Result<(), String> {
-    fn field<'a>(text: &'a str, key: &str) -> &'a str {
-        text.lines()
-            .find_map(|line| line.strip_prefix(key)?.strip_prefix('='))
-            .unwrap_or_default()
-    }
-    fn features(text: &str) -> impl Iterator<Item = &str> {
-        field(text, "features")
-            .split(',')
-            .filter(|feature| !feature.is_empty())
-    }
+    let field = record_field;
+    let features = record_features;
     if record.is_empty() {
         return Err("it records no target: it was not built with alruna".to_owned());
     }
@@ -426,12 +438,12 @@ fn find_artifact_in(directory: &Path, binary: &str) -> PathBuf {
 }
 
 const FP_COMPONENTS_VARIABLE: &str = "VESPER_FP_COMPONENTS";
-/// The hard-float target the [`fp_components`] are built for.
+/// The hard-float target the [hard-float components](fp_components) are built for.
 const FP_TARGET: &str = "aarch64-metta-none-hardfloat";
 
-/// The binaries built for the hard-float target and loaded into an
-/// `AddressSpace` that allows FP/SIMD: `VESPER_FP_COMPONENTS`, exported by
-/// the Justfile (`fp_components`), space-separated.
+/// The binaries built for the hard-float target, where their artifacts are:
+/// `VESPER_FP_COMPONENTS`, space-separated, which `alruna` sets from the
+/// components' `[package.metadata.vesper] hard-float`.
 fn fp_components() -> Vec<String> {
     println!("cargo::rerun-if-env-changed={FP_COMPONENTS_VARIABLE}");
     env::var(FP_COMPONENTS_VARIABLE)
@@ -455,12 +467,13 @@ fn find_component_artifact(binary: &str, fp_components: &[String]) -> PathBuf {
 }
 
 /// The FP/SIMD flag of a component's `AddressSpace`, from the FP/SIMD
-/// instructions `fp-scan` found in it (`hits`), whether it is on the
-/// [FP list](fp_components) (`listed`), and whether its manifest entry says
-/// it executes FP/SIMD only to show the trap (`expects_fp_trap`).
+/// instructions `fp-scan` found in it (`hits`), whether it was built
+/// hard-float (`hard_float`: `neon` in its target record), and whether its
+/// manifest entry says it executes FP/SIMD only to show the trap
+/// (`expects_fp_trap`).
 ///
-/// - Hits in a listed component make it an FP component.
-/// - A listed component without hits is allowed; it runs integer-only and
+/// - Hits in a hard-float component make it an FP component.
+/// - A hard-float component without hits is allowed; it runs integer-only and
 ///   never traps.
 /// - An `expects_fp_trap` component must have hits, and stays integer-only.
 /// - Hits in any other component are an error: it was built hard-float by
@@ -473,12 +486,12 @@ fn find_component_artifact(binary: &str, fp_components: &[String]) -> PathBuf {
 pub fn fp_simd_flag(
     binary: &str,
     hits: &[fp_scan::Hit],
-    listed: bool,
+    hard_float: bool,
     expects_fp_trap: bool,
 ) -> Result<bool, String> {
-    match (listed, expects_fp_trap, hits.first()) {
+    match (hard_float, expects_fp_trap, hits.first()) {
         (true, true, _) => Err(format!(
-            "{binary}: an FP component (in fp_components) cannot also be `expects_fp_trap`"
+            "{binary}: a hard-float component cannot also be `expects_fp_trap`"
         )),
         (true, false, hit) => Ok(hit.is_some()),
         (false, true, None) => Err(format!(
@@ -487,8 +500,9 @@ pub fn fp_simd_flag(
         // A trap probe with its FP code, or a component without any.
         (false, true, Some(_)) | (false, false, None) => Ok(false),
         (false, false, Some(hit)) => Err(format!(
-            "{binary} contains {} FP/SIMD instructions but is not in the Justfile's fp_components \
-             (first: {hit}); list it to make it an FP component, or remove the FP code",
+            "{binary} contains {} FP/SIMD instructions but is not built hard-float (first: {hit}); \
+             mark it `[package.metadata.vesper] hard-float` to make it an FP component, or remove \
+             the FP code",
             hits.len()
         )),
     }
@@ -496,18 +510,12 @@ pub fn fp_simd_flag(
 
 /// [`fp_simd_flag`] for the component binary at `path`, panicking (failing
 /// the build) on an error.
-fn scanned_fp_simd_flag(
-    path: &Path,
-    binary: &str,
-    fp_components: &[String],
-    expects_fp_trap: bool,
-) -> bool {
+fn scanned_fp_simd_flag(path: &Path, binary: &str, record: &str, expects_fp_trap: bool) -> bool {
     let bytes = fs::read(path)
         .unwrap_or_else(|error| panic!("cannot read ELF {}: {error}", path.display()));
     let hits = fp_scan::scan(&bytes)
         .unwrap_or_else(|error| panic!("cannot scan {} for FP/SIMD: {error}", path.display()));
-    let listed = fp_components.iter().any(|listed| listed == binary);
-    fp_simd_flag(binary, &hits, listed, expects_fp_trap)
+    fp_simd_flag(binary, &hits, built_hard_float(record), expects_fp_trap)
         .unwrap_or_else(|message| panic!("{message}"))
 }
 
@@ -1266,7 +1274,7 @@ pub fn bundle_components_replacing(
         let fp_simd = scanned_fp_simd_flag(
             &path,
             &component.binary,
-            &fp_components,
+            &image.target,
             component.expects_fp_trap,
         );
         let stem = component.name.to_uppercase();
@@ -1291,7 +1299,7 @@ pub fn bundle_components_replacing(
             driver.component.binary.clone(),
             image.descriptions.clone(),
         ));
-        let fp_simd = scanned_fp_simd_flag(&path, &driver.component.binary, &fp_components, false);
+        let fp_simd = scanned_fp_simd_flag(&path, &driver.component.binary, &image.target, false);
         assert!(
             !image.driver_compatible.is_empty() || !driver.settings.nodes.is_empty(),
             "{}: a driver declares its compatible strings with driver_compatible! or its manifest entry names nodes",
@@ -1484,7 +1492,10 @@ fn component_context(
 #[cfg(test)]
 mod tests {
     use {
-        super::{DriverThread, fp_simd_flag, import_problems, parse_threads, target_accepted},
+        super::{
+            DriverThread, built_hard_float, fp_simd_flag, import_problems, parse_threads,
+            target_accepted,
+        },
         fp_scan::{FpClass, Hit},
         libcomponent_metadata::{
             Description, ExportedInterface, Import, ImportedFunction, Link, Provider,
@@ -1645,12 +1656,15 @@ mod tests {
     }
 
     #[test]
-    fn fp_code_in_an_unlisted_component_fails_the_build() {
+    fn fp_code_in_a_soft_float_component_fails_the_build() {
+        // Hard float is what the target record says: `neon` among its features.
+        assert!(built_hard_float(
+            "arch=aarch64\nfeatures=crc,neon,pmuv3\ncpu=cortex-a53\n"
+        ));
+        assert!(!built_hard_float("arch=aarch64\nfeatures=crc,pmuv3\n"));
+        assert!(!built_hard_float(""));
         let error = fp_simd_flag("stray", &[hit()], false, false).unwrap_err();
-        assert!(
-            error.contains("not in the Justfile's fp_components"),
-            "{error}"
-        );
+        assert!(error.contains("not built hard-float"), "{error}");
         assert_eq!(fp_simd_flag("plain", &[], false, false), Ok(false));
     }
 

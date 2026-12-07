@@ -36,16 +36,3 @@ its statistics have been measured on the board (SIMD-10).
   and `owner_hits`.
 - [ ] Shrink the Thread, now that its size is accepted (SIMD-8): for example, keep the
   FP part of call records in a side table used only by FP callers.
-
-## Future work
-
-Ideas that might be pursued later. They need no decision now and constrain nothing
-current.
-
-- **N-SIMD-1: a crate marker for hard-float builds.** A crate declares itself
-  FP, for example with `[package.metadata.vesper] fp_simd = true`, and the Justfile
-  derives its `fp_components` list from `cargo metadata`. The crate then states its own
-  nature, and the list cannot drift from it.
-- **N-SIMD-2: checking the scan against the crate marker.** Once N-SIMD-1 exists,
-  image-build compares the `fp-scan` result with each crate's marker instead of with
-  the Justfile list. A component with FP hits but no marker fails the build.

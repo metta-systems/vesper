@@ -28,5 +28,9 @@ libuser = { workspace = true }
 name = "fp-worker"
 test = false
 
+[package.metadata.vesper]
+# Built for the hard-float target, into an AddressSpace that allows FP/SIMD.
+hard-float = true
+
 [lints]
 workspace = true

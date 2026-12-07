@@ -99,6 +99,9 @@ pub struct Profile {
     pub rustflags: Vec<String>,
     /// Cargo `--config` overrides
     pub cargo_config: Vec<String>,
+    /// The profile the crates that need hard float (`[package.metadata.vesper]
+    /// hard-float`) build with in its place
+    pub hard_float: Option<String>,
 }
 
 /// The build profiles.
@@ -180,7 +183,13 @@ fn profile(node: &KdlNode, default_target: &str) -> Result<Profile> {
     let settings = children(node);
     check(
         settings,
-        &["target", "linker-script", "rustflags", "cargo-config"],
+        &[
+            "target",
+            "linker-script",
+            "rustflags",
+            "cargo-config",
+            "hard-float",
+        ],
         &["cargo-config"],
     )
     .with_context(|| format!("profile `{name}`"))?;
@@ -198,6 +207,7 @@ fn profile(node: &KdlNode, default_target: &str) -> Result<Profile> {
             .filter(|child| child.name().value() == "cargo-config")
             .map(argument)
             .collect::<Result<_>>()?,
+        hard_float: setting(settings, "hard-float")?,
     })
 }
 
@@ -290,7 +300,12 @@ mod tests {
     #[test]
     fn the_profiles_parse() {
         let profiles = Profiles::parse(include_str!("../../profiles.kdl")).unwrap();
+        assert_eq!(
+            profiles.profile("user").unwrap().hard_float.as_deref(),
+            Some("user-fp")
+        );
         let nucleus = profiles.profile("nucleus").unwrap();
+        assert_eq!(nucleus.hard_float, None);
         assert_eq!(nucleus.target, "targets/aarch64-metta-none-eabi.json");
         assert_eq!(
             nucleus.rustflags,

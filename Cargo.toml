@@ -384,6 +384,8 @@ crossterm = { version = "0.29", features = ["event-stream"] }
 # Without chrono: every file is dated 1980-01-01, so images are reproducible.
 fatfs = { version = "0.3", default-features = false, features = ["std", "alloc"] }
 kdl = { version = "6.7", default-features = false }
+# alruna reads the components' build settings from `cargo metadata`
+serde_json = { version = "1" }
 futures = { version = "0.3" }
 # futures-util = { version = "0.3", features = ["io"] }
 # serialport = { version = "4.0" }

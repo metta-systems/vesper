@@ -39,6 +39,11 @@ vesper-input-event = { workspace = true }
 name = "compositor"
 test = false
 
+[package.metadata.vesper]
+# Built for the hard-float target, into an AddressSpace that allows FP/SIMD, so
+# that the compositing loops can be vectorized.
+hard-float = true
+
 [build-dependencies]
 # Records the imports in the ELF (build.rs).
 libmeddle = { workspace = true }

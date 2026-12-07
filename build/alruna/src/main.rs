@@ -8,11 +8,18 @@
 //! alruna --bsp build/bsp/raspberry-pi.kdl --profiles build/profiles.kdl \
 //!     build --boards rpi3+rpi4 --profile user --target-dir target/rpi3+rpi4 sdhci
 //! ```
+//!
+//! A crate that needs hard float says so in its `Cargo.toml` (see
+//! [`components`]): `build` builds it with its profile's `hard-float`
+//! profile, and every build learns the hard-float binaries in
+//! `VESPER_FP_COMPONENTS`, for image-build.
 
+mod components;
 mod config;
 
 use {
     anyhow::{Context, Result, bail},
+    components::HardFloat,
     config::{Bsp, Profile, Profiles},
     std::{
         env, fs,
@@ -39,6 +46,17 @@ struct Arguments {
 enum Action {
     Build(Build),
     Run(Run),
+    HardFloat(HardFloatList),
+}
+
+/// Print the hard-float binaries, or packages, of the workspace, separated by
+/// spaces.
+#[derive(argh::FromArgs)]
+#[argh(subcommand, name = "hard-float")]
+struct HardFloatList {
+    /// the packages built hard-float as a whole, not the binaries
+    #[argh(switch)]
+    packages: bool,
 }
 
 /// Build crates with a profile for a board set.
@@ -100,11 +118,13 @@ fn rustflags(profiles: &Profiles, baseline: &str, profile: &Profile, extra: &str
         .join(" ")
 }
 
-/// The cargo arguments of `build` with `profile`, whose target spec is at `target`.
+/// The cargo arguments of `build` of `crates` with `profile`, whose target spec
+/// is at `target`.
 fn build_arguments(
     profiles: &Profiles,
     profile: &Profile,
     build: &Build,
+    crates: &[String],
     target: &Path,
 ) -> Vec<String> {
     let mut arguments = vec![
@@ -121,10 +141,27 @@ fn build_arguments(
     for setting in &profile.cargo_config {
         arguments.extend(["--config".to_owned(), setting.clone()]);
     }
-    for package in &build.crates {
+    for package in crates {
         arguments.extend(["-p".to_owned(), package.clone()]);
     }
     arguments
+}
+
+/// `crates` split into those to build with `profile` and those to build with
+/// its hard-float profile: the packages `hard_float` names, when it has one.
+fn split_hard_float(
+    crates: &[String],
+    profile: &Profile,
+    hard_float: &HardFloat,
+) -> (Vec<String>, Vec<String>) {
+    if profile.hard_float.is_none() {
+        return (crates.to_vec(), Vec::new());
+    }
+    let (marked, plain) = crates
+        .iter()
+        .cloned()
+        .partition(|package| hard_float.packages.contains(package));
+    (plain, marked)
 }
 
 /// The target record of a build (`VESPER_TARGET`, which the userspace runtime
@@ -248,16 +285,50 @@ fn resolve_accepted(bsp: &Bsp, profiles: &Profiles, board_set: &str) -> Result<S
     accepted_target(&cfgs)
 }
 
-/// Run `command`, and fail as it does.
-fn execute(mut command: Command) -> Result<ExitCode> {
+/// Run `command`; whether it succeeded.
+fn execute(mut command: Command) -> Result<bool> {
     let status = command
         .status()
         .with_context(|| format!("running {}", command.get_program().display()))?;
-    Ok(if status.success() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    })
+    Ok(status.success())
+}
+
+/// Run cargo for `build` of `crates` with the profile named `profile_name`;
+/// whether it succeeded.
+fn cargo_build(
+    bsp: &Bsp,
+    profiles: &Profiles,
+    profile_name: &str,
+    build: &Build,
+    crates: &[String],
+    hard_float: &HardFloat,
+) -> Result<bool> {
+    let profile = profiles.profile(profile_name)?;
+    let flags = rustflags(
+        profiles,
+        bsp.baseline(&build.boards)?,
+        profile,
+        &build.rustflags,
+    );
+    let target = env::current_dir()?.join(&profile.target);
+    eprintln!(
+        "alruna: {} ({profile_name}, {}): {} {flags}",
+        crates.join(" "),
+        build.boards,
+        profile.target,
+    );
+    let mut command = Command::new("cargo");
+    command
+        .args(build_arguments(profiles, profile, build, crates, &target))
+        .env("CARGO_TARGET_DIR", &build.target_dir)
+        .env("VESPER_TARGET", resolve_target(&target, &flags)?)
+        .env(
+            "VESPER_ACCEPTED_TARGET",
+            resolve_accepted(bsp, profiles, &build.boards)?,
+        )
+        .env("VESPER_FP_COMPONENTS", hard_float.binaries.join(" "))
+        .env("RUSTFLAGS", flags);
+    execute(command)
 }
 
 fn read(path: &Path) -> Result<String> {
@@ -271,34 +342,25 @@ fn main() -> Result<ExitCode> {
     let profiles = Profiles::parse(&read(&arguments.profiles)?)
         .with_context(|| format!("in {}", arguments.profiles.display()))?;
 
-    match arguments.action {
+    let hard_float = HardFloat::read()?;
+    let succeeded = match arguments.action {
         Action::Build(build) => {
             let profile = profiles.profile(&build.profile)?;
-            let flags = rustflags(
-                &profiles,
-                bsp.baseline(&build.boards)?,
-                profile,
-                &build.rustflags,
-            );
-            let target = env::current_dir()?.join(&profile.target);
-            eprintln!(
-                "alruna: {} ({}, {}): {} {flags}",
-                build.crates.join(" "),
-                build.profile,
-                build.boards,
-                profile.target,
-            );
-            let mut command = Command::new("cargo");
-            command
-                .args(build_arguments(&profiles, profile, &build, &target))
-                .env("CARGO_TARGET_DIR", &build.target_dir)
-                .env("VESPER_TARGET", resolve_target(&target, &flags)?)
-                .env(
-                    "VESPER_ACCEPTED_TARGET",
-                    resolve_accepted(&bsp, &profiles, &build.boards)?,
-                )
-                .env("RUSTFLAGS", flags);
-            execute(command)
+            let (plain, marked) = split_hard_float(&build.crates, profile, &hard_float);
+            let mut succeeded = true;
+            for (profile_name, crates) in [
+                (Some(build.profile.as_str()), plain),
+                (profile.hard_float.as_deref(), marked),
+            ] {
+                if let Some(profile_name) = profile_name
+                    && !crates.is_empty()
+                    && succeeded
+                {
+                    succeeded =
+                        cargo_build(&bsp, &profiles, profile_name, &build, &crates, &hard_float)?;
+                }
+            }
+            succeeded
         }
         Action::Run(run) => {
             let profile = profiles.profile(&run.profile)?;
@@ -317,17 +379,34 @@ fn main() -> Result<ExitCode> {
                     "VESPER_ACCEPTED_TARGET",
                     resolve_accepted(&bsp, &profiles, &run.boards)?,
                 )
+                .env("VESPER_FP_COMPONENTS", hard_float.binaries.join(" "))
                 .env("RUSTFLAGS", flags);
-            execute(command)
+            execute(command)?
         }
-    }
+        Action::HardFloat(list) => {
+            let names = if list.packages {
+                &hard_float.packages
+            } else {
+                &hard_float.binaries
+            };
+            println!("{}", names.join(" "));
+            true
+        }
+    };
+    Ok(if succeeded {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use {
-        super::{Build, accepted_target, build_arguments, rustflags, target_record},
-        crate::config::Profiles,
+        super::{
+            Build, accepted_target, build_arguments, rustflags, split_hard_float, target_record,
+        },
+        crate::{components::HardFloat, config::Profiles},
         std::path::{Path, PathBuf},
     };
 
@@ -385,6 +464,43 @@ mod tests {
         accepted_target(&[rpi3, riscv]).unwrap_err();
     }
 
+    /// With a hard-float profile, the marked packages build apart; without one,
+    /// every crate builds with the profile itself.
+    #[test]
+    fn hard_float_crates_build_with_the_hard_float_profile() {
+        let profiles = Profiles::parse(
+            r#"
+            rustflags ""
+            target "a.json"
+            build-std "core"
+            build-std-features "mem"
+            profile user { hard-float "user-fp" }
+            profile user-fp
+            "#,
+        )
+        .unwrap();
+        let hard_float = HardFloat {
+            packages: vec!["compositor".into()],
+            binaries: vec!["compositor".into(), "midi-synth-fp".into()],
+        };
+        let crates: Vec<String> = ["shell", "compositor", "midi-synth"]
+            .map(String::from)
+            .to_vec();
+        let user = profiles.profile("user").unwrap();
+        assert_eq!(
+            split_hard_float(&crates, user, &hard_float),
+            (
+                vec!["shell".into(), "midi-synth".into()],
+                vec!["compositor".into()]
+            )
+        );
+        let fp = profiles.profile("user-fp").unwrap();
+        assert_eq!(
+            split_hard_float(&crates, fp, &hard_float),
+            (crates.clone(), Vec::<String>::new())
+        );
+    }
+
     #[test]
     fn cargo_is_told_the_whole_build() {
         let profiles = Profiles::parse(PROFILES).unwrap();
@@ -399,7 +515,14 @@ mod tests {
         };
         let profile = profiles.profile("linked").unwrap();
         assert_eq!(
-            build_arguments(&profiles, profile, &build, Path::new("/root/a.json")).join(" "),
+            build_arguments(
+                &profiles,
+                profile,
+                &build,
+                &build.crates,
+                Path::new("/root/a.json")
+            )
+            .join(" "),
             "build -Zjson-target-spec --target=/root/a.json -Zbuild-std=core \
              -Zbuild-std-features=mem --profile=dev --features=qemu,fp --config a=1 --config b=2 \
              -p one -p two"
