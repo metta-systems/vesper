@@ -12,7 +12,7 @@
 mod config;
 
 use {
-    anyhow::{Context, Result},
+    anyhow::{Context, Result, bail},
     config::{Bsp, Profile, Profiles},
     std::{
         env, fs,
@@ -127,6 +127,67 @@ fn build_arguments(
     arguments
 }
 
+/// The target record of a build (`VESPER_TARGET`, which the userspace runtime
+/// puts in `.vesper_target`): `arch` and `features` from `cfg`, rustc's
+/// `--print cfg` output, then `cpu` and `target-feature` from `flags`, for
+/// display.
+fn target_record(cfg: &str, flags: &str) -> String {
+    let value = |line: &str, key: &str| {
+        line.strip_prefix(key)?
+            .strip_prefix("=\"")?
+            .strip_suffix('"')
+            .map(str::to_owned)
+    };
+    let arch = cfg
+        .lines()
+        .find_map(|line| value(line, "target_arch"))
+        .unwrap_or_default();
+    let mut features: Vec<String> = cfg
+        .lines()
+        .filter_map(|line| value(line, "target_feature"))
+        .collect();
+    features.sort();
+
+    // A codegen option is `-C name=value` or `-Cname=value`.
+    let mut cpu = String::new();
+    let mut target_features = Vec::new();
+    let mut words = flags.split_whitespace();
+    while let Some(word) = words.next() {
+        let option = match word.strip_prefix("-C") {
+            Some("") => words.next().unwrap_or_default(),
+            Some(option) => option,
+            None => continue,
+        };
+        if let Some(name) = option.strip_prefix("target-cpu=") {
+            name.clone_into(&mut cpu);
+        } else if let Some(list) = option.strip_prefix("target-feature=") {
+            target_features.push(list);
+        }
+    }
+    format!(
+        "arch={arch}\nfeatures={}\ncpu={cpu}\ntarget-feature={}\n",
+        features.join(","),
+        target_features.join(",")
+    )
+}
+
+/// The target record of a build for `target` with `flags`, from rustc.
+fn resolve_target(target: &Path, flags: &str) -> Result<String> {
+    let output = Command::new("rustc")
+        .args(["-Zunstable-options", "--print", "cfg", "--target"])
+        .arg(target)
+        .args(flags.split_whitespace())
+        .output()
+        .context("running rustc --print cfg")?;
+    if !output.status.success() {
+        bail!(
+            "rustc --print cfg failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    Ok(target_record(&String::from_utf8(output.stdout)?, flags))
+}
+
 /// Run `command`, and fail as it does.
 fn execute(mut command: Command) -> Result<ExitCode> {
     let status = command
@@ -171,18 +232,24 @@ fn main() -> Result<ExitCode> {
             command
                 .args(build_arguments(&profiles, profile, &build, &target))
                 .env("CARGO_TARGET_DIR", &build.target_dir)
+                .env("VESPER_TARGET", resolve_target(&target, &flags)?)
                 .env("RUSTFLAGS", flags);
             execute(command)
         }
         Action::Run(run) => {
+            let profile = profiles.profile(&run.profile)?;
             let flags = rustflags(
                 &profiles,
                 bsp.baseline(&run.boards)?,
-                profiles.profile(&run.profile)?,
+                profile,
                 &run.rustflags,
             );
+            let target = env::current_dir()?.join(&profile.target);
             let mut command = Command::new(&run.program);
-            command.args(&run.arguments).env("RUSTFLAGS", flags);
+            command
+                .args(&run.arguments)
+                .env("VESPER_TARGET", resolve_target(&target, &flags)?)
+                .env("RUSTFLAGS", flags);
             execute(command)
         }
     }
@@ -191,7 +258,7 @@ fn main() -> Result<ExitCode> {
 #[cfg(test)]
 mod tests {
     use {
-        super::{Build, build_arguments, rustflags},
+        super::{Build, build_arguments, rustflags, target_record},
         crate::config::Profiles,
         std::path::{Path, PathBuf},
     };
@@ -214,6 +281,23 @@ mod tests {
         assert_eq!(
             flags("linked", " --cfg y"),
             "-D x -C cpu -C link-arg=--script=l.ld -C pie --cfg y"
+        );
+    }
+
+    #[test]
+    fn the_target_record_has_rustcs_features_and_the_flags_cpu() {
+        let cfg = "debug_assertions\ntarget_arch=\"aarch64\"\ntarget_feature=\"pmuv3\"\n\
+                   target_feature=\"crc\"\ntarget_feature=\"neon\"\ntarget_os=\"vesper\"\n";
+        let flags = "-D warnings -C target-cpu=cortex-a53 -C target-feature=-aes,-sha2 \
+                     -Ctarget-feature=+crc -C link-arg=--script=l.ld";
+        assert_eq!(
+            target_record(cfg, flags),
+            "arch=aarch64\nfeatures=crc,neon,pmuv3\ncpu=cortex-a53\n\
+             target-feature=-aes,-sha2,+crc\n"
+        );
+        assert_eq!(
+            target_record("target_arch=\"aarch64\"\n", "-D warnings"),
+            "arch=aarch64\nfeatures=\ncpu=\ntarget-feature=\n"
         );
     }
 

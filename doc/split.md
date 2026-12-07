@@ -205,7 +205,10 @@ features, cfgs and tuning.
   compared, and not those that code turns on for itself (`#[target_feature(enable)]`, assembly).
 - **In this tree** the baselines are in `build/bsp/raspberry-pi.kdl` and the profiles in
   `build/profiles.kdl`, both KDL. An image for several boards is built for the oldest board's
-  baseline. Recording and comparing features is not implemented.
+  baseline. `alruna` hands the build its target record (`VESPER_TARGET`: architecture, features,
+  CPU, `target-feature` flags), and the userspace runtime puts it in `.vesper_target` of every
+  EL0 component. Privileged components, Kickstart and the nucleus record nothing yet, and nothing
+  reads or compares the records.
 - Each target multiplies the packages. Packages are keyed by their resolved settings, and
   `vesper.lock` records the hash of these, so changing one profile rebuilds only what uses it.
 

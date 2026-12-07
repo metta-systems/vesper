@@ -45,6 +45,20 @@ macro_rules! entry {
     };
 }
 
+/// The target record `alruna` hands the build in `VESPER_TARGET` (`key=value`
+/// lines: `arch`, `features`, `cpu`, `target-feature`); empty in a build
+/// that does not go through it.
+const TARGET_RECORD: &[u8] = match option_env!("VESPER_TARGET") {
+    Some(record) => record.as_bytes(),
+    None => b"",
+};
+
+/// The component's target record, in `.vesper_target`, for assembly and the
+/// loader to compare with the system's targets.
+#[cfg_attr(target_os = "vesper", unsafe(link_section = ".vesper_target"))]
+#[used]
+static TARGET: [u8; TARGET_RECORD.len()] = *TARGET_RECORD.first_chunk().unwrap();
+
 /// Spin forever. Components normally block forever on a capability
 /// instead; this is the last resort when nothing else can stop the Thread.
 pub fn halt() -> ! {

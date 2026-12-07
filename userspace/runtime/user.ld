@@ -9,7 +9,8 @@
  * separately. .exports holds the PPC export records, .driver_compatible a
  * driver's compatible strings, .driver_threads the entries of its further
  * Threads and .entry_priority its first Thread's priority, all read by
- * vesper-image-build.
+ * vesper-image-build. .vesper_target records the target the component was
+ * built for (from alruna).
  */
 
 ENTRY(_start)
@@ -63,6 +64,12 @@ SECTIONS
     .entry_priority :
     {
         KEEP(*(.entry_priority))
+    }
+
+    /* The target the component was built for: architecture, features, CPU and flags */
+    .vesper_target :
+    {
+        KEEP(*(.vesper_target))
     }
 
     /DISCARD/ :
