@@ -54,8 +54,11 @@ fn no_request() {
     REQUEST.with(|request| assert!(request.take().is_none(), "unexpected syscall"));
 }
 
+/// Where Kickstart grants the `IRQControl` (`libkickstart_loader::keys::IRQ_CONTROL`).
+const IRQ_CONTROL_SLOT: KeySlot = KeySlot(10);
+
 fn irq_control() -> IrqControlKey {
-    IrqControlKey::from_key(RawKey::new(KeySlot::IRQ_CONTROL, 1))
+    IrqControlKey::from_key(RawKey::new(IRQ_CONTROL_SLOT, 1))
 }
 
 fn handler() -> IrqHandlerKey {
@@ -109,7 +112,7 @@ fn issue_packs_the_destination_count_controller_and_cells() {
     );
     let (key, op, args, len) = take_request();
     assert_eq!(len, 6);
-    assert_eq!(key, RawKey::new(KeySlot::IRQ_CONTROL, 1).to_wire());
+    assert_eq!(key, RawKey::new(IRQ_CONTROL_SLOT, 1).to_wire());
     assert_eq!(op, IrqControlOp::Issue as u64);
     assert_eq!(args, [table.to_wire(), 40, 3 | (1 << 8), 0, 121, 4]);
 

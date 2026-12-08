@@ -107,7 +107,7 @@ The kernel writes the faulting state as a [`FaultFrame`](../../../libs/object/sr
 
 The handler may change the frame. Retry and Skip resume from the frame as it is when the handler returns (Skip then moves past the instruction at the frame's PC). The kernel copies the frame once and checks the copy: its header must be unchanged, and its `pstate` may differ from the faulting one only in the condition flags (NZCV). A frame that fails the check terminates the Thread with its faulting state.
 
-A fault is unhandled when slot 16 holds no usable Invocation, when this AddressSpace's handler is already handling another fault, when the Thread faults again inside its own handler, when the forced call itself fails (for example, the invocation stack is full), or when the handler's pool has no fault area. An unhandled fault leaves the Thread `Faulted`: it never runs again, and the kernel runs the next Thread. A `Faulted` Thread is removed with Retire.
+A fault is unhandled when slot 4 (`KeySlot::FAULT_HANDLER`) holds no usable Invocation, when this AddressSpace's handler is already handling another fault, when the Thread faults again inside its own handler, when the forced call itself fails (for example, the invocation stack is full), or when the handler's pool has no fault area. An unhandled fault leaves the Thread `Faulted`: it never runs again, and the kernel runs the next Thread. A `Faulted` Thread is removed with Retire.
 
 ## Implementation
 

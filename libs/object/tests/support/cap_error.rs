@@ -575,19 +575,19 @@ fn invalid_self_reference_names_the_slot_and_the_key() {
     assert_eq!(INVALID_SELF_REFERENCE, 41);
     for key in [0, 1, 0x1234_5678_9abc_def0, u64::MAX] {
         assert_error!(
-            (41, 4, key),
+            (41, 3, key),
             CapError::InvalidSelfReference {
-                reference: InvalidSelfReference::KeyTableKey(KeySlot(4)),
+                reference: InvalidSelfReference::KeyTableKey(KeySlot(3)),
                 key: RawKey::from_wire(key),
             },
             CapError::InvalidSelfReference {
-                reference: InvalidSelfReference::KeyTableKey(KeySlot(4)),
+                reference: InvalidSelfReference::KeyTableKey(KeySlot(3)),
                 key: actual,
             } if actual.to_wire() == key
         );
     }
     // Only well-known self slots are self references.
-    for slot in [0, 1, 2, 3, 5, u64::MAX] {
+    for slot in [0, 1, 2, 4, 5, u64::MAX] {
         assert_unknown_response((41, slot, 0));
     }
 }

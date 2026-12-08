@@ -8,7 +8,7 @@
 
 ## Purpose
 
-IRQControl issues [IRQHandler](irq_handler.md) capabilities: its holder decides which component receives which interrupt line. Interrupt authority comes only from IRQControl; no Untyped can be retyped into it. The first component receives it at `KeySlot::IRQ_CONTROL` (19).
+IRQControl issues [IRQHandler](irq_handler.md) capabilities: its holder decides which component receives which interrupt line. Interrupt authority comes only from IRQControl; no Untyped can be retyped into it. The first component receives it at slot 10 of its table.
 
 ## Operations
 

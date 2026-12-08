@@ -173,7 +173,8 @@ pub fn provision_source(builder: &Builder<'_>) -> SourceChain {
     PageTableKey::from_key(prefix[0])
         .map(boot_as_key, 0)
         .unwrap_or_else(|error| panic!("source root PageTable.Map failed: {:?}", error.code()));
-    let boot_asid_pool = ASIDPoolKey::from_key(boot_key(KeySlot::BOOT_ASID_POOL.0, 1));
+    let boot_asid_pool =
+        ASIDPoolKey::from_key(boot_key(libkickstart_loader::keys::BOOT_ASID_POOL.0, 1));
     let asid = boot_asid_pool
         .assign(boot_as_key)
         .unwrap_or_else(|error| panic!("source ASIDPool.Assign failed: {:?}", error.code()));

@@ -20,7 +20,7 @@ mod tests;
 
 /// Userspace handle to a `Scheduler` capability.
 ///
-/// The root Scheduler (at `KeySlot::ROOT_SCHEDULER`) is the only authority
+/// The root Scheduler (Kickstart's grant) is the only authority
 /// that turns a Thread created by `Untyped.Retype`, which is inert, into one
 /// that runs: [`Self::configure_thread`] binds it to an `AddressSpace`, an
 /// entry point, a stack and its own Time, and [`Self::start_thread`] makes it

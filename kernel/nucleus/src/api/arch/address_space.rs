@@ -14,7 +14,7 @@
 //!   table to the invoked, still unbound `AddressSpace` (`AlreadyMapped`
 //!   otherwise), once and for its lifetime; one table may be bound to several
 //!   `AddressSpace`s. The table's `SELF_KEYTABLE` capability must name it
-//!   (`InvalidSelfReference` naming slot 4 and the `x2` key otherwise); Bind
+//!   (`InvalidSelfReference` naming slot 3 and the `x2` key otherwise); Bind
 //!   installs the `THREAD_RETURN` sentinel. Requires `MAP` on this
 //!   `AddressSpace` and `INSTALL` on the table. Success returns zeros.
 //! - `CreateInvocation` `3`: `x2` nonzero function address, `x3` destination

@@ -136,11 +136,11 @@ pub fn run() {
             TEST_TABLE_GUARD,
             1,
             &self_table,
-            KeySlot(6).0,
+            KeySlot(12).0,
             Rights::all(),
         )
         .unwrap_or_else(|error| panic!("boot Retype failed: {:?}", error.code()));
-    assert_eq!(new_table_key.slot(), boot_slot(6));
+    assert_eq!(new_table_key.slot(), boot_slot(12));
     assert_ne!(new_table_key.incarnation(), 0);
 
     // The new table is a distinct carved object: CopyDerive the self-table
@@ -163,7 +163,7 @@ pub fn run() {
             0,
             1,
             &self_table,
-            KeySlot(7).0,
+            KeySlot(13).0,
             Rights::all(),
         ),
         Err(CapError::InvalidObjectType(ObjectType::IRQ_HANDLER))
@@ -175,10 +175,10 @@ pub fn run() {
             TEST_TABLE_GUARD,
             1,
             &self_table,
-            KeySlot(6).0,
+            KeySlot(12).0,
             Rights::all(),
         ),
-        Err(CapError::SlotOccupied(KeySlot(6)))
+        Err(CapError::SlotOccupied(KeySlot(12)))
     ));
     // A batch beyond the kernel's bound is malformed input, not a
     // resource limit: the transaction's defensive rollback records are
@@ -190,7 +190,7 @@ pub fn run() {
             TEST_TABLE_GUARD,
             u32::MAX,
             &self_table,
-            KeySlot(8).0,
+            KeySlot(14).0,
             Rights::all(),
         ),
         Err(CapError::InvalidOperation)
@@ -218,7 +218,7 @@ pub fn run() {
             0xFED,
             1,
             &self_table,
-            KeySlot(8).0,
+            KeySlot(14).0,
             Rights::all(),
         ),
         Err(CapError::InsufficientMemory)
@@ -233,11 +233,11 @@ pub fn run() {
             TEST_TABLE_GUARD,
             1,
             &self_table,
-            KeySlot(7).0,
+            KeySlot(13).0,
             Rights::all(),
         )
         .unwrap_or_else(|error| panic!("second boot Retype failed: {:?}", error.code()));
-    assert_eq!(second_table_key.slot(), boot_slot(7));
+    assert_eq!(second_table_key.slot(), boot_slot(13));
 
     // The first new table still accepts a cross-table derivation after
     // the second carve.
@@ -261,14 +261,14 @@ pub fn run() {
             0,
             1,
             &self_table,
-            KeySlot(10).0,
+            KeySlot(16).0,
             Rights::all(),
         )
         .unwrap_or_else(|error| panic!("frame Retype failed: {:?}", error.code()));
-    assert_eq!(frame_key.slot(), boot_slot(10));
+    assert_eq!(frame_key.slot(), boot_slot(16));
 
     // Non-granular frame sizes are rejected with the architecture's own
-    // error, leaving the table unchanged (slot 11 stays free).
+    // error, leaving the table unchanged (slot 17 stays free).
     assert!(matches!(
         untyped.retype(
             ObjectType::FRAME,
@@ -276,7 +276,7 @@ pub fn run() {
             0,
             1,
             &self_table,
-            KeySlot(11).0,
+            KeySlot(17).0,
             Rights::all(),
         ),
         Err(CapError::InvalidFrameSize(13))
@@ -326,11 +326,11 @@ pub fn run() {
             0,
             1,
             &self_table,
-            KeySlot(11).0,
+            KeySlot(17).0,
             Rights::all(),
         )
         .unwrap_or_else(|error| panic!("second frame Retype failed: {:?}", error.code()));
-    assert_eq!(second_frame_key.slot(), boot_slot(11));
+    assert_eq!(second_frame_key.slot(), boot_slot(17));
     let second_frame_paddr = {
         // SAFETY: see above.
         let boot_table = unsafe { &*KeyTable::at_carve(keytable_addr) };
@@ -356,11 +356,11 @@ pub fn run() {
             0,
             1,
             &self_table,
-            KeySlot(12).0,
+            KeySlot(18).0,
             Rights::all(),
         )
         .unwrap_or_else(|error| panic!("large frame Retype failed: {:?}", error.code()));
-    assert_eq!(large_frame_key.slot(), boot_slot(12));
+    assert_eq!(large_frame_key.slot(), boot_slot(18));
     let large_frame_paddr = {
         // SAFETY: see above.
         let boot_table = unsafe { &*KeyTable::at_carve(keytable_addr) };
@@ -577,7 +577,7 @@ pub fn run() {
         let boot_table = unsafe { &mut *KeyTable::at_carve(keytable_addr) };
         boot_table
             .insert(
-                KeySlot(8),
+                KeySlot(14),
                 KeyEntry::new_untyped(
                     misaligned_base,
                     misaligned_region_bits,
@@ -595,11 +595,11 @@ pub fn run() {
             TEST_TABLE_GUARD,
             1,
             &self_table,
-            KeySlot(9).0,
+            KeySlot(15).0,
             Rights::all(),
         )
         .unwrap_or_else(|error| panic!("misaligned-base Retype failed: {:?}", error.code()));
-    assert_eq!(carved_key.slot(), boot_slot(9));
+    assert_eq!(carved_key.slot(), boot_slot(15));
 
     // Read the carved address back: it must be the aligned base, not the
     // region's misaligned start. The capability stores the kernel-window

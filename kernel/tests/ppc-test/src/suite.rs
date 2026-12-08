@@ -184,7 +184,7 @@ pub fn run() {
             TEST_TABLE_GUARD,
             1,
             &self_table,
-            KeySlot(6).0,
+            KeySlot(12).0,
             Rights::all(),
         )
         .unwrap_or_else(|error| panic!("export KeyTable Retype failed: {:?}", error.code()));

@@ -48,7 +48,7 @@ pub(super) unsafe fn protected_call5(
 }
 
 fn source_key() -> TimeKey {
-    TimeKey::from_key(RawKey::new(KeySlot(17), 1))
+    TimeKey::from_key(RawKey::new(KeySlot(8), 1))
 }
 
 fn other_key() -> TimeKey {
@@ -94,7 +94,7 @@ fn transfer_encodes_destination_and_amount() {
         .unwrap();
     let (key, op, args, len) = take_request();
     assert_eq!(len, 2);
-    assert_eq!(key, RawKey::new(KeySlot(17), 1).to_wire());
+    assert_eq!(key, RawKey::new(KeySlot(8), 1).to_wire());
     assert_eq!(op, TimeOp::Transfer as u64);
     assert_eq!(
         args,
@@ -124,7 +124,7 @@ fn merge_encodes_the_source_key() {
     assert_eq!(len, 1);
     assert_eq!(key, RawKey::new(KeySlot(9), 3).to_wire());
     assert_eq!(op, TimeOp::Merge as u64);
-    assert_eq!(args, [RawKey::new(KeySlot(17), 1).to_wire(), 0, 0, 0, 0, 0]);
+    assert_eq!(args, [RawKey::new(KeySlot(8), 1).to_wire(), 0, 0, 0, 0, 0]);
 }
 
 #[test]
@@ -152,7 +152,7 @@ fn split_encodes_untyped_table_slot_amount_and_rights() {
     assert_eq!(key, created);
     let (invoked, op, args, len) = take_request();
     assert_eq!(len, 5);
-    assert_eq!(invoked, RawKey::new(KeySlot(17), 1).to_wire());
+    assert_eq!(invoked, RawKey::new(KeySlot(8), 1).to_wire());
     assert_eq!(op, TimeOp::Split as u64);
     assert_eq!(
         args,

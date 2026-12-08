@@ -193,7 +193,7 @@ A key is a 64-bit value that names one capability in the caller's KeyTable:
 | 38 | `KeyNotAccepted` | 0 | 0 |
 | 39 | `NoPlacementSlot` | 0 | 0 |
 | 40 | `NotBound` | 0 | 0 |
-| 41 | `InvalidSelfReference` | the self slot (4, `SELF_KEYTABLE`) | the key that led to the table, see [KeyTable](core/key_table.md#keys-and-incarnations) |
+| 41 | `InvalidSelfReference` | the self slot (3, `SELF_KEYTABLE`) | the key that led to the table, see [KeyTable](core/key_table.md#keys-and-incarnations) |
 | 42 | `StaleGeneration` | the current generation of the Thread or stack pool slot | 0 |
 | 43 | `TimedOut` | the EventCount value (0 for a Notification) | 0 |
 | 44 | `Watched` | 0 | 0 |

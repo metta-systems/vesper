@@ -34,37 +34,18 @@ impl KeySlot {
     /// Incarnation of the provisioning-installed `THREAD_RETURN` sentinel: the
     /// first install into a never-issued slot.
     pub const THREAD_RETURN_INCARNATION: u32 = 1;
+    /// This `AddressSpace`'s own `AddressSpace` key.
     pub const SELF_ADDRESS_SPACE: KeySlot = KeySlot(2);
-    pub const PARENT_THREAD: KeySlot = KeySlot(3);
-    // KeyTable layout with self-reference
-    pub const SELF_KEYTABLE: KeySlot = KeySlot(4); // Every thread has cap to own captbl here - or rather to KeyMaster
-    /// The boot Untyped covering the initial carve region (Kickstart grant).
-    pub const BOOT_UNTYPED: KeySlot = KeySlot(5);
-    /// The boot ASID pool (Kickstart grant): the authoritative ASID namespace
-    /// the bootstrap builder assigns hardware translation contexts from.
-    /// Slots 6–13 are the boot test's Retype destinations, so this grant sits
-    /// at the first free well-known slot after them.
-    pub const BOOT_ASID_POOL: KeySlot = KeySlot(14);
-    /// The boot Thread's debug console grant, only in a `debug_kernel` build;
-    /// a production build leaves slot 15 free.
-    #[cfg(debug_kernel)]
-    pub const DEBUG_CONSOLE: KeySlot = KeySlot(15);
+    /// The table's key to itself: the kernel reads the table's guard from it.
+    pub const SELF_KEYTABLE: KeySlot = KeySlot(3);
     /// This `AddressSpace`'s fault handler: an `Invocation` capability the
     /// kernel Calls on a faulting Thread (see [`crate::fault`]). An empty slot,
     /// or any other kind, means faults here are unhandled.
-    pub const FAULT_HANDLER: KeySlot = KeySlot(16);
-    /// The boot Time (Kickstart grant): the boot core's root CPU budget. Its
-    /// budget is infinite or a large finite amount (see Kickstart). Every
-    /// other online core has a boot Time of its own.
-    pub const BOOT_TIME: KeySlot = KeySlot(17);
-    /// The boot core's root Scheduler (Kickstart grant); every other online
-    /// core has a root Scheduler of its own. The root Schedulers are the
-    /// only authority that configures and starts Retype-created Threads.
-    pub const ROOT_SCHEDULER: KeySlot = KeySlot(18);
-    /// The `IRQControl` (Kickstart grant): the only authority that issues
-    /// `IRQHandler`s for interrupt lines.
-    pub const IRQ_CONTROL: KeySlot = KeySlot(19);
-    // ... other well-known slots
+    pub const FAULT_HANDLER: KeySlot = KeySlot(4);
+    /// The debug console, only in a `debug_kernel` build; a production build
+    /// leaves slot 5 free.
+    #[cfg(debug_kernel)]
+    pub const DEBUG_CONSOLE: KeySlot = KeySlot(5);
 }
 
 /// Userspace handle to a capability table.

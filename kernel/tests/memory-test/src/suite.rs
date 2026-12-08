@@ -145,7 +145,7 @@ pub fn run() {
     let builder = Builder::new(&untyped, &self_table, keytable_addr, &retained_init);
 
     // The Frames the mapping and activation tests use: two 4 KiB frames
-    // (boot slots 10/11) and one 2 MiB frame (slot 12). Their Retype checks
+    // (boot slots 16/17) and one 2 MiB frame (slot 18). Their Retype checks
     // live in the capability suite.
     let retype_frame = |slot: u32, size_bits: u8| {
         let key = untyped
@@ -168,9 +168,9 @@ pub fn run() {
             .paddr;
         (key, paddr)
     };
-    let (frame_key, frame_paddr) = retype_frame(10, 12);
-    let (second_frame_key, second_frame_paddr) = retype_frame(11, 12);
-    let (large_frame_key, large_frame_paddr) = retype_frame(12, 21);
+    let (frame_key, frame_paddr) = retype_frame(16, 12);
+    let (second_frame_key, second_frame_paddr) = retype_frame(17, 12);
+    let (large_frame_key, large_frame_paddr) = retype_frame(18, 21);
 
     // ─────────────────────────────────────────────────────────────────
     // Mapping vertical slice: carved page tables, real
@@ -281,7 +281,7 @@ pub fn run() {
     // ASID binding through the real SVC path: before a
     // translation root exists, the assignment is rejected — an ASID binds
     // to an AddressSpace's root, not to the AddressSpace in the abstract.
-    let boot_asid_pool_key = boot_key(KeySlot::BOOT_ASID_POOL.0, 1);
+    let boot_asid_pool_key = boot_key(libkickstart_loader::keys::BOOT_ASID_POOL.0, 1);
     let boot_asid_pool = ASIDPoolKey::from_key(boot_asid_pool_key);
     assert!(matches!(
         boot_asid_pool.assign(boot_as_key),
@@ -898,7 +898,7 @@ pub fn run() {
         .copy_derive(
             frame_key,
             &self_table,
-            KeySlot(13).0,
+            KeySlot(19).0,
             Rights(Rights::READ | Rights::WRITE),
         )
         .unwrap_or_else(|error| panic!("frame CopyDerive failed: {:?}", error.code()));

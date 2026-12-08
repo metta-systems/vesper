@@ -9,7 +9,7 @@
 
 ## Purpose
 
-DebugConsole prints text for debugging. It exists only in kernels built with the `debug_kernel` Cargo feature. There the boot code holds it at `KeySlot::DEBUG_CONSOLE` (slot 15), and every component Kickstart loads gets a `WRITE` copy in the same slot of its own table, also named by `DriverInit::debug_console`. Other kernels have no DebugConsole capability. It is meant for debugging; production components should not depend on it.
+DebugConsole prints text for debugging. It exists only in a `debug_kernel` build (`--cfg debug_kernel` for the kernel and every component); a production build has no such kind and decodes its ID as unknown. There the boot code holds it at `KeySlot::DEBUG_CONSOLE` (slot 5), and every component Kickstart loads gets a `WRITE` copy in the same slot of its own table, also named by `DriverInit::debug_console`. Other kernels have no DebugConsole capability. It is meant for debugging; production components should not depend on it.
 
 The userspace runtime's panic handler prints the panic message on it (`libobject::debug_console::set_panic_console`; `libdevice_driver::driver_init` sets it from `DriverInit::debug_console`).
 

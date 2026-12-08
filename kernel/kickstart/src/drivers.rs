@@ -164,9 +164,10 @@ const STACK_PAGES: u32 = 8;
 /// for a log line and its semihosting copy under QEMU.
 const FAULT_STACK_PAGES: u32 = 4;
 
-/// First slot of a driver's table Kickstart fills: the slots below are the
-/// well-known ones every component table has, up to `FAULT_HANDLER`.
-const FIRST_DRIVER_SLOT: u32 = KeySlot::FAULT_HANDLER.0 + 1;
+/// First slot of a driver's table Kickstart fills: below it are the well-known
+/// slots (up to the debug console at 5), the boot table's grants (6–10, empty
+/// in a component's table) and a test kernel's report slot (11).
+const FIRST_DRIVER_SLOT: u32 = libdevice_driver::REPORT_SLOT + 1;
 
 /// Guard of the first driver instance's table; later instances count up.
 const FIRST_DRIVER_GUARD: u32 = 0x0D_0000;

@@ -60,8 +60,13 @@ pub(super) unsafe fn protected_call6(
     respond((key, op, [a0, a1, a2, a3, a4, a5], 6))
 }
 
+/// Where Kickstart grants the boot Time and the root Scheduler
+/// (`libkickstart_loader::keys::{BOOT_TIME, ROOT_SCHEDULER}`).
+const BOOT_TIME_SLOT: KeySlot = KeySlot(8);
+const ROOT_SCHEDULER_SLOT: KeySlot = KeySlot(9);
+
 fn root_scheduler() -> SchedulerKey {
-    SchedulerKey::from_key(RawKey::new(KeySlot::ROOT_SCHEDULER, 1))
+    SchedulerKey::from_key(RawKey::new(ROOT_SCHEDULER_SLOT, 1))
 }
 
 fn arm(response: Response) {
@@ -114,7 +119,7 @@ fn configure_thread_encodes_all_six_operands() {
     let (thread, address_space, time) = (
         RawKey::new(KeySlot(40), 1),
         RawKey::new(KeySlot(2), 1),
-        RawKey::new(KeySlot::BOOT_TIME, 1),
+        RawKey::new(BOOT_TIME_SLOT, 1),
     );
     root_scheduler()
         .configure_thread(
@@ -131,7 +136,7 @@ fn configure_thread_encodes_all_six_operands() {
         .unwrap();
     let (key, op, args, len) = take_request();
     assert_eq!(len, 6);
-    assert_eq!(key, RawKey::new(KeySlot::ROOT_SCHEDULER, 1).to_wire());
+    assert_eq!(key, RawKey::new(ROOT_SCHEDULER_SLOT, 1).to_wire());
     assert_eq!(op, SchedulerOp::ConfigureThread as u64);
     assert_eq!(
         args,
@@ -180,7 +185,7 @@ fn share_region_encodes_frame_first_slot_and_stride() {
         .unwrap();
     let (key, op, args, len) = take_request();
     assert_eq!(len, 3);
-    assert_eq!(key, RawKey::new(KeySlot::ROOT_SCHEDULER, 1).to_wire());
+    assert_eq!(key, RawKey::new(ROOT_SCHEDULER_SLOT, 1).to_wire());
     assert_eq!(op, SchedulerOp::ShareRegion as u64);
     assert_eq!(args, [frame.to_wire(), 0, 128, 0, 0, 0]);
 }
@@ -244,7 +249,7 @@ fn dispatch_encodes_thread_limit_and_generation_and_decodes_the_activation() {
     );
     let (key, op, args, len) = take_request();
     assert_eq!(len, 5);
-    assert_eq!(key, RawKey::new(KeySlot::ROOT_SCHEDULER, 1).to_wire());
+    assert_eq!(key, RawKey::new(ROOT_SCHEDULER_SLOT, 1).to_wire());
     assert_eq!(op, SchedulerOp::Dispatch as u64);
     // x2 Thread, x3 Time (0: the Thread's own), x4 limit, x5 generation,
     // x6 CPU 0.

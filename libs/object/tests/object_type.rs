@@ -377,16 +377,10 @@ mod tests {
         assert_eq!(KeySlot::NULL, KeySlot(0));
         assert_eq!(KeySlot::THREAD_RETURN, KeySlot(1));
         assert_eq!(KeySlot::SELF_ADDRESS_SPACE, KeySlot(2));
-        assert_eq!(KeySlot::PARENT_THREAD, KeySlot(3));
-        assert_eq!(KeySlot::SELF_KEYTABLE, KeySlot(4));
-        assert_eq!(KeySlot::BOOT_UNTYPED, KeySlot(5));
-        assert_eq!(KeySlot::BOOT_ASID_POOL, KeySlot(14));
+        assert_eq!(KeySlot::SELF_KEYTABLE, KeySlot(3));
+        assert_eq!(KeySlot::FAULT_HANDLER, KeySlot(4));
         #[cfg(debug_kernel)]
-        assert_eq!(KeySlot::DEBUG_CONSOLE, KeySlot(15));
-        assert_eq!(KeySlot::FAULT_HANDLER, KeySlot(16));
-        assert_eq!(KeySlot::BOOT_TIME, KeySlot(17));
-        assert_eq!(KeySlot::ROOT_SCHEDULER, KeySlot(18));
-        assert_eq!(KeySlot::IRQ_CONTROL, KeySlot(19));
+        assert_eq!(KeySlot::DEBUG_CONSOLE, KeySlot(5));
     }
 
     #[test]
@@ -748,7 +742,7 @@ mod tests {
         };
 
         assert!(panic_console().is_none());
-        let key = RawKey::new(KeySlot(15), 1);
+        let key = RawKey::new(KeySlot::DEBUG_CONSOLE, 1);
         set_panic_console(key);
         assert_eq!(panic_console().map(|console| console.raw()), Some(key));
     }

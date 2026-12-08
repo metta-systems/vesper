@@ -8,7 +8,7 @@
 
 ## Purpose
 
-A Scheduler capability is the authority to make Threads run. A Thread created by [`Untyped.Retype`](untyped.md#retype) is inert: it has no AddressSpace and no execution state, and it never runs. A Scheduler turns it into a Thread that runs, by configuring it and then starting it. Schedulers form a tree: the root, and children that a parent adopts. Every operation works on any Scheduler for a holder with `Write`, but a child has no execution authority until its parent has adopted it and dispatched its dispatcher (see [Child Schedulers](#child-schedulers)). Each online core has its own root Scheduler, whose Threads and dispatcher run on that core. The first component receives the boot core's at `KeySlot::ROOT_SCHEDULER` (18).
+A Scheduler capability is the authority to make Threads run. A Thread created by [`Untyped.Retype`](untyped.md#retype) is inert: it has no AddressSpace and no execution state, and it never runs. A Scheduler turns it into a Thread that runs, by configuring it and then starting it. Schedulers form a tree: the root, and children that a parent adopts. Every operation works on any Scheduler for a holder with `Write`, but a child has no execution authority until its parent has adopted it and dispatched its dispatcher (see [Child Schedulers](#child-schedulers)). Each online core has its own root Scheduler, whose Threads and dispatcher run on that core. The first component receives the boot core's at slot 9 of its table.
 
 A Scheduler also owns a table of scheduling records. The nucleus writes each of its Threads' state into a record the scheduler can read without a system call, and advances an EventCount when a record changes.
 

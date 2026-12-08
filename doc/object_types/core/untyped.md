@@ -8,7 +8,7 @@
 
 ## Purpose
 
-An Untyped capability grants authority over a region of unallocated physical memory. It is the only way to create kernel objects: `Retype` carves new objects from the region and installs capabilities for them into a KeyTable. The boot Untyped is handed to the first component at `KeySlot::BOOT_UNTYPED` (slot 5).
+An Untyped capability grants authority over a region of unallocated physical memory. It is the only way to create kernel objects: `Retype` carves new objects from the region and installs capabilities for them into a KeyTable. The boot Untyped is handed to the first component at slot 6 of its table.
 
 ## Operations
 

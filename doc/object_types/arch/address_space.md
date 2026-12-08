@@ -52,7 +52,7 @@ On several cores, Retire returns once no other core still holds the AddressSpace
 
 Binds the KeyTable named by `x2` to this AddressSpace: Threads running in it resolve their keys through that table. [`Untyped.Retype`](../core/untyped.md#retype) creates an AddressSpace with no KeyTable, and Bind can be done once; the binding lasts for the AddressSpace's lifetime. Several AddressSpaces may share one KeyTable.
 
-Before Bind, install a capability to the table itself in its slot 4 (`SELF_KEYTABLE`): the kernel reads the table's guard from it on every invocation. Bind installs the [return key](../core/thread.md#return) in slot 1 and nothing else, so the caller also installs the AddressSpace's own capability in slot 2 (`SELF_ADDRESS_SPACE`) if its Threads need one, with [`KeyTable.CopyDerive`](../core/key_table.md#copyderive) of its own key.
+Before Bind, install a capability to the table itself in its slot 3 (`SELF_KEYTABLE`): the kernel reads the table's guard from it on every invocation. Bind installs the [return key](../core/thread.md#return) in slot 1 and nothing else, so the caller also installs the AddressSpace's own capability in slot 2 (`SELF_ADDRESS_SPACE`) if its Threads need one, with [`KeyTable.CopyDerive`](../core/key_table.md#copyderive) of its own key.
 
 Until it is bound, an AddressSpace cannot be activated, cannot create Invocations and cannot receive Threads ([`Scheduler.ConfigureThread`](../core/scheduler.md#configurethread)); these fail with `NotBound`. Its translation can be set up before binding: [`PageTable.Map`](page_table.md#map), [`Frame.Map`](frame.md#map) and [`ASIDPool.Assign`](asid_pool.md) work on it.
 
@@ -61,7 +61,7 @@ Until it is bound, an AddressSpace cannot be activated, cannot create Invocation
 | `InsufficientRights` | The AddressSpace capability lacks `Map`, or the KeyTable capability lacks `Install` |
 | `AlreadyMapped` | A KeyTable is already bound |
 | `TypeMismatch` | `x2` is not a KeyTable capability |
-| `InvalidSelfReference` | Slot 4 of the table does not hold a capability to the table itself (`x1` = 4, `x2` = the table key) |
+| `InvalidSelfReference` | Slot 3 of the table does not hold a capability to the table itself (`x1` = 3, `x2` = the table key) |
 | `InconsistentKey` | The AddressSpace was retired (`ObjectRetired`) |
 | `SlotOccupied`, `InvalidOperation` | Slot 1 of the table holds another capability, or once held one |
 | `InvalidOperation` | A nonzero `x3..x7` |
@@ -70,7 +70,7 @@ Until it is bound, an AddressSpace cannot be activated, cannot create Invocation
 
 Creates an [Invocation](../core/invocation.md) that calls `x2` in this AddressSpace on stacks from the pool `x5`, and installs it into slot `x4` of the table named by `x3`. The new capability carries the `Call` and `Badge` rights: its holder can call it and [mint badged copies](../core/key_table.md#setting-a-badge), and a holder that does not need to mint copies it with `Badge` masked off. The entry address must be nonzero (`InvalidPointer`). `x6` and `x7` must be zero, and so must bits 63:40 of `x5` (`InvalidOperation`). The pool is checked at each call, so a Invocation can be created before the pool it names is destroyed or after.
 
-`x8` is the key-placement window that [`CallWithKey`](../core/invocation.md#callwithkey) uses: bits 31:0 are the first slot and bits 63:32 the number of slots, in this AddressSpace's own KeyTable. Zero means the Invocation accepts no lent key. A window that does not fit the table fails with `InvalidSlot`, naming its first slot. If the window is nonzero and the KeyTable does not hold a capability to itself in slot 4, CreateInvocation fails with `InvalidSelfReference` (`x1` = 4, `x2` = the AddressSpace key). The slots need not be vacant when the Invocation is created.
+`x8` is the key-placement window that [`CallWithKey`](../core/invocation.md#callwithkey) uses: bits 31:0 are the first slot and bits 63:32 the number of slots, in this AddressSpace's own KeyTable. Zero means the Invocation accepts no lent key. A window that does not fit the table fails with `InvalidSlot`, naming its first slot. If the window is nonzero and the KeyTable does not hold a capability to itself in slot 3, CreateInvocation fails with `InvalidSelfReference` (`x1` = 3, `x2` = the AddressSpace key). The slots need not be vacant when the Invocation is created.
 
 An AddressSpace with no KeyTable bound fails with `NotBound`. Failures leave the destination table unchanged.
 

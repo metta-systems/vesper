@@ -65,7 +65,7 @@ A Time bound to a Thread by [`Scheduler.ConfigureThread`](scheduler.md#configure
 
 `Untyped.Retype` creates an empty Time on the creating core, carved from the Untyped's memory.
 
-Each online core has a root Time with an infinite budget. The first component receives keys to them with `Weave`: the boot core's at `KeySlot::BOOT_TIME` (17), and each other core's next to that core's root Scheduler. The root dispatcher receives them in its `DispatchInit` (`CoreDispatch::time`). A key with `Weave` is never bound to a Thread: [`Scheduler.ConfigureThread`](scheduler.md#configurethread) and a cross-core [`Scheduler.MoveThread`](scheduler.md#movethread) refuse one, and the Threads the first component starts each run on a Time split from their core's root Time.
+Each online core has a root Time with an infinite budget. The first component receives keys to them with `Weave`: the boot core's at slot 8 of its table, and each other core's next to that core's root Scheduler. The root dispatcher receives them in its `DispatchInit` (`CoreDispatch::time`). A key with `Weave` is never bound to a Thread: [`Scheduler.ConfigureThread`](scheduler.md#configurethread) and a cross-core [`Scheduler.MoveThread`](scheduler.md#movethread) refuse one, and the Threads the first component starts each run on a Time split from their core's root Time.
 
 The nucleus charges the running Thread's bound Time with the counter ticks it executes, including the time it spends in system calls. The charge is kept exactly and converted to nanoseconds, rounded up, only when it is compared with the budget, so the budget is never rounded in the Thread's favour and Query reports the remaining budget rounded down. Time spent handling interrupts is not charged. An infinite budget is never charged.
 

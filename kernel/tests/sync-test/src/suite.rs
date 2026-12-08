@@ -200,17 +200,18 @@ pub fn run() {
             .unwrap_or_else(|_| panic!("EC entry missing"));
         // SAFETY: Bounce's table is the freshly carved, live KeyTable.
         let bounce_table = unsafe { &mut *KeyTable::at_carve(bounce_table_addr) };
+        // The fixture grants sit at slots 12–14, past the well-known layout
+        // (return key, self AddressSpace, self KeyTable, fault handler, debug
+        // console), Kickstart's boot grants and the report slot, which they
+        // must not disturb.
         let bounce_n1 = bounce_table
-            .insert(KeySlot(5), n1_entry, TEST_TABLE_GUARD)
+            .insert(KeySlot(12), n1_entry, TEST_TABLE_GUARD)
             .unwrap_or_else(|failure| panic!("Bounce N1 grant failed: {:?}", failure.error.code()));
         let bounce_n2 = bounce_table
-            .insert(KeySlot(6), n2_entry, TEST_TABLE_GUARD)
+            .insert(KeySlot(13), n2_entry, TEST_TABLE_GUARD)
             .unwrap_or_else(|failure| panic!("Bounce N2 grant failed: {:?}", failure.error.code()));
-        // The EventCount sits at slot 7: slots 1–4 are the well-known
-        // layout (return key, self AddressSpace, parent Thread, self
-        // KeyTable) and must not be disturbed by fixture grants.
         let bounce_ec = bounce_table
-            .insert(KeySlot(7), ec_entry, TEST_TABLE_GUARD)
+            .insert(KeySlot(14), ec_entry, TEST_TABLE_GUARD)
             .unwrap_or_else(|failure| panic!("Bounce EC grant failed: {:?}", failure.error.code()));
         // Hand over the actual recipient-local keys, including returned
         // incarnations; slot conventions alone cannot mint authority.

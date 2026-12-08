@@ -94,7 +94,7 @@ impl<'a> Builder<'a> {
                 untyped,
                 self_table,
                 guard: BOOT_TABLE_GUARD,
-                asid_pool: boot_key(KeySlot::BOOT_ASID_POOL.0, 1),
+                asid_pool: boot_key(crate::keys::BOOT_ASID_POOL.0, 1),
             },
             boot_table_addr,
             retained,
@@ -152,7 +152,7 @@ impl Builder<'_> {
     /// Bind the lowest free ASID from the boot pool to `address_space`,
     /// whose root must already be installed.
     pub fn assign_asid(address_space: RawKey) -> u16 {
-        libobject::ASIDPoolKey::from_key(boot_key(KeySlot::BOOT_ASID_POOL.0, 1))
+        libobject::ASIDPoolKey::from_key(boot_key(crate::keys::BOOT_ASID_POOL.0, 1))
             .assign(address_space)
             .unwrap_or_else(|error| panic!("ASIDPool.Assign failed: {:?}", error.code()))
     }

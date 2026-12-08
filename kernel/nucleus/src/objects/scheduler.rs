@@ -1,7 +1,7 @@
 //! `Scheduler` kernel object: authority to make Threads run.
 //!
 //! Kickstart carves the one root Scheduler from the boot Untyped and installs
-//! it at `KeySlot::ROOT_SCHEDULER`. Only the root configures and starts
+//! it in the boot table (`libkickstart_loader::keys::ROOT_SCHEDULER`). Only the root configures and starts
 //! Threads created by `Untyped.Retype` (Composite's root-only thread creation,
 //! expressed as activation). Scheduler derivation and donation are not
 //! implemented yet; `Untyped.Retype` cannot create a Scheduler.

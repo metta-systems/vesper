@@ -94,11 +94,6 @@ mod component {
     const FAILED_POLL_MS: u64 = 250;
     /// Hubs the component drives: the root hub and those behind it.
     const MAX_HUBS: usize = 4;
-    /// Slot of the component's table where a boot test installs a Notification;
-    /// the component signals it once every port of the hub has settled and a
-    /// device sits behind the hub.
-    #[cfg(qemu)]
-    const REPORT_SLOT: u32 = 250;
     /// Milliseconds between two looks at the root port while no device is there.
     const ROOT_POLL_MS: u32 = 100;
 
@@ -1409,10 +1404,8 @@ mod component {
         /// one, so only QEMU builds (`cfg(qemu)`) have this.
         #[cfg(qemu)]
         fn report(&self) {
-            let key = libobject::NotificationKey::from_key(libdevice_driver::local_key(
-                self.init.table,
-                REPORT_SLOT,
-            ));
+            let key =
+                libobject::NotificationKey::from_key(libdevice_driver::report_key(self.init.table));
             let _signalled = key.signal(0);
         }
 

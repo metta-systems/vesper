@@ -1317,8 +1317,10 @@ pub fn local_key(table: u64, slot: u32) -> RawKey {
 }
 
 /// Slot of a component's table where a test kernel installs a Notification key,
-/// which the component signals to report; other images leave it empty.
-pub const REPORT_SLOT: u32 = 250;
+/// which the component signals to report; test images only, production images
+/// leave it empty. It follows Kickstart's boot-table grants (6–10); Kickstart's
+/// own keys in every table start after it.
+pub const REPORT_SLOT: u32 = 11;
 
 /// The report key, in the table the component's own table key `table` names.
 pub fn report_key(table: u64) -> RawKey {

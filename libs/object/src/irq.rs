@@ -19,8 +19,8 @@ mod tests;
 /// Most cells of an interrupt specifier `IRQControl.Issue` accepts.
 pub const MAX_ISSUE_CELLS: usize = 3;
 
-/// Userspace handle to the `IRQControl` capability (at
-/// `KeySlot::IRQ_CONTROL` in the boot table): the only authority that issues
+/// Userspace handle to the `IRQControl` capability (Kickstart's grant in the
+/// boot table): the only authority that issues
 /// [`IrqHandlerKey`]s for interrupt lines.
 pub struct IrqControlKey {
     key: Key<IrqControlType>,

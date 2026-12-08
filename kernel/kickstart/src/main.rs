@@ -195,8 +195,8 @@ pub fn kickstart_run() -> ! {
     // semi::println!("🥾 Switching to init component...");
     // semi::println!("════════════════════════════✂️🥾🥾🥾🥾🥾✂️═══════════════════════════════");
 
-    // // Init runs on the boot Time (KeySlot::BOOT_TIME)
-    // let init_time = TimeKey::from_key(boot_key(KeySlot::BOOT_TIME.0, 1));
+    // // Init runs on the boot Time (keys::BOOT_TIME)
+    // let init_time = TimeKey::from_key(boot_key(keys::BOOT_TIME.0, 1));
 
     // // Finally: switch to userspace init
     // // This replaces TTBR0 with init's page tables
@@ -430,7 +430,7 @@ fn setup_init_keyspace(thread: &ThreadRef) {
     keyspace.insert(KEYSPACE_SLOT_SELF, thread.self_cap());
 
     // Slot 2: Parent component cap (for init, this is invalid/null)
-    // Slot 17: the boot Time (KeySlot::BOOT_TIME)
+    // Slot 8: the boot Time (keys::BOOT_TIME)
 
     // Slots 0x10-0x1F: Will be filled with notification caps
     // Slots 0x20-0x2F: Will be filled with event count caps
@@ -536,7 +536,7 @@ fn mark_init_memory_reclaimable(boot_info: &BootInfo, untypeds_list: ) {
 /// Final step: switch to init component with initial time budget
 fn switch_to_component(component: ComponentRef, time: TimeKey) -> ! {
     // Install the Time init runs on in its key table
-    component.cspace().insert(KeySlot::BOOT_TIME, time);
+    component.cspace().insert(keys::BOOT_TIME, time);
 
     // Setup TTBR0 for user space
     let ttbr0 = component.page_tables().root_phys();

@@ -8,7 +8,7 @@
 
 ## Purpose
 
-An ASIDPool hands out ASIDs (address-space identifiers) from a range of 512. The hardware tags cached translations with the ASID of their AddressSpace, so an AddressSpace needs an ASID before it can be activated, and switching between AddressSpaces needs no TLB flush. The first component receives the boot pool at `KeySlot::BOOT_ASID_POOL` (slot 14). Retype cannot create ASID pools.
+An ASIDPool hands out ASIDs (address-space identifiers) from a range of 512. The hardware tags cached translations with the ASID of their AddressSpace, so an AddressSpace needs an ASID before it can be activated, and switching between AddressSpaces needs no TLB flush. The first component receives the boot pool at slot 7 of its table. Retype cannot create ASID pools.
 
 ## Operations
 

@@ -24,7 +24,7 @@ use {
     libexception::arch::aarch64::SavedContext,
     libkickstart_loader::{
         carve::{carve_bytes, carve_object},
-        keys::{BOOT_TABLE_GUARD, BOOT_TABLE_SIZE_BITS},
+        keys::{self, BOOT_TABLE_GUARD, BOOT_TABLE_SIZE_BITS},
         retained::RetainedInitMemory,
     },
     liblocking::interface::Mutex,
@@ -56,7 +56,7 @@ use {
 /// memory of every driver and program (the compositor's surfaces take 32 MiB).
 const BOOT_UNTYPED_SIZE_BITS: u8 = 27;
 
-/// Budget of the boot Time at `KeySlot::BOOT_TIME`: infinite, so the root
+/// Budget of the boot Time at `keys::BOOT_TIME`: infinite, so the root
 /// scheduler has an unlimited allowance to give out. Infinite budget never
 /// decreases, so nothing needs to replenish it.
 pub const BOOT_TIME_BUDGET_NS: Budget = INFINITE_BUDGET;
@@ -67,7 +67,7 @@ pub const BOOT_TIME_BUDGET_NS: Budget = INFINITE_BUDGET;
 const ROOT_TIME_RIGHTS: Rights = Rights(Rights::READ | Rights::WRITE | Rights::WEAVE);
 
 /// Boot-table slot of the boot Time of the core with logical index `i`
-/// other than the boot core's (`KeySlot::BOOT_TIME`): `SECONDARY_TIME_SLOT + i`,
+/// other than the boot core's (`keys::BOOT_TIME`): `SECONDARY_TIME_SLOT + i`,
 /// at the top of the boot table, clear of the slots the builders take.
 pub const SECONDARY_TIME_SLOT: u32 = (1 << BOOT_TABLE_SIZE_BITS) - 2 * CORE_SLOTS;
 
@@ -411,7 +411,7 @@ pub fn bootstrap_nucleus() -> BootState {
     // Slot(1): `bind_address_space` installed it during provisioning above. It
     // names no Thread and grants no management rights.
     let boot_untyped_key = boot_table
-        .insert(KeySlot::BOOT_UNTYPED, boot_untyped, BOOT_TABLE_GUARD)
+        .insert(keys::BOOT_UNTYPED, boot_untyped, BOOT_TABLE_GUARD)
         .unwrap_or_else(|failure| {
             panic!("boot Untyped install failed: {:?}", failure.error.code())
         });
@@ -449,7 +449,7 @@ pub fn bootstrap_nucleus() -> BootState {
         .0;
     let _boot_asid_pool_key = boot_table
         .insert(
-            KeySlot::BOOT_ASID_POOL,
+            keys::BOOT_ASID_POOL,
             KeyEntry::new::<<ArchObjectsImpl as ArchObjects>::ASIDPool>(
                 boot_asid_pool_id,
                 Rights::all(),
@@ -463,7 +463,7 @@ pub fn bootstrap_nucleus() -> BootState {
 
     let boot_time_key = boot_table
         .insert(
-            KeySlot::BOOT_TIME,
+            keys::BOOT_TIME,
             KeyEntry::new_carved(boot_time_id, ROOT_TIME_RIGHTS, 0),
             BOOT_TABLE_GUARD,
         )
@@ -476,7 +476,7 @@ pub fn bootstrap_nucleus() -> BootState {
         carve_object(keytable_addr, boot_untyped_key, Scheduler::root(boot_core));
     let root_scheduler_key = boot_table
         .insert(
-            KeySlot::ROOT_SCHEDULER,
+            keys::ROOT_SCHEDULER,
             KeyEntry::new_carved(root_scheduler_id, Rights::all(), 0),
             BOOT_TABLE_GUARD,
         )
@@ -520,7 +520,7 @@ pub fn bootstrap_nucleus() -> BootState {
     // never comes from memory.
     let irq_control_key = boot_table
         .insert(
-            KeySlot::IRQ_CONTROL,
+            keys::IRQ_CONTROL,
             KeyEntry::new_irq_control(Rights::all()),
             BOOT_TABLE_GUARD,
         )
