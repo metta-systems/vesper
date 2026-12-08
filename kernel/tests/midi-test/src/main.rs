@@ -25,8 +25,8 @@
 //! `dtoverlay=pwm-2chan,pin=40,func=4,pin2=41,func2=4` in `config.txt`.
 //!
 //! The boot Thread checks what Kickstart hands the player, the synthesiser,
-//! the audio driver and the log server, installs the report Notification key
-//! at `REPORT_SLOT` of the player's table and waits. Under QEMU the player
+//! the audio driver and the log server, grants the player the report Notification
+//! key (`grant_report`) and waits. Under QEMU the player
 //! plays a bounded number of periods, closes and signals it, and the boot
 //! Thread ends the run successfully; on the board the player plays for good.
 //! A failed check panics and fails the run instead.
@@ -40,7 +40,6 @@ mod components {
 
 use {
     audio::audio_v1::{FUNCTION_COUNT as AUDIO_V1_FUNCTIONS, TYPE_CODE as AUDIO_V1},
-    driver_protocol::REPORT_SLOT,
     kickstart::{
         device_tree::enabled_nodes,
         image::{BUILDER_ARCHIVE_GUARD, BootObjects},
@@ -48,12 +47,11 @@ use {
     },
     // `libkicktest` supplies the panic handler.
     libkicktest as _,
-    libobject::{KeySlot, NotificationKey, Rights},
+    libobject::NotificationKey,
     libqemu::semihosting as semi,
     midi_synth_server::midi_synth_v1::{
         FUNCTION_COUNT as MIDI_SYNTH_V1_FUNCTIONS, TYPE_CODE as MIDI_SYNTH_V1,
     },
-    nucleus::{api::key_entry::KeyEntry, objects::KeyTable},
 };
 
 libboot::entry!(boot_main);
@@ -127,16 +125,7 @@ pub fn run() -> ! {
             );
             assert!(init.resource(0).is_some(), "the song resource");
             assert_eq!(init.serial.transmit_submitted, 0, "no serial channel");
-            // SAFETY: the player's retained table; no invocation overlaps.
-            unsafe { &mut *KeyTable::at_carve(loaded.component.table_addr) }
-                .insert(
-                    KeySlot(REPORT_SLOT),
-                    KeyEntry::new_carved(report_id, Rights(Rights::SEND), 1),
-                    loaded.component.guard,
-                )
-                .unwrap_or_else(|failure| {
-                    panic!("report grant failed: {:?}", failure.error.code())
-                });
+            loaded.grant_report(report_id, 1);
         } else if name == "midi_synth" {
             // The MIDI synthesiser: `flush` of log_v1 with its io-channel,
             // its SoundFont, and the player as its one client, on an

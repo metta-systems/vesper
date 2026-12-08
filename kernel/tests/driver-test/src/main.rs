@@ -38,7 +38,7 @@ mod components {
 
 use {
     driver_echo::echo_v1::TYPE_CODE as ECHO_V1,
-    driver_protocol::{AUX, AUX_UART, PL011, REPORT_SLOT},
+    driver_protocol::{AUX, AUX_UART, PL011},
     kickstart::{
         device_tree::enabled_nodes,
         image::{BUILDER_ARCHIVE_GUARD, BootObjects},
@@ -49,9 +49,8 @@ use {
     libkickstart_loader::keys::BOOT_TABLE_SIZE_BITS,
     // `libkicktest` supplies the panic handler.
     libkicktest as _,
-    libobject::{KeySlot, NotificationKey, Rights, thread::ThreadReturnKey},
+    libobject::{NotificationKey, thread::ThreadReturnKey},
     libqemu::semihosting as semi,
-    nucleus::{api::key_entry::KeyEntry, objects::KeyTable},
 };
 
 libboot::entry!(boot_main);
@@ -154,14 +153,7 @@ pub fn run() -> ! {
             interrupts: init.interrupts().len() as u64,
         };
         // The report key, badged with this instance's bit.
-        // SAFETY: the driver's retained table; no invocation overlaps.
-        unsafe { &mut *KeyTable::at_carve(loaded.component.table_addr) }
-            .insert(
-                KeySlot(REPORT_SLOT),
-                KeyEntry::new_carved(report_id, Rights(Rights::SEND), 1 << count),
-                loaded.component.guard,
-            )
-            .unwrap_or_else(|failure| panic!("report grant failed: {:?}", failure.error.code()));
+        loaded.grant_report(report_id, 1 << count);
         count += 1;
     });
     assert_eq!(count, INSTANCES, "every instance started");

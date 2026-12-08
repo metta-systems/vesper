@@ -80,8 +80,10 @@ images_dir      := target_root / 'images'
 profile_suffix  := if image_profile == 'debug' { '-debug' } else { '' }
 boards_qemu     := boards + '-qemu' + profile_suffix
 boards_hw       := boards + profile_suffix
+# The hardware test images' configuration
+boards_hw_test  := boards + '-test_image' + profile_suffix
 # Features of the Kickstart-based e2e test kernels unless a test names its own
-test_kernel_features := 'qemu,debug_kernel'
+test_kernel_features := 'qemu,debug_kernel,test_image'
 # Boot images and ELFs of the configurations the run, debug and SD-card recipes use
 kernel_qemu_bin    := images_dir / 'kernel-' + boards_qemu + '.bin'
 kernel_bin         := images_dir / 'kernel-' + boards_hw + '.bin'
@@ -91,6 +93,8 @@ chainboot_bin      := images_dir / 'chainboot-' + boards_hw + '.bin'
 chainboot_elf      := hw_artifacts / image_profile / 'chainboot'
 # `target/<config>/<triple>`, where a configuration's ELFs live under `<profile>/`
 qemu_artifacts  := target_root / boards_qemu / target
+# The QEMU test images' configuration, whose ELFs the workspace clippy's build scripts embed
+qemu_test_artifacts := target_root / (boards + '-qemu+test_image' + profile_suffix) / target
 hw_artifacts    := target_root / boards_hw / target
 # The SC-55 bank trimmed to the shareware IWAD's music (`_wood-soundfont`, AUDIO-17)
 wood_soundfont      := target_root / 'wood' / 'sc55-doom1.sf2'
@@ -167,13 +171,15 @@ _alruna:
 # build/profiles.kdl and features, into the target directory of the image configuration
 # `board` + `image_features` (the features of the image they are bundled into, which may differ
 # from their own). Crates of a `debug_kernel` image get `--cfg debug_kernel`, for their own
-# debug-only diagnostics and its `DebugConsole`. `qemu` and `debug_kernel` are no cargo
-# features: every crate of such an image gets the cfg (`doc/split.md`, decisions 11 and 12)
+# debug-only diagnostics and its `DebugConsole`; crates of a `test_image` image (every test
+# kernel) get `--cfg test_image`, for the report key test kernels grant. `qemu`, `debug_kernel`
+# and `test_image` are no cargo features: every crate of such an image gets the cfg
+# (`doc/split.md`, decisions 11 to 13)
 _alruna-build crates board profile features='' image_features=features: _alruna
     {{ alruna }} build --boards '{{ board }}' --profile '{{ profile }}' \
       --target-dir "{{ target_root / (board + (if image_features == '' { '' } else { '-' + replace(image_features, ',', '+') }) + profile_suffix) }}" \
-      --cargo-profile {{ cargo_profile }} --features '{{ trim_start_match(trim_end_match(replace(replace(',' + features + ',', ',qemu,', ','), ',debug_kernel,', ','), ','), ',') }}' \
-      --rustflags '{{ if image_features =~ 'debug_kernel' { '--cfg debug_kernel ' } else { '' } }}{{ if image_features =~ 'qemu' { '--cfg qemu ' } else { '' } }}{{ extra_rustflags }}{{ stacktrace_rustflags }}' \
+      --cargo-profile {{ cargo_profile }} --features '{{ trim_start_match(trim_end_match(replace(replace(replace(',' + features + ',', ',qemu,', ','), ',debug_kernel,', ','), ',test_image,', ','), ','), ',') }}' \
+      --rustflags '{{ if image_features =~ 'debug_kernel' { '--cfg debug_kernel ' } else { '' } }}{{ if image_features =~ 'qemu' { '--cfg qemu ' } else { '' } }}{{ if image_features =~ 'test_image' { '--cfg test_image ' } else { '' } }}{{ extra_rustflags }}{{ stacktrace_rustflags }}' \
       {{ crates }}
 
 # === Kernel (nucleus + kickstart -> kernel-<config>.bin) ===
@@ -237,16 +243,16 @@ _run-test-kernel crate build=('_build-test-kernel ' + crate) machine='rpi3' feat
       -kernel "{{ images_dir / crate + (if variant == '' { '' } else { '-' + variant }) + '-' + config + '.bin' }}"
 
 # Build the endpoint-test e2e kernel (three-party rendezvous through an endpoint component)
-_build-endpoint-test board=boards features='qemu': (_build-components board features) (_build-test-kernel 'endpoint-test' board features)
+_build-endpoint-test board=boards features='qemu,test_image':(_build-components board features) (_build-test-kernel 'endpoint-test' board features)
 
 # Build the fp-trap-test e2e kernel (its nucleus carries the test-only `fp_trap_test` trap hook); `features` adds `fp_entry_trap`
-_build-fp-trap-test board=boards features='qemu,fp_trap_test': (_build-components board 'qemu' features) (_build-test-kernel 'fp-trap-test' board features)
+_build-fp-trap-test board=boards features='qemu,fp_trap_test,test_image':(_build-components board 'qemu' features) (_build-test-kernel 'fp-trap-test' board features)
 
 # Build the fp-test e2e kernel (FP/SIMD state per AddressSpace); `features`: 'qemu' for QEMU, '' for the boards, plus `fp_entry_trap` for the kernel-entry FP guard
-_build-fp-test board=boards features='qemu' component_features=(if features =~ 'qemu' { 'qemu' } else { '' }): (_build-components board component_features features) (_build-test-kernel 'fp-test' board features)
+_build-fp-test board=boards features='qemu,test_image' component_features=(if features =~ 'qemu' { 'qemu' } else { '' }): (_build-components board component_features features) (_build-test-kernel 'fp-test' board features)
 
 # Build the fp-bench kernel (an FP workload timed with a Signal, an integer-only Call and an FP Call per loop iteration); `features`: 'qemu' for QEMU, '' for the boards, plus `fp_entry_trap` for the guarded profile
-_build-fp-bench board=boards features='qemu' component_features=(if features =~ 'qemu' { 'qemu' } else { '' }): (_build-components board component_features features) (_build-test-kernel 'fp-bench' board features)
+_build-fp-bench board=boards features='qemu,test_image' component_features=(if features =~ 'qemu' { 'qemu' } else { '' }): (_build-components board component_features features) (_build-test-kernel 'fp-bench' board features)
 
 # Build the preempt-test e2e kernel (timer tick and preemption of EL1t and EL0 Threads)
 _build-preempt-test board=boards: (_build-components board 'qemu' test_kernel_features) (_build-test-kernel 'preempt-test' board)
@@ -267,7 +273,7 @@ _build-irq-test board=boards: (_build-components board 'qemu' test_kernel_featur
 _build-uart-test board=boards: (_build-components board 'qemu' test_kernel_features) (_build-test-kernel 'uart-test' board)
 
 # Build the fault-test e2e kernel (fault delivery to EL0 fault handlers)
-_build-fault-test board=boards: (_build-components board 'qemu') (_build-test-kernel 'fault-test' board 'qemu')
+_build-fault-test board=boards: (_build-components board 'qemu' 'qemu,test_image') (_build-test-kernel 'fault-test' board 'qemu,test_image')
 
 # Build the usb-test e2e kernel (the DWC2 host controller component, loaded by Kickstart)
 _build-usb-test board=boards: (_build-components board 'qemu' test_kernel_features) (_build-test-kernel 'usb-test' board)
@@ -379,89 +385,89 @@ _build-wood-test board=boards: (_build-components board 'qemu' test_kernel_featu
 # === Hardware test images (booted on a Raspberry Pi 3 via chainofcommand) ===
 
 # Build usb-core-test for the Raspberry Pi 3 hardware (no QEMU, no semihosting): `usb-core` traces on the UART
-_build-usb-core-test-hw board=boards: (_build-components board '' '') (_build-test-kernel 'usb-core-test' board '')
+_build-usb-core-test-hw board=boards: (_build-components board '' 'test_image') (_build-test-kernel 'usb-core-test' board 'test_image')
 
 # Build usb-core-test for the Raspberry Pi 3 and boot it via chainofcommand: `usb-core`'s trace appears on the UART
 _boot-usb-core-test: _build-usb-core-test-hw chainofcommand
-    target/debug/chainofcommand {{ chainofcommand_args }} --kernel "{{ images_dir / 'usb-core-test-' + boards_hw + '.bin' }}"
+    target/debug/chainofcommand {{ chainofcommand_args }} --kernel "{{ images_dir / 'usb-core-test-' + boards_hw_test + '.bin' }}"
 
 # Build usb-hid-test for the Raspberry Pi 3 hardware (no QEMU, no semihosting): `input-trace` prints the keyboard's events on the UART
-_build-usb-hid-test-hw board=boards: (_build-components board '' '') (_build-test-kernel 'usb-hid-test' board '')
+_build-usb-hid-test-hw board=boards: (_build-components board '' 'test_image') (_build-test-kernel 'usb-hid-test' board 'test_image')
 
 # Build usb-hid-test for the Raspberry Pi 3 and boot it via chainofcommand: plug in a keyboard and press keys, `input-trace` prints the events on the UART
 _boot-usb-hid-test: _build-usb-hid-test-hw chainofcommand
-    target/debug/chainofcommand {{ chainofcommand_args }} --kernel "{{ images_dir / 'usb-hid-test-' + boards_hw + '.bin' }}"
+    target/debug/chainofcommand {{ chainofcommand_args }} --kernel "{{ images_dir / 'usb-hid-test-' + boards_hw_test + '.bin' }}"
 
 # Run the usb-hid-test hardware image in QEMU with the host's USB keyboard and mouse passed through (needs root)
 _test-usb-hid-hw: _build-usb-hid-test-hw
     sudo {{ qemu }} -M raspi3b {{ qemu_io_opts }} {{ qemu_test_opts }} {{ qemu_usb_forward }} \
-      -dtb "{{ rpi3_dtb }}" -kernel "{{ images_dir / 'usb-hid-test-' + boards_hw + '.bin' }}"
+      -dtb "{{ rpi3_dtb }}" -kernel "{{ images_dir / 'usb-hid-test-' + boards_hw_test + '.bin' }}"
 
 # Build compositor-test for the Raspberry Pi 3 hardware (no QEMU, no semihosting): the compositor traces the routed input on the UART
-_build-compositor-test-hw board=boards: (_build-components board '' '') (_build-test-kernel 'compositor-test' board '')
+_build-compositor-test-hw board=boards: (_build-components board '' 'test_image') (_build-test-kernel 'compositor-test' board 'test_image')
 
 # Build compositor-test for the Raspberry Pi 3 and boot it via chainofcommand: plug in a mouse and a keyboard, the compositor traces the routed input on the UART
 _boot-compositor-test: _build-compositor-test-hw chainofcommand
-    target/debug/chainofcommand {{ chainofcommand_args }} --kernel "{{ images_dir / 'compositor-test-' + boards_hw + '.bin' }}"
+    target/debug/chainofcommand {{ chainofcommand_args }} --kernel "{{ images_dir / 'compositor-test-' + boards_hw_test + '.bin' }}"
 
 # Build audio-test for the Raspberry Pi 3 hardware (no QEMU, no semihosting): the test client streams a tone through audio_v1 to the audio driver's DMA ring, which traces each stream on the UART
-_build-audio-test-hw board=boards: (_build-components board '' '') (_build-test-kernel 'audio-test' board '')
+_build-audio-test-hw board=boards: (_build-components board '' 'test_image') (_build-test-kernel 'audio-test' board 'test_image')
 
 # Build audio-test for the Raspberry Pi 3 and boot it via chainofcommand: with `dtoverlay=pwm-2chan,pin=40,func=4,pin2=41,func2=4` in config.txt, the test client plays a 440 Hz tone through audio_v1 on the left side of the headphone jack for 3 s, the right for 3 s, both for 3 s, then both for a minute, 0.7 s apart; the audio driver traces on the UART, at each close, the measured sample rate, the underruns, late periods, the PWM's STA flags and the DMA errors
 _boot-audio-test: _build-audio-test-hw chainofcommand
-    target/debug/chainofcommand {{ chainofcommand_args }} --kernel "{{ images_dir / 'audio-test-' + boards_hw + '.bin' }}"
+    target/debug/chainofcommand {{ chainofcommand_args }} --kernel "{{ images_dir / 'audio-test-' + boards_hw_test + '.bin' }}"
 
 # Build midi-test for the Raspberry Pi 3 hardware (no QEMU, no semihosting): the player plays the test song (Bach's Prelude in C) through the MIDI synthesiser and the PWM audio driver on the headphone jack, looping, for good, and the log server writes the player's, the synthesiser's and the audio driver's lines on the UART
-_build-midi-test-hw board=boards: (_build-components board '' '') (_build-midi-player board '' '') (_build-test-kernel 'midi-test' board '')
+_build-midi-test-hw board=boards: (_build-components board '' 'test_image') (_build-midi-player board '' 'test_image') (_build-test-kernel 'midi-test' board 'test_image')
 
 # Build midi-test for the Raspberry Pi 3 and boot it via chainofcommand (e.g. `just chainboot_serial=/dev/ttyUSB0 chainboot_load_baud=1500000 _boot-midi-test`): with headphones in the jack and `dtoverlay=pwm-2chan,pin=40,func=4,pin2=41,func2=4` in config.txt, the player plays Doom's E1M1 music, looping, at volume 64, and nothing else runs. The UART shows the song's timing and first notes, the ARM and core clocks, and every 256 periods (about 3 s) the music summary (`service` min/avg/max against the period, packets, periods with sound, playing, the longest refill, underruns), the level (peak and RMS), the synthesiser's peak voice count and the song position
 _boot-midi-test: _build-midi-test-hw chainofcommand
-    target/debug/chainofcommand {{ chainofcommand_args }} --kernel "{{ images_dir / 'midi-test-' + boards_hw + '.bin' }}"
+    target/debug/chainofcommand {{ chainofcommand_args }} --kernel "{{ images_dir / 'midi-test-' + boards_hw_test + '.bin' }}"
 
 # Build board-test for the boards (no QEMU, no semihosting): the SD card controller logs its bring-up and what block 0 holds, and the PCIe root complex its link, the functions behind it and an MSI self-test, on the UART through the log server
-_build-board-test-hw board=boards features='': (_build-components board '' features) (_build-log-probe board '' features) (_build-test-kernel 'board-test' board features)
+_build-board-test-hw board=boards features='' image=trim_start_match(features + ',test_image', ','): (_build-components board '' image) (_build-log-probe board '' image) (_build-test-kernel 'board-test' board image)
 
-# Build board-test and boot it via chainofcommand on a Raspberry Pi 4 or 5 (e.g. `just chainboot_serial=/dev/ttyUSB0 boot-board-test`), or put it on a card image as kernel8.img (`just sdimage board-test-<boards>.bin`); `just boot-board-test debug_kernel` builds a debug kernel, where a component's panic message shows on the UART too (`board-test-<boards>-debug_kernel.bin` for `sdimage`): the UART (GPIO 14 and 15 on the Raspberry Pi 4, the debug connector on the Raspberry Pi 5) shows `sdhci:` lines with the controller's base clock, ADMA2 or the data port, the card's size and what block 0 holds (nothing is written to the card), and `pcie:` lines with the link's speed and width, each function behind the root complex with its BARs, and whether a software-raised MSI arrived; on the Raspberry Pi 4 `xhci:` lines with the VL805's firmware load, its bring-up, a No Op command completing on its MSI and the USB 2 ports a device is on, reset
+# Build board-test and boot it via chainofcommand on a Raspberry Pi 4 or 5 (e.g. `just chainboot_serial=/dev/ttyUSB0 boot-board-test`), or put it on a card image as kernel8.img (`just sdimage board-test-<boards>-test_image.bin`); `just boot-board-test debug_kernel` builds a debug kernel, where a component's panic message shows on the UART too (`board-test-<boards>-debug_kernel+test_image.bin` for `sdimage`): the UART (GPIO 14 and 15 on the Raspberry Pi 4, the debug connector on the Raspberry Pi 5) shows `sdhci:` lines with the controller's base clock, ADMA2 or the data port, the card's size and what block 0 holds (nothing is written to the card), and `pcie:` lines with the link's speed and width, each function behind the root complex with its BARs, and whether a software-raised MSI arrived; on the Raspberry Pi 4 `xhci:` lines with the VL805's firmware load, its bring-up, a No Op command completing on its MSI and the USB 2 ports a device is on, reset
 # Build smp-test for the boards and boot it via chainofcommand (e.g. `just chainboot_serial=/dev/ttyUSB0 boot-smp-test`), or put it on a card image as kernel8.img (`just sdimage smp-test-<boards>.bin`): the UART shows each secondary core's affinity, the coherency counter, an IPI round trip with each core and `smp-test: PASS` or `smp-test: FAIL`
 [group("hw")]
 boot-smp-test features='smp_test': (_build-test-kernel 'smp-test' boards features) chainofcommand
     target/debug/chainofcommand {{ chainofcommand_args }} --kernel "{{ images_dir / 'smp-test-' + boards + (if features == '' { '' } else { '-' + replace(features, ',', '+') }) + profile_suffix + '.bin' }}"
 
 [group("hw")]
-boot-board-test features='': (_build-board-test-hw boards features) chainofcommand
-    target/debug/chainofcommand {{ chainofcommand_args }} --kernel "{{ images_dir / 'board-test-' + boards + (if features == '' { '' } else { '-' + replace(features, ',', '+') }) + profile_suffix + '.bin' }}"
+boot-board-test features='' image=trim_start_match(features + ',test_image', ','): (_build-board-test-hw boards features) chainofcommand
+    target/debug/chainofcommand {{ chainofcommand_args }} --kernel "{{ images_dir / 'board-test-' + boards + '-' + replace(image, ',', '+') + profile_suffix + '.bin' }}"
 
 # Build panel-test's programs: its display_v1 probe and the log server, for the image configuration `board` + `image_features`; only panel-test bundles the probe, so it is not in `user_components`
 _build-panel-probe board=boards features='' image_features=features: (_alruna-build 'panel-test-probe log-server' board 'user' features image_features)
 
 # Build panel-test for the boards (no QEMU, no semihosting): only the SPI panel's chain, the spi component, the ILI9341 panel driver with what they need and a probe drawing through its display_v1, their lines on the UART through the log server
-_build-panel-test-hw board=boards features='': (_build-components board '' features) (_build-panel-probe board '' features) (_build-test-kernel 'panel-test' board features)
+_build-panel-test-hw board=boards features='' image=trim_start_match(features + ',test_image', ','): (_build-components board '' image) (_build-panel-probe board '' image) (_build-test-kernel 'panel-test' board image)
 
 # Build panel-test and boot it via chainofcommand on a Raspberry Pi 4 with the MSP2202 panel on SPI0 (the `[pi4]` `mipi-dbi-spi` lines of tools/makesd/boot/config.txt, on the card through `just cb-sdimage`); `just boot-panel-test debug_kernel` builds a debug kernel. The UART shows `spi:` lines (its chip selects and the core clock's fastest rate), `panel:` lines (its node, the initialization at 10 MHz, the clear and the backlight) and `panel-probe:` lines (display_v1's description, modes and refusals, then each drawing step's time); the panel shows eight colour bars, a white square moving across black, the bars turned a quarter, and the bars upright again
 [group("hw")]
-boot-panel-test features='': (_build-panel-test-hw boards features) chainofcommand
-    target/debug/chainofcommand {{ chainofcommand_args }} --kernel "{{ images_dir / 'panel-test-' + boards + (if features == '' { '' } else { '-' + replace(features, ',', '+') }) + profile_suffix + '.bin' }}"
+boot-panel-test features='' image=trim_start_match(features + ',test_image', ','): (_build-panel-test-hw boards features) chainofcommand
+    target/debug/chainofcommand {{ chainofcommand_args }} --kernel "{{ images_dir / 'panel-test-' + boards + '-' + replace(image, ',', '+') + profile_suffix + '.bin' }}"
 
 # Build display-test for the boards (no QEMU, no semihosting): the mailbox and fb components and the display_v1 probe, its lines on the UART through the log server
-_build-display-test-hw board=boards features='': (_build-components board '' features) (_build-display-probe board '' features) (_build-test-kernel 'display-test' board features)
+_build-display-test-hw board=boards features='' image=trim_start_match(features + ',test_image', ','): (_build-components board '' image) (_build-display-probe board '' image) (_build-test-kernel 'display-test' board image)
 
 # Build display-test and boot it via chainofcommand on a Raspberry Pi with an HDMI display attached; `just boot-display-test debug_kernel` builds a debug kernel. The UART shows `display-probe:` lines: the display's size in millimetres and every mode its EDID names (the fb component configures mode 0 at start), then the checks; a display with no usable EDID shows the one fallback mode, 1024x768, at 0x0 mm
 [group("hw")]
-boot-display-test features='': (_build-display-test-hw boards features) chainofcommand
-    target/debug/chainofcommand {{ chainofcommand_args }} --kernel "{{ images_dir / 'display-test-' + boards + (if features == '' { '' } else { '-' + replace(features, ',', '+') }) + profile_suffix + '.bin' }}"
+boot-display-test features='' image=trim_start_match(features + ',test_image', ','): (_build-display-test-hw boards features) chainofcommand
+    target/debug/chainofcommand {{ chainofcommand_args }} --kernel "{{ images_dir / 'display-test-' + boards + '-' + replace(image, ',', '+') + profile_suffix + '.bin' }}"
 
 # Build fp-bench and boot it via chainofcommand on a Raspberry Pi 4 (e.g. `just chainboot_serial=/dev/ttyUSB0 boot-fp-bench`); `just boot-fp-bench fp_entry_trap` builds the second profile, with the nucleus's kernel-entry FP guard. The UART shows, for Doom's vertex projection over E1M1 with nothing, a Signal, a Call into an integer-only component and a Call into an FP component per 16-vertex chunk, the fastest and slowest of five runs and what one call adds, then the benchmark Thread's FP counters and the nucleus's FP totals
 [group("hw")]
-boot-fp-bench features='': (_build-fp-bench boards features) chainofcommand
-    target/debug/chainofcommand {{ chainofcommand_args }} --rate-reset false --kernel "{{ images_dir / 'fp-bench-' + boards + (if features == '' { '' } else { '-' + replace(features, ',', '+') }) + profile_suffix + '.bin' }}"
+boot-fp-bench features='' image=trim_start_match(features + ',test_image', ','): (_build-fp-bench boards image) chainofcommand
+    target/debug/chainofcommand {{ chainofcommand_args }} --rate-reset false --kernel "{{ images_dir / 'fp-bench-' + boards + '-' + replace(image, ',', '+') + profile_suffix + '.bin' }}"
 
 # Build fp-test and boot it via chainofcommand on a Raspberry Pi 4 (e.g. `just chainboot_serial=/dev/ttyUSB0 boot-fp-test`); `just boot-fp-test fp_entry_trap` runs it with the nucleus's kernel-entry FP guard. The UART shows each check: the FP spinners across preemption, a Call into an FP and into an integer-only component, a handled fault, then `✅` or the failed assertion's panic
 [group("hw")]
-boot-fp-test features='': (_build-fp-test boards features) chainofcommand
-    target/debug/chainofcommand {{ chainofcommand_args }} --rate-reset false --kernel "{{ images_dir / 'fp-test-' + boards + (if features == '' { '' } else { '-' + replace(features, ',', '+') }) + profile_suffix + '.bin' }}"
+boot-fp-test features='' image=trim_start_match(features + ',test_image', ','): (_build-fp-test boards image) chainofcommand
+    target/debug/chainofcommand {{ chainofcommand_args }} --rate-reset false --kernel "{{ images_dir / 'fp-test-' + boards + '-' + replace(image, ',', '+') + profile_suffix + '.bin' }}"
 
 # Build wood-test for the Raspberry Pi 3, 4 and 5 hardware (no QEMU, no semihosting): the compositor with the lava lamp and Wood playing Doom in a window, keyboard and mouse over USB (DWC2, or PCIe and xHCI), its sound effects and music through the PWM audio driver on the headphone jack (the Raspberry Pi 3); the log server writes the lines of the compositor (the routed input), Wood (with a music summary every 256 periods), the MIDI synthesiser, the audio driver and the USB, SD and PCIe components on the UART
-_build-wood-test-hw board=boards: (_build-components board '' '') (_build-wood board '' '') (_build-test-kernel 'wood-test' board '')
+_build-wood-test-hw board=boards: (_build-components board '' 'test_image') (_build-wood board '' 'test_image') (_build-test-kernel 'wood-test' board 'test_image')
 
 # Plug in a keyboard (and a mouse to move focus between windows), and headphones in the jack:
 # with `dtoverlay=pwm-2chan,pin=40,func=4,pin2=41,func2=4` (Raspberry Pi 3) or
@@ -471,7 +477,7 @@ _build-wood-test-hw board=boards: (_build-components board '' '') (_build-wood b
 # Build wood-test for the board set and boot it via chainofcommand
 [group("hw")]
 boot-wood-test: _build-wood-test-hw chainofcommand
-    target/debug/chainofcommand {{ chainofcommand_args }} --kernel "{{ images_dir / 'wood-test-' + boards_hw + '.bin' }}"
+    target/debug/chainofcommand {{ chainofcommand_args }} --kernel "{{ images_dir / 'wood-test-' + boards_hw_test + '.bin' }}"
 
 # === Chainboot ===
 
@@ -532,7 +538,7 @@ qemu: (build boards 'qemu')
 # (serial and semihosting) goes to the terminal and qemu.log.
 # Build wood-test and run Doom in QEMU with a display window
 [group("emu")]
-qemu-wood features='qemu': (_build-components boards 'qemu' features) (_build-wood boards 'qemu' features) (_build-test-kernel 'wood-test' boards features)
+qemu-wood features='qemu,test_image':(_build-components boards 'qemu' features) (_build-wood boards 'qemu' features) (_build-test-kernel 'wood-test' boards features)
     @rm -f qemu.log
     {{ qemu }} {{ qemu_base_opts }} {{ qemu_usb }} -device usb-mouse,port=1.2 -dtb "{{ audio_test_dtb }}" -kernel "{{ images_dir / 'wood-test-' + boards + '-' + replace(features, ',', '+') + profile_suffix + '.bin' }}"
 
@@ -872,13 +878,13 @@ _test-irq: (_run-test-kernel 'irq-test' '_build-irq-test')
 _test-irq-rpi4: (_run-test-kernel 'irq-test' '_build-irq-test' 'rpi4')
 
 # Boot endpoint-test: client, endpoint and server AddressSpaces rendezvous through PPC
-_test-endpoint: (_run-test-kernel 'endpoint-test' '_build-endpoint-test' 'rpi3' 'qemu')
+_test-endpoint: (_run-test-kernel 'endpoint-test' '_build-endpoint-test' 'rpi3' 'qemu,test_image')
 
 # Boot fp-trap-test: an FP/SIMD instruction must trap at EL1t and at EL0
-_test-fp-trap: (_run-test-kernel 'fp-trap-test' '_build-fp-trap-test' 'rpi3' 'qemu,fp_trap_test')
+_test-fp-trap: (_run-test-kernel 'fp-trap-test' '_build-fp-trap-test' 'rpi3' 'qemu,fp_trap_test,test_image')
 
 # Boot fp-trap-test with the nucleus's `fp_entry_trap` guard: kernel FP/SIMD use serving an FP frame traps at EL1
-_test-fp-entry-trap: (_run-test-kernel 'fp-trap-test' ('_build-fp-trap-test ' + boards + ' qemu,fp_trap_test,fp_entry_trap') 'rpi3' 'qemu,fp_trap_test,fp_entry_trap')
+_test-fp-entry-trap: (_run-test-kernel 'fp-trap-test' ('_build-fp-trap-test ' + boards + ' qemu,fp_trap_test,fp_entry_trap,test_image') 'rpi3' 'qemu,fp_trap_test,fp_entry_trap,test_image')
 
 # Boot fp-test: FP components keep their V registers across preemption, Calls and a handled fault, and FP/SIMD traps in an integer-only callee
 _test-fp: (_run-test-kernel 'fp-test' ('_build-fp-test ' + boards + ' ' + test_kernel_features) 'rpi3' test_kernel_features)
@@ -887,7 +893,7 @@ _test-fp: (_run-test-kernel 'fp-test' ('_build-fp-test ' + boards + ' ' + test_k
 _test-fp-bench: (_run-test-kernel 'fp-bench' ('_build-fp-bench ' + boards + ' ' + test_kernel_features) 'rpi4' test_kernel_features)
 
 # Boot fault-test: faults are delivered to EL0 fault handlers (skip, retry, terminate, Return faults) and every unhandled case parks the Thread
-_test-fault: (_run-test-kernel 'fault-test' '_build-fault-test' 'rpi3' 'qemu')
+_test-fault: (_run-test-kernel 'fault-test' '_build-fault-test' 'rpi3' 'qemu,test_image')
 
 # Boot usb-test on raspi3b with a hub on the root port: the DWC2 component resets the port and enumerates the hub
 _test-usb board=boards features=test_kernel_features config=(board + '-' + replace(features, ',', '+') + profile_suffix): (_build-usb-test board)
@@ -1340,10 +1346,12 @@ _profile-synth:
 
 # === Lints ===
 
-# Cross-clippy the workspace for a board with a feature set (`qemu` and `debug_kernel` as cfgs)
+# Cross-clippy the workspace for a board with a feature set (`qemu` and `debug_kernel` as cfgs).
+# Every run has `--cfg test_image`: the workspace holds the test kernels and their programs,
+# which build only as test images
 _cross-clippy board=boards features='' cargo_features=trim_start_match(trim_end_match(replace(replace(',' + features + ',', ',qemu,', ','), ',debug_kernel,', ','), ','), ','): _alruna
-    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ board }}' --profile lint \
-      --rustflags '{{ if features =~ 'debug_kernel' { '--cfg debug_kernel ' } else { '' } }}{{ if features =~ 'qemu' { '--cfg qemu ' } else { '' } }}{{ extra_rustflags }}{{ stacktrace_rustflags }}' -- \
+    VESPER_ARTIFACT_DIR="{{ qemu_test_artifacts }}" {{ alruna }} run --boards '{{ board }}' --profile lint \
+      --rustflags '--cfg test_image {{ if features =~ 'debug_kernel' { '--cfg debug_kernel ' } else { '' } }}{{ if features =~ 'qemu' { '--cfg qemu ' } else { '' } }}{{ extra_rustflags }}{{ stacktrace_rustflags }}' -- \
     cargo clippy {{ target_json }} \
       {{ if cargo_features != '' { '--features=' + cargo_features } else { '' } }} \
       {{ rust_std }} \
@@ -1351,7 +1359,7 @@ _cross-clippy board=boards features='' cargo_features=trim_start_match(trim_end_
       -- --deny warnings --allow deprecated
 
 # The images the workspace clippy's build scripts embed (the kernel, the components, log-test's, panel-test's, display-test's, every-test's, placement-test's and midi-test's programs, Wood)
-_clippy-artifacts: (build boards 'qemu') (_build-components boards 'qemu') (_build-log-probe boards 'qemu') (_build-panel-probe boards 'qemu') (_build-display-probe boards 'qemu') (_build-every-programs boards 'qemu') (_build-placement-programs boards 'qemu') (_build-layout-programs boards 'qemu') (_build-midi-player boards 'qemu') (_build-wood boards 'qemu')
+_clippy-artifacts: (build boards 'qemu,test_image') (_build-components boards 'qemu' 'qemu,test_image') (_build-log-probe boards 'qemu' 'qemu,test_image') (_build-panel-probe boards 'qemu' 'qemu,test_image') (_build-display-probe boards 'qemu' 'qemu,test_image') (_build-every-programs boards 'qemu' 'qemu,test_image') (_build-placement-programs boards 'qemu' 'qemu,test_image') (_build-layout-programs boards 'qemu' 'qemu,test_image') (_build-midi-player boards 'qemu' 'qemu,test_image') (_build-wood boards 'qemu' 'qemu,test_image')
 
 # Run embedded clippy checks (all feature combos) and the host-test linting
 [group("lint")]
@@ -1410,9 +1418,10 @@ _clippy-coc: (_host-clippy 'vesper-chainboot-protocol' 'chainboot_protocol')
     cargo clippy -p fp-scan --all-targets -- --deny warnings --allow deprecated
 
 # Cross-clippy only the USB stack crates (controller, core, host library, HID) for a board with a feature set
+# (`--cfg test_image` for input-trace, a test program)
 _cross-clippy-usb board=boards features='': _alruna
     VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ board }}' --profile lint \
-      --rustflags '{{ if features =~ 'qemu' { '--cfg qemu' } else { '' } }}' -- \
+      --rustflags '--cfg test_image {{ if features =~ 'qemu' { '--cfg qemu' } else { '' } }}' -- \
     cargo clippy {{ target_json }} \
       {{ rust_std }} \
       -p usb-hcd-dwc2 -p usb-hcd-xhci -p usb-core -p vesper-usb-host -p vesper-usb-protocol -p usb-hid -p input-trace \
@@ -1446,9 +1455,10 @@ _cross-clippy-wood board=boards features='': _alruna
 _clippy-wood: (_cross-clippy-wood boards '') (_cross-clippy-wood boards 'qemu')
 
 # Cross-clippy only the audio crates (the clock manager, DMA and PWM audio components, their interface crates and the audio test client) for a board with a feature set
+# (`--cfg test_image` for the test client)
 _cross-clippy-audio board=boards features='': _alruna
     VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ board }}' --profile lint \
-      --rustflags '{{ if features =~ 'qemu' { '--cfg qemu' } else { '' } }}' -- \
+      --rustflags '--cfg test_image {{ if features =~ 'qemu' { '--cfg qemu' } else { '' } }}' -- \
     cargo clippy {{ target_json }} \
       {{ rust_std }} \
       -p cprman-bcm2835 -p clock -p clock-client -p dma-bcm2835 -p dma -p dma-client -p audio-pwm-bcm2835 -p audio -p audio-client -p audio-test-client \
@@ -1459,10 +1469,10 @@ _clippy-audio: (_cross-clippy-audio boards '') (_cross-clippy-audio boards 'qemu
 
 # Lint Wood's music synthesiser: the library, the MIDI synthesiser component and midi-test's player (with and without `qemu`) for the target, the library and the component with `fp-mode` for the hard-float target, their host tests (also with `fp-mode`), the bank-trimming tool (sf2-trim) and Wood's song export (wad-music)
 _clippy-vesper-synth: _alruna (_host-clippy 'vesper-synth' 'synth') (_host-clippy 'midi-synth' 'session') (_host-clippy 'vesper-synth' 'synth' 'host-tests,fp-mode') (_host-clippy 'midi-synth' 'session' 'host-tests,fp-mode') (_host-clippy 'midi-player' 'song')
-    {{ alruna }} run --boards '{{ boards }}' --profile lint -- \
+    {{ alruna }} run --boards '{{ boards }}' --profile lint --rustflags '--cfg test_image' -- \
     cargo clippy {{ target_json }} {{ rust_std }} -p vesper-synth -p midi-synth -p midi-synth-server -p midi-synth-client -p midi-player \
       -- --deny warnings --allow deprecated
-    {{ alruna }} run --boards '{{ boards }}' --profile lint --rustflags '--cfg qemu' -- \
+    {{ alruna }} run --boards '{{ boards }}' --profile lint --rustflags '--cfg qemu --cfg test_image' -- \
     cargo clippy {{ target_json }} {{ rust_std }} -p midi-synth -p midi-player \
       -- --deny warnings --allow deprecated
     VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ boards }}' --profile lint --rustflags '--cfg qemu' -- \
@@ -1553,7 +1563,7 @@ fmt:
 
 # Audit the integer-only FP/SIMD policy: no linked image that runs under it may contain an
 # FP/SIMD instruction or register access (fp-trap-test and fp-probe execute one on purpose)
-_audit-fp-simd: (build boards) (build boards 'qemu') (_build-test-kernel 'capability-test') (_build-test-kernel 'memory-test') (_build-test-kernel 'sync-test') (_build-test-kernel 'ppc-test') (_build-preempt-test boards) (_build-dispatch-test boards) (_build-irq-test boards) (_build-driver-test boards) (_build-mailbox-test boards) (_build-uart-test boards) (_build-fault-test boards) (_build-endpoint-test boards 'qemu') (_build-fp-trap-test boards) (_build-fp-test boards) (_build-fp-bench boards)
+_audit-fp-simd: (build boards) (build boards 'qemu') (_build-test-kernel 'capability-test') (_build-test-kernel 'memory-test') (_build-test-kernel 'sync-test') (_build-test-kernel 'ppc-test') (_build-preempt-test boards) (_build-dispatch-test boards) (_build-irq-test boards) (_build-driver-test boards) (_build-mailbox-test boards) (_build-uart-test boards) (_build-fault-test boards) (_build-endpoint-test boards 'qemu,test_image') (_build-fp-trap-test boards) (_build-fp-test boards) (_build-fp-bench boards)
     #!/usr/bin/env bash
     set -euo pipefail
     # Release kernels run without the FP entry guard, so this audit is their only check

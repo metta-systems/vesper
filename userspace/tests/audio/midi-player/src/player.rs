@@ -7,7 +7,7 @@ use {
         Bindings as AudioBindings, Client as AudioClient, Error as AudioError,
         Exception as AudioException,
     },
-    driver_protocol::report_key,
+    driver_protocol::report,
     libaudio_channel::{CHANNEL_SLOTS as AUDIO_SLOTS, FRAME_BYTES, channel_at as audio_channel_at},
     libdevice_driver::{DriverInit, driver_init},
     libio_channel::{Consumer, IoRec, NoEvent, Packet, Producer},
@@ -587,8 +587,7 @@ fn main(init_va: u64) -> ! {
     // Under QEMU: give the log server a moment to write the last lines to
     // the UART, then report to midi-test, which ends the run.
     sleep_ms(init, 200);
-    NotificationKey::from_key(report_key(init.table))
-        .signal(0)
+    report(init, 0)
         .unwrap_or_else(|error| panic!("midi-player: report failed: {:?}", error.code()));
     park(init)
 }

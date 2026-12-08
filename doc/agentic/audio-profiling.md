@@ -108,7 +108,7 @@ just _build-midi-test && just _build-wood-test   # PATH=/tmp/wood-bin:$PATH if r
 qemu-system-aarch64 -M raspi3b -display none -monitor none \
   -chardev stdio,mux=on,id=char0,signal=off -serial file:target/profile-midi-serial.log \
   -semihosting-config enable=on,userspace=on,chardev=char0 -dtb targets/audio-test.dtb \
-  -kernel target/images/midi-test-rpi3-qemu+debug_kernel.bin \
+  -kernel target/images/midi-test-rpi3-qemu+debug_kernel+test_image.bin \
   -plugin /tmp/profile-plugin/libhotpc.so,outfile=/tmp/profile-plugin/midi-hot.txt \
   < /dev/null > target/profile-midi.log
 # wood-test: the same with -device usb-hub,port=1 -device usb-kbd,port=1.1, the wood-test

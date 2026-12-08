@@ -27,7 +27,7 @@ mod components {
 }
 
 use {
-    driver_protocol::{LEND_TABLE_SLOT, PLAIN_TABLE_SLOT, REPORT_SLOT},
+    driver_protocol::{LEND_TABLE_SLOT, PLAIN_TABLE_SLOT},
     kickstart::{
         image::{BUILDER_ARCHIVE_GUARD, BootObjects},
         kickstart_init_el2,
@@ -218,16 +218,7 @@ pub fn run() -> ! {
             assert_ne!(imports[7].invocation, imports[8].invocation);
             client_area = area_of_mailbox_imports;
             // The report key, in the client's table only.
-            // SAFETY: the driver's retained table; no invocation overlaps.
-            unsafe { &mut *KeyTable::at_carve(loaded.component.table_addr) }
-                .insert(
-                    KeySlot(REPORT_SLOT),
-                    KeyEntry::new_carved(report_id, Rights(Rights::SEND), 1),
-                    loaded.component.guard,
-                )
-                .unwrap_or_else(|failure| {
-                    panic!("report grant failed: {:?}", failure.error.code())
-                });
+            loaded.grant_report(report_id, 1);
             // Keys to the client's own table, for it to lend to fb through
             // `CallWithKey`: one carries `INSTALL | LEND`, the other
             // only `INSTALL`.

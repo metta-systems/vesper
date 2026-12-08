@@ -16,7 +16,7 @@
 //! their own (`cores` in every-test's manifest), so its calls cross cores.
 
 use {
-    driver_protocol::report_key,
+    driver_protocol::report,
     echo::echo_v1::Exception,
     echo_client::echo_v1::{Bindings, Client, Error},
     libdevice_driver::{CoreSet, driver_init, entry_cores},
@@ -77,9 +77,7 @@ fn main(init_va: u64) -> ! {
         second_area.base
     );
 
-    NotificationKey::from_key(report_key(init.table))
-        .signal(0)
-        .unwrap_or_else(|error| panic!("report failed: {:?}", error.code()));
+    report(init, 0).unwrap_or_else(|error| panic!("report failed: {:?}", error.code()));
     let park = NotificationKey::from_key(RawKey::from_wire(init.notification));
     loop {
         let _bits = park.await_bits(NotificationKey::WAIT_INFINITE);

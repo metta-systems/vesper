@@ -390,7 +390,6 @@ dependencies = [
  "cfg-if",
  "clock",
  "dma",
- "driver-protocol",
  "gpio",
  "kickstart",
  "nucleus",
@@ -812,7 +811,6 @@ version = "0.0.1"
 dependencies = [
  "aarch64-cpu",
  "cfg-if",
- "driver-protocol",
  "kickstart",
  "nucleus",
  "vesper-address",
@@ -1181,7 +1179,6 @@ name = "display-test"
 version = "0.0.1"
 dependencies = [
  "cfg-if",
- "driver-protocol",
  "kickstart",
  "nucleus",
  "vesper-boot",
@@ -1537,7 +1534,6 @@ name = "every-test"
 version = "0.0.1"
 dependencies = [
  "cfg-if",
- "driver-protocol",
  "kickstart",
  "nucleus",
  "vesper-boot",
@@ -2474,7 +2470,6 @@ name = "layout-test"
 version = "0.0.1"
 dependencies = [
  "cfg-if",
- "driver-protocol",
  "kickstart",
  "nucleus",
  "vesper-boot",
@@ -2912,7 +2907,6 @@ dependencies = [
  "aarch64-cpu",
  "audio",
  "cfg-if",
- "driver-protocol",
  "kickstart",
  "midi-synth-server",
  "nucleus",
@@ -4294,7 +4288,6 @@ dependencies = [
  "aarch64-cpu",
  "block",
  "cfg-if",
- "driver-protocol",
  "gpio",
  "kickstart",
  "nucleus",
@@ -4359,7 +4352,6 @@ dependencies = [
  "aarch64-cpu",
  "block",
  "cfg-if",
- "driver-protocol",
  "kickstart",
  "nucleus",
  "vesper-address",
@@ -4717,7 +4709,6 @@ name = "spi-test"
 version = "0.0.1"
 dependencies = [
  "cfg-if",
- "driver-protocol",
  "kickstart",
  "nucleus",
  "vesper-boot",
@@ -5314,7 +5305,6 @@ version = "0.0.1"
 dependencies = [
  "aarch64-cpu",
  "cfg-if",
- "driver-protocol",
  "kickstart",
  "nucleus",
  "usb-hcd",
@@ -5423,7 +5413,6 @@ version = "0.0.1"
 dependencies = [
  "aarch64-cpu",
  "cfg-if",
- "driver-protocol",
  "kickstart",
  "nucleus",
  "vesper-address",
@@ -5448,7 +5437,6 @@ version = "0.0.1"
 dependencies = [
  "aarch64-cpu",
  "cfg-if",
- "driver-protocol",
  "kickstart",
  "nucleus",
  "usb-hcd",
@@ -6374,7 +6362,6 @@ name = "window-events-test"
 version = "0.0.1"
 dependencies = [
  "aarch64-cpu",
- "driver-protocol",
  "kickstart",
  "nucleus",
  "vesper-address",
@@ -6759,7 +6746,6 @@ name = "wood-test"
 version = "0.0.1"
 dependencies = [
  "aarch64-cpu",
- "driver-protocol",
  "kickstart",
  "nucleus",
  "vesper-address",

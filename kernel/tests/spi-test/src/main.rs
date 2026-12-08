@@ -21,7 +21,6 @@ mod components {
 }
 
 use {
-    driver_protocol::REPORT_SLOT,
     kickstart::{
         device_tree::enabled_nodes,
         image::{BUILDER_ARCHIVE_GUARD, BootObjects},
@@ -29,9 +28,8 @@ use {
     },
     // `libkicktest` supplies the panic handler.
     libkicktest as _,
-    libobject::{KeySlot, NotificationKey, Rights},
+    libobject::NotificationKey,
     libqemu::semihosting as semi,
-    nucleus::{api::key_entry::KeyEntry, objects::KeyTable},
 };
 
 libboot::entry!(boot_main);
@@ -88,16 +86,7 @@ pub fn run() -> ! {
             );
             assert_eq!(init.imports().len(), 1, "write of spi_v1");
             assert!(init.device_tree().is_some(), "a device tree copy");
-            // SAFETY: the driver's retained table; no invocation overlaps.
-            unsafe { &mut *KeyTable::at_carve(loaded.component.table_addr) }
-                .insert(
-                    KeySlot(REPORT_SLOT),
-                    KeyEntry::new_carved(report_id, Rights(Rights::SEND), 1),
-                    loaded.component.guard,
-                )
-                .unwrap_or_else(|failure| {
-                    panic!("report grant failed: {:?}", failure.error.code())
-                });
+            loaded.grant_report(report_id, 1);
         }
         semi::println!(
             "spi-test: {name} on {}: {} pages, {} imports",

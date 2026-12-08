@@ -21,7 +21,7 @@
 use {
     display::display_v1::{Exception, Format, Rotation},
     display_client::display_v1::{Bindings, Client, Error},
-    driver_protocol::report_key,
+    driver_protocol::report,
     libdevice_driver::driver_init,
     liblog_client::log_println,
     libobject::{NotificationKey, RawKey},
@@ -119,9 +119,7 @@ fn main(init_va: u64) -> ! {
     assert_eq!(unchanged, generation, "nothing changed");
     log_println!("display-probe: ✅ rotations, flush and set_mode as expected");
 
-    NotificationKey::from_key(report_key(init.table))
-        .signal(0)
-        .unwrap_or_else(|error| panic!("report failed: {:?}", error.code()));
+    report(init, 0).unwrap_or_else(|error| panic!("report failed: {:?}", error.code()));
     let park = NotificationKey::from_key(RawKey::from_wire(init.notification));
     loop {
         let _bits = park.await_bits(NotificationKey::WAIT_INFINITE);

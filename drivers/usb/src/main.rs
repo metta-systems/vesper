@@ -1083,9 +1083,9 @@ mod component {
                         self.trace,
                         "usb-core: every port of the hub has settled: {behind} devices behind it"
                     );
+                    #[cfg(test_image)]
                     if behind > 0 {
-                        #[cfg(qemu)]
-                        self.report();
+                        let _signalled = libdevice_driver::report(self.init, 0);
                     }
                 }
                 let next = hubs
@@ -1398,15 +1398,6 @@ mod component {
                     Err(failed.address)
                 }
             }
-        }
-
-        /// Signal the boot test's Notification. Only the QEMU boot tests install
-        /// one, so only QEMU builds (`cfg(qemu)`) have this.
-        #[cfg(qemu)]
-        fn report(&self) {
-            let key =
-                libobject::NotificationKey::from_key(libdevice_driver::report_key(self.init.table));
-            let _signalled = key.signal(0);
         }
 
         /// Nothing more to do: sleep for good.

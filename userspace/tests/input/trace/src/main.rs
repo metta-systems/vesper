@@ -9,16 +9,16 @@
 //! a `DeviceAdded` record sent before the program posted a buffer is lost, it
 //! also asks for the descriptor of device ids from 1 on, as `input_v1`
 //! prescribes, and traces each device it finds. When it has found a device and
-//! read its state it signals the report key `driver_protocol::REPORT_SLOT`,
-//! when a boot test installed one. In an image with the log server its lines
+//! read its state it signals the report key (`DriverInit::report`), when a
+//! boot test granted one. In an image with the log server its lines
 //! go to the log instead of the serial channel.
 
 use {
-    driver_protocol::report_key,
+    driver_protocol::report,
     input_client::input_v1::{Bindings, Client, Error, Exception},
     libdevice_driver::{DriverInit, INIT_VA, driver_init},
     libio_channel::{IoRec, NoEvent, Packet},
-    libobject::{CapError, EventCountKey, NotificationKey, RawKey},
+    libobject::{CapError, EventCountKey, RawKey},
     libserial_trace::{Trace, trace},
     vesper_input_event::{
         channel::{EventChannel, data_area},
@@ -124,8 +124,7 @@ fn main(_init_va: u64) -> ! {
                         // Only a boot test installs the report key; in a
                         // board's image the signal finds none, and the test
                         // that waits for it fails on its own.
-                        let _signalled =
-                            NotificationKey::from_key(report_key(init.table)).signal(0);
+                        let _signalled = report(init, 0);
                     }
                 }
                 Err(Error::Exception(Exception::NoDevice)) => {}

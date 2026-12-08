@@ -11,12 +11,12 @@
 //! per request, and checks the requests the driver must refuse. Where the
 //! image wires `gpio_v1` (sd-test), it also checks the gpio component refuses
 //! a pin this program does not own. It then
-//! reports on the key the test installed (`driver_protocol::REPORT_SLOT`).
+//! reports on the key the test granted (`DriverInit::report`).
 
 use {
     block_client::block_v1::{Bindings, Client},
     core::{ptr, slice},
-    driver_protocol::report_key,
+    driver_protocol::report,
     gpio_client::gpio_v1,
     libblock_channel::{BLOCK_BYTES, BlockChannel, HEADER_BYTES, Header, Op, Status, request},
     libdevice_driver::{driver_init, driver_threads},
@@ -369,9 +369,7 @@ fn main(init_va: u64) -> ! {
         );
     }
 
-    NotificationKey::from_key(report_key(init.table))
-        .signal(0)
-        .unwrap_or_else(|error| panic!("report failed: {:?}", error.code()));
+    report(init, 0).unwrap_or_else(|error| panic!("report failed: {:?}", error.code()));
     let park = NotificationKey::from_key(RawKey::from_wire(init.notification));
     loop {
         let _bits = park.await_bits(NotificationKey::WAIT_INFINITE);

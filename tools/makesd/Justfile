@@ -40,5 +40,5 @@ pull-firmware:
     done
 
 # Put a boot image on the card as kernel8.img, the kernel config.txt names
-pull-bootable image=('wood-test-' + boards + '.bin'):
+pull-bootable image=('wood-test-' + boards + '-test_image.bin'):
     cp "../../target/images/{{ image }}" boot/kernel8.img

@@ -14,8 +14,8 @@
 //! program ends the run: status 0 when every expected event arrived, 1
 //! otherwise.
 //!
-//! As in compositor-test, the boot Thread installs the report Notification key
-//! at `REPORT_SLOT` of the compositor's table and the compositor signals it
+//! As in compositor-test, the boot Thread grants the compositor the report
+//! Notification key (`grant_report`) and the compositor signals it
 //! once it has read a device. Then the boot Thread waits for good. A failed
 //! check panics in a component and ends the run under QEMU.
 
@@ -25,16 +25,14 @@ mod components {
 }
 
 use {
-    driver_protocol::REPORT_SLOT,
     kickstart::{
         image::{BUILDER_ARCHIVE_GUARD, BootObjects},
         kickstart_init_el2,
     },
     // `libkicktest` supplies the panic handler.
     libkicktest as _,
-    libobject::{KeySlot, NotificationKey, Rights},
+    libobject::NotificationKey,
     libqemu::semihosting as semi,
-    nucleus::{api::key_entry::KeyEntry, objects::KeyTable},
 };
 
 libboot::entry!(boot_main);
@@ -65,16 +63,7 @@ pub fn run() -> ! {
             // channel; the report key goes in the compositor's table only.
             assert_eq!(init.areas().len(), 1, "window-events is its client");
             assert_ne!(init.areas()[0].channel_event, 0, "an event channel");
-            // SAFETY: the driver's retained table; no invocation overlaps.
-            unsafe { &mut *KeyTable::at_carve(loaded.component.table_addr) }
-                .insert(
-                    KeySlot(REPORT_SLOT),
-                    KeyEntry::new_carved(report_id, Rights(Rights::SEND), 1),
-                    loaded.component.guard,
-                )
-                .unwrap_or_else(|failure| {
-                    panic!("report grant failed: {:?}", failure.error.code())
-                });
+            loaded.grant_report(report_id, 1);
         } else if name == "window_events" {
             // window-events: four functions of compositor_v1 and its
             // event channel.

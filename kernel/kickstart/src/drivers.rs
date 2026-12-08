@@ -164,10 +164,13 @@ const STACK_PAGES: u32 = 8;
 /// for a log line and its semihosting copy under QEMU.
 const FAULT_STACK_PAGES: u32 = 4;
 
-/// First slot of a driver's table Kickstart fills: below it are the well-known
-/// slots (up to the debug console at 5), the boot table's grants (6–10, empty
-/// in a component's table) and a test kernel's report slot (11).
-const FIRST_DRIVER_SLOT: u32 = libdevice_driver::REPORT_SLOT + 1;
+/// First slot of a driver's table Kickstart fills: the one after the
+/// well-known slots, which end at the debug console in a `debug_kernel` build
+/// and at the fault handler otherwise.
+#[cfg(debug_kernel)]
+const FIRST_DRIVER_SLOT: u32 = KeySlot::DEBUG_CONSOLE.0 + 1;
+#[cfg(not(debug_kernel))]
+const FIRST_DRIVER_SLOT: u32 = KeySlot::FAULT_HANDLER.0 + 1;
 
 /// Guard of the first driver instance's table; later instances count up.
 const FIRST_DRIVER_GUARD: u32 = 0x0D_0000;
@@ -225,6 +228,34 @@ pub struct LoadedDriver<'a> {
     pub init: &'a DriverInit,
     /// First slot of the driver's table nothing occupies
     pub first_free_slot: u32,
+    /// Physical address of the driver's init page
+    #[cfg(test_image)]
+    pub init_page: u64,
+}
+
+#[cfg(test_image)]
+impl LoadedDriver<'_> {
+    /// Grant the driver a `SEND` key to the test's report Notification
+    /// `notification`, badged `badge`, at the first free slot of its table, and
+    /// record it in its init page (`DriverInit::report`), which the driver
+    /// signals (`libdevice_driver::report`).
+    pub fn grant_report(&self, notification: CarvedId, badge: u64) {
+        update_init(self.init_page, |init: &mut DriverInit| {
+            let slot = u32::try_from(init.first_free_slot).expect("a slot fits in u32");
+            // SAFETY: the driver's retained table; its Threads have not started.
+            unsafe { &mut *KeyTable::at_carve(self.component.table_addr) }
+                .insert(
+                    KeySlot(slot),
+                    KeyEntry::new_carved(notification, Rights(Rights::SEND), badge),
+                    self.component.guard,
+                )
+                .unwrap_or_else(|failure| {
+                    panic!("report grant failed: {:?}", failure.error.code())
+                });
+            init.report = libdevice_driver::local_key(init.table, slot).to_wire();
+            init.first_free_slot += 1;
+        });
+    }
 }
 
 /// One planned instance: a driver and the node it serves.
@@ -2460,6 +2491,8 @@ pub fn load_drivers(
             thread: loaded.thread,
             init: &init,
             first_free_slot,
+            #[cfg(test_image)]
+            init_page: loaded.init_page,
         });
         // Each Thread as it declares, or its manifest entry says: the first
         // with `entry_priority!` and `entry_cores!`, the further ones with

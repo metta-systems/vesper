@@ -422,8 +422,8 @@ No kernel change was needed (option a/b of the request: an existing userspace pa
   kept in every image that links the crate). Kickstart (`kernel/kickstart/src/drivers.rs`)
   creates an Invocation of it at the component's `FAULT_HANDLER` slot, on a one-stack
   pool of 16 KiB in the component's stack region, for every component whose image has
-  the export. Driver tables fill from slot 12 (`FIRST_DRIVER_SLOT`), past the
-  well-known slots, Kickstart's boot grants and the report slot.
+  the export. Driver tables fill from `FIRST_DRIVER_SLOT`, right after the
+  well-known slots: 5, or 6 in a `debug_kernel` build.
 - The handler runs on the faulting Thread, on that stack (so a Thread that overflowed
   its stack still has one), logs the line and returns `FaultAction::Terminate`: the
   Thread is parked as `Faulted`, as an unhandled fault was.

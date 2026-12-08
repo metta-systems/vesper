@@ -19,16 +19,14 @@ mod components {
 }
 
 use {
-    driver_protocol::REPORT_SLOT,
     kickstart::{
         image::{BUILDER_ARCHIVE_GUARD, BootObjects},
         kickstart_init_el2,
     },
     // `libkicktest` supplies the panic handler.
     libkicktest as _,
-    libobject::{KeySlot, NotificationKey, Rights},
+    libobject::NotificationKey,
     libqemu::semihosting as semi,
-    nucleus::{api::key_entry::KeyEntry, objects::KeyTable},
 };
 
 libboot::entry!(boot_main);
@@ -64,16 +62,7 @@ pub fn run() -> ! {
             // flush screen's, which a scanout output leaves unused.
             assert_eq!(init.areas().len(), 1, "the probe's display_v1 area");
         } else if name == "probe" {
-            // SAFETY: the program's retained table; no invocation overlaps.
-            unsafe { &mut *KeyTable::at_carve(loaded.component.table_addr) }
-                .insert(
-                    KeySlot(REPORT_SLOT),
-                    KeyEntry::new_carved(report_id, Rights(Rights::SEND), 1),
-                    loaded.component.guard,
-                )
-                .unwrap_or_else(|failure| {
-                    panic!("report grant failed: {:?}", failure.error.code())
-                });
+            loaded.grant_report(report_id, 1);
         }
         semi::println!(
             "display-test: {name} on {}: {} pages, {} imports",

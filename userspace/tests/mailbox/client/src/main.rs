@@ -6,12 +6,11 @@
 //! mailbox-test's client, loaded for the vcsm node. It calls the
 //! mailbox component through the `mailbox_v1` import Kickstart wired along
 //! `firmware` and `mboxes`, checks the firmware's answers, and reports on the key
-//! mailbox-test installed (`driver_protocol::REPORT_SLOT`).
+//! mailbox-test granted (`DriverInit::report`).
 
 use {
     driver_protocol::{
         COPY_SLOT, FRAME_TABLE_BITS, FRAME_TABLE_GUARD, FRAME_TABLE_SLOT, plain_table_key,
-        report_key,
     },
     fb_client::fb_v1::{
         Bindings as FbBindings, Client as FbClient, Error as FbError, Exception as FbException,
@@ -414,8 +413,7 @@ fn main(init_va: u64) -> ! {
     check_power(init);
     check_fb(init, &mailbox);
     report(revision, serial, uart_hz, uart_on);
-    NotificationKey::from_key(report_key(init.table))
-        .signal(0)
+    driver_protocol::report(init, 0)
         .unwrap_or_else(|error| panic!("report failed: {:?}", error.code()));
     let park = NotificationKey::from_key(RawKey::from_wire(init.notification));
     loop {

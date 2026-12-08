@@ -19,19 +19,18 @@ mod components {
 }
 
 use {
-    driver_protocol::REPORT_SLOT,
     kickstart::{
         image::{BUILDER_ARCHIVE_GUARD, BootObjects},
         kickstart_init_el2,
     },
     // `libkicktest` supplies the panic handler.
     libkicktest as _,
-    libobject::{KeySlot, NotificationKey, Rights},
+    libobject::NotificationKey,
     libqemu::semihosting as semi,
     nucleus::{
         api::key_entry::KeyEntry,
         core_record,
-        objects::{KeyTable, Scheduler, Thread, Time, carved::Carved},
+        objects::{Scheduler, Thread, Time, carved::Carved},
     },
 };
 
@@ -118,16 +117,7 @@ pub fn run() -> ! {
             assert_ne!(first.invocation, second.invocation, "two exporters");
             assert_ne!(first.area_base, second.area_base, "an area for each pair");
             assert_eq!((first.area_len, second.area_len), (4096, 4096));
-            // SAFETY: the program's retained table; no invocation overlaps.
-            unsafe { &mut *KeyTable::at_carve(loaded.component.table_addr) }
-                .insert(
-                    KeySlot(REPORT_SLOT),
-                    KeyEntry::new_carved(report_id, Rights(Rights::SEND), 1),
-                    loaded.component.guard,
-                )
-                .unwrap_or_else(|failure| {
-                    panic!("report grant failed: {:?}", failure.error.code())
-                });
+            loaded.grant_report(report_id, 1);
         } else if name == "echo_a" || name == "echo_b" {
             assert_eq!(init.areas().len(), 1, "{name} serves the client");
         } else if name == "echo_c" {

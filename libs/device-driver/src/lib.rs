@@ -930,6 +930,11 @@ pub struct DriverInit {
     /// `debug_kernel` build
     #[cfg(debug_kernel)]
     pub debug_console: u64,
+    /// A Notification key (`SEND`) a test kernel grants, which the component
+    /// signals ([`report`]) at the milestone the test waits for; zero when the
+    /// test grants none. Only in a `test_image` build
+    #[cfg(test_image)]
+    pub report: u64,
     pub region_count: u64,
     pub page_count: u64,
     pub interrupt_count: u64,
@@ -1040,6 +1045,8 @@ impl DriverInit {
         event_count: 0,
         #[cfg(debug_kernel)]
         debug_console: 0,
+        #[cfg(test_image)]
+        report: 0,
         region_count: 0,
         page_count: 0,
         interrupt_count: 0,
@@ -1316,15 +1323,14 @@ pub fn local_key(table: u64, slot: u32) -> RawKey {
     RawKey::new(KeySlot(guard_bits | slot), 1)
 }
 
-/// Slot of a component's table where a test kernel installs a Notification key,
-/// which the component signals to report; test images only, production images
-/// leave it empty. It follows Kickstart's boot-table grants (6–10); Kickstart's
-/// own keys in every table start after it.
-pub const REPORT_SLOT: u32 = 11;
-
-/// The report key, in the table the component's own table key `table` names.
-pub fn report_key(table: u64) -> RawKey {
-    local_key(table, REPORT_SLOT)
+/// Signal `bits` on the report Notification a test kernel granted
+/// (`init.report`), if it granted one. Only in a `test_image` build.
+#[cfg(test_image)]
+pub fn report(init: &DriverInit, bits: u64) -> Result<(), libobject::CapError> {
+    if init.report == 0 {
+        return Ok(());
+    }
+    libobject::NotificationKey::from_key(RawKey::from_wire(init.report)).signal(bits)
 }
 
 /// The sizes (`size_bits`) of the aligned chunks that carve a Untyped's

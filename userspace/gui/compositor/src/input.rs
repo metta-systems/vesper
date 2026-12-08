@@ -16,10 +16,9 @@ use {
     crate::shared::{self, wake},
     input_client::input_v1::{Client, Error, Exception},
     libcompositor_core::{events::Outbox, router::Output},
-    libdevice_driver::{DriverInit, report_key},
     libio_channel::{IoRec, NoEvent, Packet},
     libmeddle_runtime::DataArea,
-    libobject::{CapError, EventCountKey, NotificationKey, RawKey},
+    libobject::{CapError, EventCountKey, RawKey},
     libserial_trace::{Trace, trace},
     vesper_input_event::{
         channel::{EventChannel, data_area},
@@ -115,7 +114,11 @@ fn resync(input: &Input<'_>, subject: u32, out: &mut Output) {
 /// has none. Its frame is its own, apart from `main`'s set-up: the router
 /// under it needs the stack.
 #[inline(never)]
-pub fn run(init: &DriverInit, trace: &mut Trace, client: &Client) {
+pub fn run(
+    #[cfg(test_image)] init: &libdevice_driver::DriverInit,
+    trace: &mut Trace,
+    client: &Client,
+) {
     let Some(area) = client.data_area() else {
         trace!(trace, "compositor: no input producer");
         return;
@@ -149,6 +152,7 @@ pub fn run(init: &DriverInit, trace: &mut Trace, client: &Client) {
     };
     let mut out = Output::new();
     let mut losses = Losses::default();
+    #[cfg(test_image)]
     let mut reported = false;
     let mut seen = 0;
     let mut quiet_looks = 0_u32;
@@ -173,11 +177,10 @@ pub fn run(init: &DriverInit, trace: &mut Trace, client: &Client) {
             feed(&Event::new(0, subject, Kind::DeviceAdded, 0, 0), &mut out);
             feed(&Event::sync(0, subject), &mut out);
             resync(&input, subject, &mut out);
+            #[cfg(test_image)]
             if !reported {
                 reported = true;
-                // A test kernel puts a Notification at the report slot; the
-                // production image has none, and there is nobody to tell.
-                let _reported = NotificationKey::from_key(report_key(init.table)).signal(0);
+                let _reported = libdevice_driver::report(init, 0);
             }
         }
 

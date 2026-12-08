@@ -26,7 +26,6 @@ audio = { workspace = true }
 cfg-if = { workspace = true }
 clock = { workspace = true }
 dma = { workspace = true }
-driver-protocol = { workspace = true }
 gpio = { workspace = true }
 kickstart = { workspace = true }
 libaddress = { workspace = true }

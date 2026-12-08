@@ -90,6 +90,12 @@ port exists). Work on the physical split starts after the boundaries hold inside
    - It enables creating the `DebugConsole` capability and handing it to components, for
      detailed traces while debugging. A production build holds none of it, neither in the
      kernel nor in any component.
+13. **Test images are a build variant of their own (`test_image`).**
+   - It is a cfg (`--cfg test_image`) set for every test kernel's whole build, QEMU and hardware
+     alike, and not a cargo feature.
+   - It enables the report key a test kernel grants a component (`DriverInit::report`) and the
+     code that signals it. A production build holds none of it, and its components' keys start
+     right after the well-known slots.
 
 ## Three layers of a running system
 
@@ -206,6 +212,7 @@ untrusted input.
 | `target-cpu` per board set | stays: set by whoever starts the build, from the BSP's baseline; recorded in the ELF, checked at assembly ([Build configuration](#build-configuration)) |
 | `qemu` (semihosting output, `brcm,bcm2835-sdhci` matching) | stays a variant of the whole build (decision 11; done: `--cfg qemu`, no longer a cargo feature); operational output moves to `log_v1` |
 | `debug_kernel` cfg and features | a variant of the whole build, `--cfg debug_kernel` only (decision 12); `DebugConsole` absent from production builds, components included |
+| `test_image` cfg | a variant of the whole build of every test kernel, `--cfg test_image` (decision 13); the report key absent from production builds |
 | soft or hard float | a property of the component, in its own metadata (done: `[package.metadata.vesper] hard-float`) |
 | `fp-mode` and similar | a second package |
 

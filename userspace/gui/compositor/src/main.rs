@@ -65,7 +65,12 @@ fn main(_init_va: u64) -> ! {
     set_up(init, &mut trace);
 
     let client = InputClient::new(InputBindings::from_imports(init.imports()));
-    input::run(init, &mut trace, &client);
+    input::run(
+        #[cfg(test_image)]
+        init,
+        &mut trace,
+        &client,
+    );
     // No input: the compositor still serves its clients.
     loop {
         let _parked = shared::wake_key().await_ge(u64::MAX, EventCountKey::WAIT_INFINITE);

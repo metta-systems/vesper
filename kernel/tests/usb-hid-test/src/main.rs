@@ -13,8 +13,8 @@
 //! client of `usb-hid`'s `input_v1`: it asks for the device descriptor and the
 //! state, and traces every event on the PL011's serial channel.
 //!
-//! The boot Thread installs the report Notification key at `REPORT_SLOT` of
-//! `input-trace`'s table. `input-trace` signals it once it has read the
+//! The boot Thread grants `input-trace` the report Notification key
+//! (`grant_report`). `input-trace` signals it once it has read the
 //! keyboard's descriptor and state through `input_v1`, and then the boot Thread
 //! exits the run successfully. A failed check panics in a component and fails the
 //! run instead.
@@ -28,7 +28,6 @@ mod components {
 }
 
 use {
-    driver_protocol::REPORT_SLOT,
     kickstart::{
         device_tree::enabled_nodes,
         image::{BUILDER_ARCHIVE_GUARD, BootObjects},
@@ -36,9 +35,8 @@ use {
     },
     // `libkicktest` supplies the panic handler.
     libkicktest as _,
-    libobject::{KeySlot, NotificationKey, Rights},
+    libobject::NotificationKey,
     libqemu::semihosting as semi,
-    nucleus::{api::key_entry::KeyEntry, objects::KeyTable},
 };
 
 libboot::entry!(boot_main);
@@ -112,16 +110,7 @@ pub fn run() -> ! {
             assert_ne!(init.serial.transmit_submitted, 0, "a serial channel");
             assert_eq!(imports.len(), 4, "descriptor, snapshot and two traces");
             assert_ne!(imports[0].channel_event, 0);
-            // SAFETY: the driver's retained table; no invocation overlaps.
-            unsafe { &mut *KeyTable::at_carve(loaded.component.table_addr) }
-                .insert(
-                    KeySlot(REPORT_SLOT),
-                    KeyEntry::new_carved(report_id, Rights(Rights::SEND), 1),
-                    loaded.component.guard,
-                )
-                .unwrap_or_else(|failure| {
-                    panic!("report grant failed: {:?}", failure.error.code())
-                });
+            loaded.grant_report(report_id, 1);
         }
         assert_ne!(
             init.return_key, 0,

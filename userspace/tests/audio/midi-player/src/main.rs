@@ -17,8 +17,8 @@
 //! synthesiser's peak voice count, and the song position.
 //!
 //! On the board it plays for good. Under QEMU it plays a bounded number of
-//! periods, closes, and signals the report key midi-test installs
-//! (`driver_protocol::REPORT_SLOT`), which ends the run.
+//! periods, closes, and signals the report key midi-test grants
+//! (`DriverInit::report`), which ends the run.
 
 #[cfg(target_os = "vesper")]
 extern crate alloc;

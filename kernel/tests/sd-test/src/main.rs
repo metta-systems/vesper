@@ -14,8 +14,8 @@
 //! attaches, writes a block and reads it back, and checks the requests the
 //! driver must refuse.
 //!
-//! The boot Thread installs the report Notification key at `REPORT_SLOT` of
-//! the client's table, as mailbox-test does. The client signals it once the
+//! The boot Thread grants the client the report Notification key
+//! (`grant_report`), as mailbox-test does. The client signals it once the
 //! checks pass, and then the boot Thread exits the run successfully. A failed
 //! check panics in the client and fails the run instead.
 //!
@@ -29,7 +29,6 @@ mod components {
 
 use {
     block::block_v1::{CHANNEL_PAGES, TYPE_CODE as BLOCK_V1},
-    driver_protocol::REPORT_SLOT,
     gpio::gpio_v1::TYPE_CODE as GPIO_V1,
     kickstart::{
         device_tree::enabled_nodes,
@@ -39,9 +38,8 @@ use {
     libdevice_driver::{DATA_WINDOW_VA, NO_PULL},
     // `libkicktest` supplies the panic handler.
     libkicktest as _,
-    libobject::{KeySlot, NotificationKey, Rights},
+    libobject::NotificationKey,
     libqemu::semihosting as semi,
-    nucleus::{api::key_entry::KeyEntry, objects::KeyTable},
 };
 
 libboot::entry!(boot_main);
@@ -141,16 +139,7 @@ pub fn run() -> ! {
             );
             client_channel = imports[0].channel_base;
             // The report key, in the client's table only.
-            // SAFETY: the driver's retained table; no invocation overlaps.
-            unsafe { &mut *KeyTable::at_carve(loaded.component.table_addr) }
-                .insert(
-                    KeySlot(REPORT_SLOT),
-                    KeyEntry::new_carved(report_id, Rights(Rights::SEND), 1),
-                    loaded.component.guard,
-                )
-                .unwrap_or_else(|failure| {
-                    panic!("report grant failed: {:?}", failure.error.code())
-                });
+            loaded.grant_report(report_id, 1);
         }
         assert_ne!(
             init.return_key, 0,

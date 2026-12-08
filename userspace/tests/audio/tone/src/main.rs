@@ -20,11 +20,11 @@
 //! underruns, and closes; then it queues four more and closes at once, which
 //! plays them out: they come back whole, with no underrun. It also checks the
 //! refusals of `open` and `close`, then reports on the key audio-test
-//! installed (`driver_protocol::REPORT_SLOT`).
+//! granted (`DriverInit::report`).
 
 use {
     audio_client::audio_v1::{Bindings, Client},
-    driver_protocol::report_key,
+    driver_protocol::report,
     libaudio_channel::{AudioChannel, CHANNEL_SLOTS, FRAME_BYTES, channel_at, encode_frame},
     libdevice_driver::{DriverInit, driver_init},
     libio_channel::{Consumer, IoRec, NoEvent, Packet, Producer},
@@ -140,9 +140,7 @@ fn main(init_va: u64) -> ! {
     #[cfg(not(qemu))]
     tone::run(init, &mut output);
 
-    NotificationKey::from_key(report_key(init.table))
-        .signal(0)
-        .unwrap_or_else(|error| panic!("audio-test: report failed: {:?}", error.code()));
+    report(init, 0).unwrap_or_else(|error| panic!("audio-test: report failed: {:?}", error.code()));
     let park = NotificationKey::from_key(RawKey::from_wire(init.notification));
     loop {
         let _bits = park.await_bits(NotificationKey::WAIT_INFINITE);

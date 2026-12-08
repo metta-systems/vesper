@@ -4,13 +4,14 @@
 //!
 //! Kickstart loads one `driver-probe` instance per enabled node that names
 //! one of its compatible strings. Before each instance starts, driver-test
-//! installs a report Notification key at [`REPORT_SLOT`] of its table, badged
-//! with a bit for that instance; the probe signals it once every check
+//! grants it a report Notification key (`DriverInit::report`), badged with a
+//! bit for that instance; the probe signals it ([`report`]) once every check
 //! passed.
 
 use {libdevice_driver::local_key, libobject::RawKey};
 
-pub use libdevice_driver::{REPORT_SLOT, report_key};
+#[cfg(test_image)]
+pub use libdevice_driver::report;
 
 /// The probe's compatible strings, by index (`DriverInit::compatible_index`).
 pub const PL011: u64 = 0;

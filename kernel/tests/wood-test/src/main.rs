@@ -28,8 +28,8 @@
 //! `dtoverlay=pwm-2chan,pin=40,func=4,pin2=41,func2=4` in `config.txt`.
 //! Without the node Wood runs silent.
 //!
-//! As in compositor-test, the boot Thread installs the report Notification key
-//! at `REPORT_SLOT` of the compositor's table and the compositor signals it once
+//! As in compositor-test, the boot Thread grants the compositor the report
+//! Notification key (`grant_report`) and the compositor signals it once
 //! it has read the keyboard. Then the boot Thread waits for good: the image
 //! keeps running until `just _test-wood` saves a screendump and stops QEMU. A
 //! failed check panics in a component and ends the run under QEMU.
@@ -42,7 +42,6 @@ mod components {
 }
 
 use {
-    driver_protocol::REPORT_SLOT,
     kickstart::{
         device_tree::enabled_nodes,
         image::{BUILDER_ARCHIVE_GUARD, BootObjects},
@@ -50,9 +49,8 @@ use {
     },
     // `libkicktest` supplies the panic handler.
     libkicktest as _,
-    libobject::{KeySlot, NotificationKey, Rights},
+    libobject::NotificationKey,
     libqemu::semihosting as semi,
-    nucleus::{api::key_entry::KeyEntry, objects::KeyTable},
 };
 
 libboot::entry!(boot_main);
@@ -90,16 +88,7 @@ pub fn run() -> ! {
     let started = image.start_drivers(components::archive().drivers(), |loaded, _builder| {
         let name = loaded.driver.name();
         if name == "compositor" {
-            // SAFETY: the driver's retained table; no invocation overlaps.
-            unsafe { &mut *KeyTable::at_carve(loaded.component.table_addr) }
-                .insert(
-                    KeySlot(REPORT_SLOT),
-                    KeyEntry::new_carved(report_id, Rights(Rights::SEND), 1),
-                    loaded.component.guard,
-                )
-                .unwrap_or_else(|failure| {
-                    panic!("report grant failed: {:?}", failure.error.code())
-                });
+            loaded.grant_report(report_id, 1);
         }
         semi::println!(
             "wood-test: {name} on {}: {} pages, {} interrupts, {} imports",

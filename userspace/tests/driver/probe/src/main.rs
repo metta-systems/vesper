@@ -28,7 +28,7 @@ use {
     },
     driver_echo::echo_v1::{EchoV1, Exception},
     driver_echo_client::echo_v1::{self, Bindings, Client, Error},
-    driver_protocol::{AUX, AUX_UART, PL011, report_key},
+    driver_protocol::{AUX, AUX_UART, PL011, report},
     libdevice_driver::{
         DriverInit, INIT_VA, Priority, device_address, driver_compatible, driver_init,
         driver_threads, map_device_pages,
@@ -342,9 +342,7 @@ fn main(init_va: u64) -> ! {
         init.interrupts().len(),
         init.imports().len()
     );
-    NotificationKey::from_key(report_key(init.table))
-        .signal(0)
-        .unwrap_or_else(|error| panic!("report failed: {:?}", error.code()));
+    report(init, 0).unwrap_or_else(|error| panic!("report failed: {:?}", error.code()));
     let interrupts = NotificationKey::from_key(RawKey::from_wire(init.notification));
     loop {
         let _bits = interrupts.await_bits(NotificationKey::WAIT_INFINITE);

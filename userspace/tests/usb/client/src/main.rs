@@ -9,15 +9,14 @@
 //! behind it and enumerates it with `vesper_usb_protocol` over a control pipe
 //! (the work `usb-core` does in the system image), checks that the root device is a
 //! hub, then checks the rules of addressing, pipes and control stages, and
-//! reports on the key usb-test installed
-//! (`driver_protocol::REPORT_SLOT`).
+//! reports on the key usb-test granted (`DriverInit::report`).
 //!
 //! A pipe is the `pipe_v1` keys `open_pipe` installs in this program's
 //! table: the program lends its table, names the first of four vacant slots and
 //! reads the keys' values from the data area.
 
 use {
-    driver_protocol::report_key,
+    driver_protocol::report,
     libdevice_driver::{driver_init, driver_threads},
     libio_channel::{NoEvent, Packet},
     libmeddle_runtime::IoRec,
@@ -594,9 +593,7 @@ fn main(init_va: u64) -> ! {
     check_rules(&mut hcd, speed);
     check_polling(&mut hcd, speed);
 
-    NotificationKey::from_key(report_key(init.table))
-        .signal(0)
-        .unwrap_or_else(|error| panic!("report failed: {:?}", error.code()));
+    report(init, 0).unwrap_or_else(|error| panic!("report failed: {:?}", error.code()));
     let park = NotificationKey::from_key(RawKey::from_wire(init.notification));
     loop {
         let _bits = park.await_bits(NotificationKey::WAIT_INFINITE);

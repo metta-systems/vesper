@@ -26,7 +26,7 @@ use {
         compositor_v1::{Bindings as CompositorBindings, Client as CompositorClient},
         display_layout_v1::{Bindings, Client, Error, Exception, Rotation},
     },
-    driver_protocol::report_key,
+    driver_protocol::report,
     libdevice_driver::driver_init,
     libobject::{EventCountKey, NotificationKey, RawKey},
     libuser::semihosting as semi,
@@ -107,9 +107,7 @@ fn main(init_va: u64) -> ! {
         2
     };
 
-    NotificationKey::from_key(report_key(init.table))
-        .signal(bit)
-        .unwrap_or_else(|error| panic!("report failed: {:?}", error.code()));
+    report(init, bit).unwrap_or_else(|error| panic!("report failed: {:?}", error.code()));
     let park = NotificationKey::from_key(RawKey::from_wire(init.notification));
     loop {
         let _bits = park.await_bits(NotificationKey::WAIT_INFINITE);

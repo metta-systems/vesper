@@ -22,7 +22,6 @@ noserial = []
 
 [dependencies]
 cfg-if = { workspace = true }
-driver-protocol = { workspace = true }
 kickstart = { workspace = true }
 libboot = { workspace = true }
 libcpu = { workspace = true }

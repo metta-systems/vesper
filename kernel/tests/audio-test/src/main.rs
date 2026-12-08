@@ -34,7 +34,7 @@
 //! that starts it, so no ring runs there). On the board the client plays a
 //! 440 Hz tone on the left, the right and both sides, then both for a minute,
 //! from the driver's DMA ring. The client then signals the report
-//! Notification key the boot Thread installs at `REPORT_SLOT` of its table,
+//! Notification key the boot Thread grants it (`grant_report`),
 //! and the boot Thread ends the QEMU run successfully. A failed check panics
 //! and fails the run instead.
 
@@ -52,7 +52,6 @@ use {
     dma::dma_v1::{
         CHANNEL_PAGES as DMA_CHANNEL_PAGES, FUNCTION_COUNT as DMA_V1_FUNCTIONS, TYPE_CODE as DMA_V1,
     },
-    driver_protocol::REPORT_SLOT,
     gpio::gpio_v1::TYPE_CODE as GPIO_V1,
     kickstart::{
         device_tree::enabled_nodes,
@@ -62,9 +61,8 @@ use {
     libdevice_driver::NO_PULL,
     // `libkicktest` supplies the panic handler.
     libkicktest as _,
-    libobject::{KeySlot, NotificationKey, Rights},
+    libobject::NotificationKey,
     libqemu::semihosting as semi,
-    nucleus::{api::key_entry::KeyEntry, objects::KeyTable},
 };
 
 libboot::entry!(boot_main);
@@ -195,16 +193,7 @@ pub fn run() -> ! {
             );
             client_channel = imports[0].channel_base;
             // The report key, in the client's table only.
-            // SAFETY: the client's retained table; no invocation overlaps.
-            unsafe { &mut *KeyTable::at_carve(loaded.component.table_addr) }
-                .insert(
-                    KeySlot(REPORT_SLOT),
-                    KeyEntry::new_carved(report_id, Rights(Rights::SEND), 1),
-                    loaded.component.guard,
-                )
-                .unwrap_or_else(|failure| {
-                    panic!("report grant failed: {:?}", failure.error.code())
-                });
+            loaded.grant_report(report_id, 1);
         } else if name == "dma" {
             // The DMA controller: its page, the channel mask, each
             // interrupt line once (the node lists line 27 four times),

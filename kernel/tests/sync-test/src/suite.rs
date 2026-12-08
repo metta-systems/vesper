@@ -202,8 +202,7 @@ pub fn run() {
         let bounce_table = unsafe { &mut *KeyTable::at_carve(bounce_table_addr) };
         // The fixture grants sit at slots 12–14, past the well-known layout
         // (return key, self AddressSpace, self KeyTable, fault handler, debug
-        // console), Kickstart's boot grants and the report slot, which they
-        // must not disturb.
+        // console), which they must not disturb.
         let bounce_n1 = bounce_table
             .insert(KeySlot(12), n1_entry, TEST_TABLE_GUARD)
             .unwrap_or_else(|failure| panic!("Bounce N1 grant failed: {:?}", failure.error.code()));
