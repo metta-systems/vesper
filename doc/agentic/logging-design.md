@@ -170,7 +170,7 @@ question to the maintainer.
 
 ### LOGGING-13: DebugConsole is a debug-only exception
 
-DebugConsole is **not a generally available capability**. Its handler, bootstrap grant, and boot demonstration require the opt-in Cargo feature `debug_kernel`, disabled by default. The userspace wrapper (`DebugConsoleKey`) is always built, so components need no feature of their own; without a `debug_kernel` kernel no component holds a console key. This feature identifies a debug kernel independently of Cargo's optimization profile: the embedded build recipes use `--release` even for debugging. Neither `qemu` nor `jtag` implicitly enables it. Build nucleus and kickstart together, for example with `just build rpi3 qemu,debug_kernel`; production kernels must omit `debug_kernel`.
+DebugConsole is **not a generally available capability**. It exists only in a `debug_kernel` build, a variant of the whole build (`--cfg debug_kernel` for the kernel and every component, `doc/split.md` decision 12): its kind, handler, bootstrap grant and well-known slot, the userspace wrapper (`DebugConsoleKey`), the runtime's panic console and `DriverInit`'s console key. A production build holds none of it (kind 127 and slot 15: [canonical core IDs](capabilities-contract.md#canonical-core-ids)). The cfg identifies a debug build independently of Cargo's optimization profile: the embedded build recipes use `--release` even for debugging. Neither `qemu` nor `jtag` implies it. Build an image with it, for example, with `just build rpi3 qemu,debug_kernel`; production images omit `debug_kernel`.
 
 Keep the current pointer-based Write mechanism for trusted debugging only; do not add an inline-byte operation or change the wire schema in this slice.
 

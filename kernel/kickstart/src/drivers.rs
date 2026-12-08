@@ -190,7 +190,7 @@ pub struct BootKeys {
     pub irq_control: RawKey,
     pub boot_thread: RawKey,
     /// The debug console grant, which every component gets a `WRITE` copy of
-    #[cfg(feature = "debug_kernel")]
+    #[cfg(debug_kernel)]
     pub debug_console: RawKey,
 }
 
@@ -204,7 +204,7 @@ impl BootKeys {
             core_roots: boot.core_roots,
             irq_control: boot.irq_control_key,
             boot_thread: boot.boot_thread_key,
-            #[cfg(feature = "debug_kernel")]
+            #[cfg(debug_kernel)]
             debug_console: boot.debug_console_key,
         }
     }
@@ -1815,7 +1815,7 @@ pub fn load_drivers(
         )
         .to_wire();
         // The console the component's panic handler prints on.
-        #[cfg(feature = "debug_kernel")]
+        #[cfg(debug_kernel)]
         {
             init.debug_console = grant(
                 &component,

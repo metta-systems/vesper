@@ -55,13 +55,16 @@ impl From<u8> for ObjectType {
 }
 
 // Keep each kind's variant, alias, and category-local ID in one declaration.
-// Category validation and wire encoding stay outside the catalogue macro.
+// Category validation and wire encoding stay outside the catalogue macro. A
+// kind that exists only in some builds names its cfg in brackets before it
+// (`[debug_kernel] DebugConsole => …`); its ID stays assigned in every build.
 macro_rules! define_object_types {
     (
         $(#[$meta:meta])*
         $kind:ident, $constructor:ident, $unknown:ident {
             $(
                 $(#[$variant_meta:meta])*
+                $([$only:meta])?
                 $variant:ident => $alias:ident = $index:literal
             ),+ $(,)?
         }
@@ -72,6 +75,7 @@ macro_rules! define_object_types {
         pub enum $kind {
             $(
                 $(#[$variant_meta])*
+                $(#[cfg($only)])?
                 $variant = $index,
             )+
         }
@@ -87,7 +91,7 @@ macro_rules! define_object_types {
         impl core::fmt::Display for $kind {
             fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
                 match self {
-                    $(Self::$variant => f.write_str(stringify!($variant)),)+
+                    $($(#[cfg($only)])? Self::$variant => f.write_str(stringify!($variant)),)+
                 }
             }
         }
@@ -98,7 +102,7 @@ macro_rules! define_object_types {
             #[inline]
             fn try_from(index: u8) -> Result<Self, Self::Error> {
                 match index {
-                    $($index => Ok(Self::$variant),)+
+                    $($(#[cfg($only)])? $index => Ok(Self::$variant),)+
                     _ => Err(CapError::$unknown(index)),
                 }
             }
@@ -107,6 +111,7 @@ macro_rules! define_object_types {
         impl ObjectType {
             $(
                 $(#[$variant_meta])*
+                $(#[cfg($only)])?
                 pub const $alias: Self = Self::$constructor($kind::$variant);
             )+
         }
@@ -148,8 +153,9 @@ define_object_types! {
         IRQControl => IRQ_CONTROL = 10,
         /// One interrupt line: binds it to a Notification and acknowledges it.
         IRQHandler => IRQ_HANDLER = 11,
-        /// Debug console; availability is a separate policy decision.
-        DebugConsole => DEBUG_CONSOLE = 127,
+        /// Debug console, only in a `debug_kernel` build; 127 stays its ID in
+        /// every build, and a production build decodes it as unknown.
+        [debug_kernel] DebugConsole => DEBUG_CONSOLE = 127,
     }
 }
 

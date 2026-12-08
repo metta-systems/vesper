@@ -3,6 +3,7 @@
 
 pub mod address_space;
 pub mod asid_pool;
+#[cfg(debug_kernel)]
 pub mod debug_console;
 pub mod event_count;
 pub mod export;
@@ -27,6 +28,7 @@ pub mod wait_set;
 
 use syscall_status as code;
 
+#[cfg(debug_kernel)]
 pub use debug_console::DebugConsoleKey;
 
 pub use {

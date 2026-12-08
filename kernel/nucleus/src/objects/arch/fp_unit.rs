@@ -229,9 +229,9 @@ fn with_fp_open(routine: impl FnOnce()) {
 /// With `fp_entry_trap` the kernel keeps FP trapped while it runs: this only
 /// records what the [`FpEntryGuard`] opens at the exit.
 pub fn set_fp_access(fp_simd: bool) {
-    #[cfg(feature = "fp_entry_trap")]
+    #[cfg(any(feature = "fp_entry_trap", debug_kernel))]
     entry_guard::exit_fp_open().store(fp_simd, core::sync::atomic::Ordering::Relaxed);
-    #[cfg(not(feature = "fp_entry_trap"))]
+    #[cfg(not(any(feature = "fp_entry_trap", debug_kernel)))]
     CPACR_EL1.modify(if fp_simd {
         CPACR_EL1::FPEN::TrapNothing
     } else {
@@ -241,9 +241,9 @@ pub fn set_fp_access(fp_simd: bool) {
 
 /// `FPEN` toggles the entry guard made on this core: 0 without `fp_entry_trap`.
 pub fn entry_toggles() -> u64 {
-    #[cfg(feature = "fp_entry_trap")]
+    #[cfg(any(feature = "fp_entry_trap", debug_kernel))]
     return entry_guard::toggles().load(core::sync::atomic::Ordering::Relaxed);
-    #[cfg(not(feature = "fp_entry_trap"))]
+    #[cfg(not(any(feature = "fp_entry_trap", debug_kernel)))]
     0
 }
 
@@ -266,13 +266,13 @@ impl FpEntryGuard {
     /// Trap FP/SIMD for the kernel entry that has just begun.
     #[must_use]
     pub fn enter() -> Self {
-        #[cfg(feature = "fp_entry_trap")]
+        #[cfg(any(feature = "fp_entry_trap", debug_kernel))]
         entry_guard::enter();
         Self
     }
 }
 
-#[cfg(feature = "fp_entry_trap")]
+#[cfg(any(feature = "fp_entry_trap", debug_kernel))]
 impl Drop for FpEntryGuard {
     /// Open FP/SIMD again when the frame this entry returns to is an FP
     /// frame: the one it came from, or the last one installed. The `eret`
@@ -282,7 +282,7 @@ impl Drop for FpEntryGuard {
     }
 }
 
-#[cfg(feature = "fp_entry_trap")]
+#[cfg(any(feature = "fp_entry_trap", debug_kernel))]
 mod entry_guard {
     use {
         aarch64_cpu::{

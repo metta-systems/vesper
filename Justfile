@@ -167,12 +167,12 @@ _alruna:
 # build/profiles.kdl and features, into the target directory of the image configuration
 # `board` + `image_features` (the features of the image they are bundled into, which may differ
 # from their own). Crates of a `debug_kernel` image get `--cfg debug_kernel`, for their own
-# debug-only diagnostics. `qemu` is no cargo feature: every crate of a `qemu` image gets
-# `--cfg qemu` (`doc/split.md`, decision 11)
+# debug-only diagnostics and its `DebugConsole`. `qemu` and `debug_kernel` are no cargo
+# features: every crate of such an image gets the cfg (`doc/split.md`, decisions 11 and 12)
 _alruna-build crates board profile features='' image_features=features: _alruna
     {{ alruna }} build --boards '{{ board }}' --profile '{{ profile }}' \
       --target-dir "{{ target_root / (board + (if image_features == '' { '' } else { '-' + replace(image_features, ',', '+') }) + profile_suffix) }}" \
-      --cargo-profile {{ cargo_profile }} --features '{{ trim_start_match(trim_end_match(replace(',' + features + ',', ',qemu,', ','), ','), ',') }}' \
+      --cargo-profile {{ cargo_profile }} --features '{{ trim_start_match(trim_end_match(replace(replace(',' + features + ',', ',qemu,', ','), ',debug_kernel,', ','), ','), ',') }}' \
       --rustflags '{{ if image_features =~ 'debug_kernel' { '--cfg debug_kernel ' } else { '' } }}{{ if image_features =~ 'qemu' { '--cfg qemu ' } else { '' } }}{{ extra_rustflags }}{{ stacktrace_rustflags }}' \
       {{ crates }}
 
@@ -771,17 +771,17 @@ _test-device: (_alruna-build 'nucleus' boards 'nucleus' 'qemu') (_build-privileg
     cargo test --doc {{ target_json }} {{ rust_std }} \
     --workspace --exclude=chainofcommand --exclude=alruna --exclude=vesper-component-metadata --exclude=makesd --exclude=fp-scan --exclude=vesper-image-build --exclude=metta-meddle --exclude=meddler --exclude=chainboot --exclude=sf2-trim --exclude=wad-music --exclude=vesper-synth --exclude=vesper-boot-uart
 
-# Run one nucleus integration test binary in QEMU (rpi3), with `features` besides `--cfg qemu`
-_test-nucleus test features='': _alruna
-    {{ alruna }} run --boards '{{ boards }}' --profile test --rustflags '--cfg qemu' -- \
-    cargo test -p nucleus --test {{ test }} {{ target_json }} \
-      {{ if features != '' { '--features=' + features } else { '' } }} {{ rust_std }}
+# Run one nucleus integration test binary in QEMU (rpi3), with `cfgs` (e.g. `--cfg debug_kernel`)
+# besides `--cfg qemu`
+_test-nucleus test cfgs='': _alruna
+    {{ alruna }} run --boards '{{ boards }}' --profile test --rustflags '--cfg qemu {{ cfgs }}' -- \
+    cargo test -p nucleus --test {{ test }} {{ target_json }} {{ rust_std }}
 
 # Test the debug-only nucleus console handler and the scheduler/PPC suites in QEMU (rpi3)
-_test-debug-console: (_test-nucleus 'debug_console' 'debug_kernel')
+_test-debug-console: (_test-nucleus 'debug_console' '--cfg debug_kernel')
 
 # Test the nucleus KeyTable management handler in QEMU (rpi3)
-_test-key-table: (_test-nucleus 'key_table' 'debug_kernel')
+_test-key-table: (_test-nucleus 'key_table' '--cfg debug_kernel')
 
 # Test the nucleus Untyped Retype handler in QEMU (rpi3)
 _test-untyped: (_test-nucleus 'untyped')
@@ -1281,12 +1281,12 @@ _test-runner binary_path:
 test-host: _test-object-host _test-platform-host _test-meddle _test-usb-host _test-input-host _test-compositor-host _test-dispatcher-host _test-log-host _test-vesper-synth _test-chainboot-host _test-alruna-host _test-makesd-host _test-fp-scan-host
 
 # Run one opt-in (`host-tests`) integration test natively (currently AArch64 hosts); the firmware's device trees are pulled first, for the devicetree test
-_host-test package test features='host-tests': _firmware
-    RUSTFLAGS="{{ fixed_rustflags }}" \
+_host-test package test features='host-tests' cfgs='': _firmware
+    RUSTFLAGS="{{ fixed_rustflags }} {{ cfgs }}" \
     cargo test -p {{ package }} --features={{ features }} --test {{ test }}
 
 # Run the opt-in capability ABI tests on the native host
-_test-object-host: (_host-test 'vesper-objects' 'object_type') (_host-test 'vesper-objects' 'object_type' 'host-tests,debug_kernel') (_host-test 'vesper-objects' 'scheduler_record')
+_test-object-host: (_host-test 'vesper-objects' 'object_type') (_host-test 'vesper-objects' 'object_type' 'host-tests' '--cfg debug_kernel') (_host-test 'vesper-objects' 'scheduler_record')
 
 # Run the boot-platform tests natively: device tree helpers against the board
 # DTBs in targets/, privileged-image loading, interrupt-controller register logic
@@ -1340,8 +1340,8 @@ _profile-synth:
 
 # === Lints ===
 
-# Cross-clippy the workspace for a board with a feature set (`qemu` as `--cfg qemu`)
-_cross-clippy board=boards features='' cargo_features=trim_start_match(trim_end_match(replace(',' + features + ',', ',qemu,', ','), ','), ','): _alruna
+# Cross-clippy the workspace for a board with a feature set (`qemu` and `debug_kernel` as cfgs)
+_cross-clippy board=boards features='' cargo_features=trim_start_match(trim_end_match(replace(replace(',' + features + ',', ',qemu,', ','), ',debug_kernel,', ','), ','), ','): _alruna
     VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ board }}' --profile lint \
       --rustflags '{{ if features =~ 'debug_kernel' { '--cfg debug_kernel ' } else { '' } }}{{ if features =~ 'qemu' { '--cfg qemu ' } else { '' } }}{{ extra_rustflags }}{{ stacktrace_rustflags }}' -- \
     cargo clippy {{ target_json }} \
@@ -1374,13 +1374,13 @@ _clippy-pre-push: _clippy-artifacts (_cross-clippy boards '') (_cross-clippy 'rp
 _clippy-host: _clippy-object-host _clippy-platform-host _clippy-meddle _clippy-usb-host _clippy-input-host _clippy-compositor-host _clippy-log-host _clippy-vesper-synth _clippy-coc
 
 # Lint one opt-in (`host-tests`) integration test with its native host harness; the firmware's device trees are pulled first, for the devicetree test
-_host-clippy package test features='host-tests': _firmware
-    RUSTFLAGS="{{ fixed_rustflags }}" \
+_host-clippy package test features='host-tests' cfgs='': _firmware
+    RUSTFLAGS="{{ fixed_rustflags }} {{ cfgs }}" \
     cargo clippy -p {{ package }} --features={{ features }} --test {{ test }} \
       -- --deny warnings --allow deprecated
 
 # Lint the opt-in capability ABI tests with their native host harness
-_clippy-object-host: (_host-clippy 'vesper-objects' 'object_type') (_host-clippy 'vesper-objects' 'object_type' 'host-tests,debug_kernel') (_host-clippy 'vesper-objects' 'scheduler_record')
+_clippy-object-host: (_host-clippy 'vesper-objects' 'object_type') (_host-clippy 'vesper-objects' 'object_type' 'host-tests' '--cfg debug_kernel') (_host-clippy 'vesper-objects' 'scheduler_record')
 
 # Lint the boot-platform host tests
 _clippy-platform-host: (_host-clippy 'vesper-devicetree' 'devicetree') (_host-clippy 'vesper-image' 'privileged') (_host-clippy 'irqchip-bcm2836' 'bcm2836') (_host-clippy 'irqchip-gicv2' 'gicv2') (_host-clippy 'vesper-io-channel' 'io_channel') (_host-clippy 'vesper-serial-channel' 'serial_channel') (_host-clippy 'vesper-block-channel' 'block_channel') (_host-clippy 'uart-pl011' 'pl011') (_host-clippy 'sdhost-bcm2835' 'sdhost') (_host-clippy 'vesper-sd-card' 'sd_card') (_host-clippy 'sdhci' 'sdhci') (_host-clippy 'vesper-pci' 'pci') (_host-clippy 'pcie-brcmstb' 'pcie') (_host-clippy 'gpio-bcm2835' 'gpio') (_host-clippy 'vesper-device-driver' 'areas') (_host-clippy 'vesper-device-driver' 'masters') (_host-clippy 'vesper-device-driver' 'carving') (_host-clippy 'vesper-device-driver' 'pins') (_host-clippy 'vesper-device-driver' 'cores') (_host-clippy 'mailbox-impl' 'tags') (_host-clippy 'power-impl' 'pm') (_host-clippy 'cprman-bcm2835' 'cprman') (_host-clippy 'dma-bcm2835' 'dma') (_host-clippy 'spi-bcm2835' 'spi') (_host-clippy 'panel-ili9341' 'panel') (_host-clippy 'audio-pwm-bcm2835' 'pwm') (_host-clippy 'audio-pwm-bcm2835' 'stream') (_host-clippy 'fb-impl' 'requests') (_host-clippy 'fb-impl' 'edid') (_host-clippy 'shell' 'commands') (_host-clippy 'vesper-graphics' 'graphics') (_host-clippy 'vesper-stacktrace' 'stacktrace') (_host-clippy 'vesper-cpu' 'cache') (_host-clippy 'vesper-cpu' 'smp') (_host-clippy 'vesper-cpu-start' 'cpu_start') (_host-clippy 'cpu-start-spin-table' 'spin_table') (_host-clippy 'cpu-start-psci' 'psci') (_host-clippy 'vesper-locking' 'ticket_lock')

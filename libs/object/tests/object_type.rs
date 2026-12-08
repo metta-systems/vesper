@@ -381,6 +381,7 @@ mod tests {
         assert_eq!(KeySlot::SELF_KEYTABLE, KeySlot(4));
         assert_eq!(KeySlot::BOOT_UNTYPED, KeySlot(5));
         assert_eq!(KeySlot::BOOT_ASID_POOL, KeySlot(14));
+        #[cfg(debug_kernel)]
         assert_eq!(KeySlot::DEBUG_CONSOLE, KeySlot(15));
         assert_eq!(KeySlot::FAULT_HANDLER, KeySlot(16));
         assert_eq!(KeySlot::BOOT_TIME, KeySlot(17));
@@ -664,6 +665,7 @@ mod tests {
             (CoreType::WaitSet, "WaitSet"),
             (CoreType::IRQControl, "IRQControl"),
             (CoreType::IRQHandler, "IRQHandler"),
+            #[cfg(debug_kernel)]
             (CoreType::DebugConsole, "DebugConsole"),
         ] {
             assert_eq!(name(kind), expected);
@@ -681,8 +683,9 @@ mod tests {
         }
     }
 
+    #[cfg(debug_kernel)]
     #[test]
-    fn debug_console_operation_stays_defined_without_kernel_availability() {
+    fn debug_console_operation_is_defined() {
         use vesper_objects::debug_console::DebugConsoleOp;
 
         assert_eq!(DebugConsoleOp::Write as u8, 0);
@@ -702,6 +705,7 @@ mod tests {
         }
     }
 
+    #[cfg(debug_kernel)]
     #[test]
     fn debug_console_operation_rejects_all_full_width_aliases() {
         use vesper_objects::debug_console::DebugConsoleOp;
@@ -720,8 +724,9 @@ mod tests {
         }
     }
 
+    #[cfg(debug_kernel)]
     #[test]
-    fn debug_console_client_is_always_built() {
+    fn debug_console_client_wraps_its_key() {
         use vesper_objects::{DebugConsoleKey, KeySlot, RawKey};
 
         // Construct handles only: host tests must not execute the SVC transport.
@@ -734,6 +739,7 @@ mod tests {
         assert_eq!(OTHER.raw().to_wire(), 0x8765_4321_0000_007f);
     }
 
+    #[cfg(debug_kernel)]
     #[test]
     fn panic_console_is_the_key_last_set() {
         use vesper_objects::{
@@ -748,7 +754,8 @@ mod tests {
     }
 
     // Literal ABI oracles: do not derive these IDs from the production catalogue.
-    const CORE_TYPES: [(CoreType, ObjectType, u8); 13] = [
+    // `DebugConsole` exists only in a `debug_kernel` build; elsewhere 127 decodes as unknown.
+    const CORE_TYPES: &[(CoreType, ObjectType, u8)] = &[
         (CoreType::Null, ObjectType::NULL, 0),
         (CoreType::Untyped, ObjectType::UNTYPED, 1),
         (CoreType::KeyTable, ObjectType::KEY_TABLE, 2),
@@ -761,6 +768,7 @@ mod tests {
         (CoreType::WaitSet, ObjectType::WAIT_SET, 9),
         (CoreType::IRQControl, ObjectType::IRQ_CONTROL, 10),
         (CoreType::IRQHandler, ObjectType::IRQ_HANDLER, 11),
+        #[cfg(debug_kernel)]
         (CoreType::DebugConsole, ObjectType::DEBUG_CONSOLE, 127),
     ];
 
@@ -777,7 +785,7 @@ mod tests {
 
     #[test]
     fn core_catalogue_matches_wire_abi() {
-        for (kind, alias, wire) in CORE_TYPES {
+        for &(kind, alias, wire) in CORE_TYPES {
             let object = ObjectType::from(wire);
             assert_eq!(kind.as_u8(), wire, "{kind:?}");
             assert_eq!(alias.as_u8(), wire, "{kind:?}");
@@ -940,7 +948,7 @@ mod tests {
 
     #[test]
     fn cap_error_unsupported_types_use_local_indices() {
-        for (kind, _, index) in CORE_TYPES {
+        for &(kind, _, index) in CORE_TYPES {
             assert_eq!(
                 CapError::UnsupportedCoreType(kind).code(),
                 (17, u64::from(index), 0),
@@ -958,7 +966,7 @@ mod tests {
 
     #[test]
     fn cap_error_type_mismatch_uses_canonical_wire_ids_in_both_directions() {
-        for (_, core, core_wire) in CORE_TYPES {
+        for &(_, core, core_wire) in CORE_TYPES {
             for (_, arch, _, arch_wire) in ARCH_TYPES {
                 assert_eq!(
                     CapError::TypeMismatch {

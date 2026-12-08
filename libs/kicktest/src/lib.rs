@@ -23,6 +23,8 @@
 //! outside the `CopyDerive` allowlist) where no public ABI exists yet, and says
 //! so at each use.
 
+// Bounce holds a `DebugConsole` grant, which exists only in a `debug_kernel` build.
+#[cfg(debug_kernel)]
 pub mod bounce;
 pub mod devices;
 pub mod dispatcher;

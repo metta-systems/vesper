@@ -300,7 +300,7 @@ pub fn run() -> ! {
     };
 
     // ── Run ───────────────────────────────────────────────────────────────
-    let guard = if cfg!(feature = "fp_entry_trap") {
+    let guard = if cfg!(any(feature = "fp_entry_trap", debug_kernel)) {
         "with the entry guard"
     } else {
         "without the entry guard"

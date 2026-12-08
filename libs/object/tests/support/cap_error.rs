@@ -263,6 +263,7 @@ fn unsupported_types_decode_only_known_local_indices() {
         (9, CoreType::WaitSet),
         (10, CoreType::IRQControl),
         (11, CoreType::IRQHandler),
+        #[cfg(debug_kernel)]
         (127, CoreType::DebugConsole),
     ];
     let arch_types = [

@@ -18,9 +18,6 @@ maintenance = { status = "experimental" }
 
 [features]
 default = []
-# Opt in to debug-only kernel capabilities; never enable in production kernels. It turns
-# on the FP entry guard, the run-time check of `_audit-fp-simd`.
-debug_kernel = ["fp_entry_trap"]
 # Test-only: absorb FP/SIMD access traps for `fp-trap-test` (see `absorb_fp_simd_trap`), and run its
 # kernel probe on request (`run_kernel_fp_probe`); never enable in production kernels.
 fp_trap_test = ["dep:fp-trap-protocol"]
@@ -28,7 +25,8 @@ fp_trap_test = ["dep:fp-trap-protocol"]
 # `smp_test_ping`); never enable in production kernels.
 smp_test = []
 # Trap FP/SIMD while the kernel runs, also when entered from an FP frame (`FpEntryGuard`);
-# on in debug kernels, off in release kernels.
+# always on in a `debug_kernel` build (`--cfg debug_kernel`), the run-time check of
+# `_audit-fp-simd`.
 fp_entry_trap = []
 # Enable JTAG debugging of kernel - enable jtag helpers and
 # block waiting for JTAG probe attach at the start of kernel main.
@@ -80,9 +78,10 @@ test = false
 name = "nucleus"
 test = false  # test are all concentrated in integration tests/
 
+# Only in a `debug_kernel` build: `just _test-debug-console` runs it with `--cfg debug_kernel`.
 [[test]]
 name = "debug_console"
-required-features = ["debug_kernel"]
+test = false
 
 [lints]
 workspace = true

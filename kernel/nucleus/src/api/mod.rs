@@ -16,7 +16,7 @@ use {
 };
 
 pub mod arch;
-#[cfg(feature = "debug_kernel")]
+#[cfg(debug_kernel)]
 pub mod debug_console;
 pub mod event_count;
 pub mod invocation;
@@ -173,7 +173,7 @@ fn core_invoke<A: ArchObjects>(
             crate::api::untyped::invoke::<A>(access, caller, key, op, args, nucleus)
                 .map(InvokeOutcome::Complete)
         }
-        #[cfg(feature = "debug_kernel")]
+        #[cfg(debug_kernel)]
         CoreType::DebugConsole => {
             use crate::user_memory::Reader;
             semi::println!("core_invoke: DebugConsole");

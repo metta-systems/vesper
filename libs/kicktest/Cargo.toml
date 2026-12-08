@@ -15,7 +15,6 @@ version = { workspace = true }
 
 [features]
 default = []
-debug_kernel = ["kickstart/debug_kernel", "libobject/debug_kernel", "nucleus/debug_kernel"]
 # The suite runs on core 1: `dispatcher::suite_root` names core 1's roots, so
 # `dispatcher::init` moves the boot Thread there.
 on_core1 = []

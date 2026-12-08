@@ -10,10 +10,10 @@
 //! panic handler and the default `vesper_thread_return_fault` handler that
 //! `ppc_export!` adapters call when a Return is rejected.
 //!
-//! The panic handler prints on the semihosting console (under `qemu`) and on
-//! the panic console, a `DebugConsole` key a `debug_kernel` kernel hands the
-//! component (`libobject::debug_console::set_panic_console`; on the boards it
-//! prints on the UART), then calls the reporter a linked library registered
+//! The panic handler prints on the semihosting console (under `qemu`) and, in
+//! a `debug_kernel` build, on the panic console, the `DebugConsole` key the
+//! kernel hands the component (`libobject::debug_console::set_panic_console`;
+//! on the boards it prints on the UART), then calls the reporter a linked library registered
 //! with [`set_panic_reporter`] (`liblog_client` puts a `PANICKED:` line on
 //! the component's log channel), then exits QEMU or halts. In a build with
 //! stack traces (`libstacktrace`) an `EL0 backtrace:` line follows the panic
@@ -21,12 +21,13 @@
 
 pub mod clock;
 
+#[cfg(debug_kernel)]
+use libobject::{DebugConsoleKey, debug_console::panic_console};
 use {
     core::{
         panic::PanicInfo,
         sync::atomic::{AtomicBool, AtomicPtr, Ordering},
     },
-    libobject::{DebugConsoleKey, debug_console::panic_console},
     libqemu::semihosting as semi,
     libstacktrace::{Backtrace, current_frame_pointer, read_own},
 };
@@ -75,17 +76,20 @@ pub fn set_panic_reporter(reporter: fn(&PanicInfo<'_>)) {
 }
 
 /// Bytes [`ConsoleLine`] gathers before each `Write`.
+#[cfg(debug_kernel)]
 const CONSOLE_CHUNK: usize = 256;
 
 /// A line on the panic console, gathered on the stack and written a
 /// [`CONSOLE_CHUNK`] at a time, so a long message arrives whole in a few
 /// `Write`s.
+#[cfg(debug_kernel)]
 struct ConsoleLine {
     console: DebugConsoleKey,
     buffer: [u8; CONSOLE_CHUNK],
     used: usize,
 }
 
+#[cfg(debug_kernel)]
 impl ConsoleLine {
     fn flush(&mut self) {
         // Nothing is left to tell a failed Write to.
@@ -94,6 +98,7 @@ impl ConsoleLine {
     }
 }
 
+#[cfg(debug_kernel)]
 impl core::fmt::Write for ConsoleLine {
     fn write_str(&mut self, text: &str) -> core::fmt::Result {
         for &byte in text.as_bytes() {
@@ -109,6 +114,7 @@ impl core::fmt::Write for ConsoleLine {
 
 /// Print `line` and a newline on the panic console, if the component has one.
 /// On hardware only: under `qemu` the line is on semihosting already.
+#[cfg(debug_kernel)]
 fn console_line(line: core::fmt::Arguments<'_>) {
     if cfg!(qemu) {
         return;
@@ -123,6 +129,11 @@ fn console_line(line: core::fmt::Arguments<'_>) {
         writer.flush();
     }
 }
+
+/// A production build has no panic console (`DebugConsole` exists only in a
+/// `debug_kernel` build).
+#[cfg(not(debug_kernel))]
+const fn console_line(_line: core::fmt::Arguments<'_>) {}
 
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {

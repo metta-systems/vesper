@@ -15,7 +15,6 @@ version = { workspace = true }
 
 [features]
 default = []
-debug_kernel = ["kickstart/debug_kernel", "libkicktest/debug_kernel", "libobject/debug_kernel", "nucleus/debug_kernel"]
 jtag = ["kickstart/jtag"]
 noserial = []
 

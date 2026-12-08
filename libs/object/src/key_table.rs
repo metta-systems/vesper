@@ -45,6 +45,9 @@ impl KeySlot {
     /// Slots 6–13 are the boot test's Retype destinations, so this grant sits
     /// at the first free well-known slot after them.
     pub const BOOT_ASID_POOL: KeySlot = KeySlot(14);
+    /// The boot Thread's debug console grant, only in a `debug_kernel` build;
+    /// a production build leaves slot 15 free.
+    #[cfg(debug_kernel)]
     pub const DEBUG_CONSOLE: KeySlot = KeySlot(15);
     /// This `AddressSpace`'s fault handler: an `Invocation` capability the
     /// kernel Calls on a faulting Thread (see [`crate::fault`]). An empty slot,

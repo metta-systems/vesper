@@ -353,11 +353,11 @@ impl KeyEntry {
     /// unsupported until their lifecycle contracts exist.
     pub fn is_derivable_kind(obj_type: ObjectType) -> bool {
         obj_type == ObjectType::KEY_TABLE || obj_type == ObjectType::FRAME || {
-            #[cfg(feature = "debug_kernel")]
+            #[cfg(debug_kernel)]
             {
                 obj_type == ObjectType::DEBUG_CONSOLE
             }
-            #[cfg(not(feature = "debug_kernel"))]
+            #[cfg(not(debug_kernel))]
             {
                 false
             }

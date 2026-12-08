@@ -844,6 +844,7 @@ mod tests {
         // Capacity-exponent bounds: 2^1 .. 2^20 entries, power-of-two sizes.
         assert!(KeyTable::capacity_for(KeyTable::MIN_SIZE_BITS) >= 2);
         assert!(KeyTable::capacity_for(KeyTable::MAX_SIZE_BITS).is_power_of_two());
+        #[cfg(debug_kernel)]
         assert!(usize::try_from(KeySlot::DEBUG_CONSOLE.0).unwrap() < CAPACITY);
     }
 

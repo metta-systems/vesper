@@ -4,7 +4,7 @@ pub mod arch_objects;
 pub mod carved;
 pub mod completion;
 pub mod core_record;
-#[cfg(feature = "debug_kernel")]
+#[cfg(debug_kernel)]
 pub mod debug_console;
 pub mod event_count;
 pub mod fault;
@@ -25,7 +25,7 @@ pub mod time;
 pub mod timers;
 pub mod wait_set;
 
-#[cfg(feature = "debug_kernel")]
+#[cfg(debug_kernel)]
 pub use debug_console::DebugConsole;
 
 pub use {

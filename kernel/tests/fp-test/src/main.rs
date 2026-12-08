@@ -479,7 +479,7 @@ pub fn run() -> ! {
         assert_eq!(space.unhandled_faults(), 0);
     }
 
-    let guard = if cfg!(feature = "fp_entry_trap") {
+    let guard = if cfg!(any(feature = "fp_entry_trap", debug_kernel)) {
         "with the entry guard"
     } else {
         "without the entry guard"

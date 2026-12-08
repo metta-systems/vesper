@@ -15,8 +15,6 @@ version = { workspace = true }
 
 [features]
 default = []
-# The nucleus's debug_kernel turns on its entry guard, so the test's checks follow it.
-debug_kernel = ["fp_entry_trap", "kickstart/debug_kernel", "libkicktest/debug_kernel", "libobject/debug_kernel", "nucleus/debug_kernel"]
 jtag = ["kickstart/jtag"]
 noserial = []
 # The nucleus hook that absorbs FP/SIMD traps; `just _build-fp-trap-test` builds the nucleus with it.

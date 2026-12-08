@@ -926,8 +926,9 @@ pub struct DriverInit {
     pub time: u64,
     /// An `EventCount` only the driver's Threads hold (`SEND | RECV`)
     pub event_count: u64,
-    /// A `DebugConsole` key (`WRITE`) for the panic handler, in a
-    /// `debug_kernel` kernel; zero in every other kernel
+    /// A `DebugConsole` key (`WRITE`) for the panic handler; only in a
+    /// `debug_kernel` build
+    #[cfg(debug_kernel)]
     pub debug_console: u64,
     pub region_count: u64,
     pub page_count: u64,
@@ -1037,6 +1038,7 @@ impl DriverInit {
         memory_size: 0,
         time: 0,
         event_count: 0,
+        #[cfg(debug_kernel)]
         debug_console: 0,
         region_count: 0,
         page_count: 0,
@@ -1245,8 +1247,9 @@ fn clamp(count: u64, limit: usize) -> usize {
     usize::try_from(count).map_or(limit, |count| count.min(limit))
 }
 
-/// The driver's init record. Its `DebugConsole` key, if it has one, becomes
-/// the panic console ([`libobject::debug_console::set_panic_console`]).
+/// The driver's init record. In a `debug_kernel` build its `DebugConsole`
+/// key, if it has one, becomes the panic console
+/// (`libobject::debug_console::set_panic_console`).
 ///
 /// # Safety
 ///
@@ -1256,6 +1259,7 @@ fn clamp(count: u64, limit: usize) -> usize {
 pub unsafe fn driver_init(address: u64) -> &'static DriverInit {
     // SAFETY: forwarded caller contract.
     let init = unsafe { &*(address as *const DriverInit) };
+    #[cfg(debug_kernel)]
     if init.debug_console != 0 {
         libobject::debug_console::set_panic_console(RawKey::from_wire(init.debug_console));
     }

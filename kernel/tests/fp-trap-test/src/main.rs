@@ -116,7 +116,7 @@ pub fn run() -> ! {
     // Serving that FP frame, the kernel runs with FP/SIMD trapped only with
     // the entry guard.
     let kernel_bits = bits & (KERNEL_TRAPPED_BIT | KERNEL_NOT_TRAPPED_BIT);
-    if cfg!(feature = "fp_entry_trap") {
+    if cfg!(any(feature = "fp_entry_trap", debug_kernel)) {
         assert_eq!(
             kernel_bits, KERNEL_TRAPPED_BIT,
             "with the entry guard, kernel FP/SIMD use must trap at EL1"

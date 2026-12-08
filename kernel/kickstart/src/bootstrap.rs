@@ -253,7 +253,7 @@ pub struct BootState {
     pub boot_thread_key: RawKey,
     /// Key of the debug console grant (slot `DEBUG_CONSOLE`), `debug_kernel`
     /// only.
-    #[cfg(feature = "debug_kernel")]
+    #[cfg(debug_kernel)]
     pub debug_console_key: RawKey,
 }
 
@@ -530,7 +530,7 @@ pub fn bootstrap_nucleus() -> BootState {
 
     // Install the debug console grant (debug_kernel), the boot Thread's
     // console authority.
-    #[cfg(feature = "debug_kernel")]
+    #[cfg(debug_kernel)]
     let debug_console_key = boot_table
         .insert(
             KeySlot::DEBUG_CONSOLE,
@@ -600,7 +600,7 @@ pub fn bootstrap_nucleus() -> BootState {
         core_roots,
         irq_control_key,
         boot_thread_key,
-        #[cfg(feature = "debug_kernel")]
+        #[cfg(debug_kernel)]
         debug_console_key,
     }
 }

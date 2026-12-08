@@ -14,7 +14,7 @@
 //! semihosting exit status are the result (`just _test-memory`). The suite
 //! needs the `debug_kernel` console grant (Bounce's provisioning derives it).
 
-#[cfg(feature = "debug_kernel")]
+#[cfg(debug_kernel)]
 mod suite;
 
 mod components {
@@ -33,9 +33,9 @@ fn boot_main(dtb: u32) -> ! {
 
 pub fn run() -> ! {
     semi::println!("memory-test: enabled MMU and dropped to EL1");
-    #[cfg(not(feature = "debug_kernel"))]
-    panic!("memory-test needs the debug_kernel feature");
-    #[cfg(feature = "debug_kernel")]
+    #[cfg(not(debug_kernel))]
+    panic!("memory-test needs a debug_kernel build");
+    #[cfg(debug_kernel)]
     {
         suite::run();
         cfg_if::cfg_if! {
