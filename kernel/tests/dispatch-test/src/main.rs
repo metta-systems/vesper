@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! dispatch-test: a userspace root dispatcher end to end.
 //!
@@ -1176,7 +1176,7 @@ pub fn run() -> ! {
         "dispatch-test: ✅ bind, round-robin dispatch, wake preemption, burst coalescing, refusals, timers, timeouts, sleep, interrupts, suspend, self-retire and child domains passed"
     );
     cfg_if::cfg_if! {
-        if #[cfg(feature = "qemu")] {
+        if #[cfg(qemu)] {
             libqemu::semihosting::exit_success()
         } else {
             libcpu::endless_sleep()

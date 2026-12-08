@@ -72,7 +72,7 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     kickstart::early_console::panic_line(format_args!("🥾 PANICKED: {info}"));
     kickstart::early_console::panic_backtrace("🥾 ");
     cfg_if::cfg_if! {
-        if #[cfg(feature = "qemu")] {
+        if #[cfg(qemu)] {
             libqemu::semihosting::exit_failure()
         } else {
             endless_sleep()

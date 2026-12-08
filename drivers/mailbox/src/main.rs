@@ -2,7 +2,7 @@
 // runs on Vesper.
 #![cfg_attr(target_os = "vesper", no_std, no_main)]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(all(target_os = "vesper", feature = "qemu"), feature(format_args_nl))]
+#![cfg_attr(all(target_os = "vesper", qemu), feature(format_args_nl))]
 
 //! The mailbox component: serves the `VideoCore` property mailbox
 //! (`brcm,bcm2835-mbox`) to other components through `mailbox_v1` (see

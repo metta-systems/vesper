@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! fault-test's component with a fault handler. Each Thread gets its role in
 //! `x0` (see `fault-protocol`), sets the handler mode and faults on purpose;

@@ -24,14 +24,6 @@ jtag = ["kickstart/jtag"]
 noserial = []
 # Run the suite on core 1 (`just _test-ppc-core1`, `_test-ppc-core1-rpi4`).
 on_core1 = ["libkicktest/on_core1"]
-# Build for running under QEMU with semihosting, so various halt/reboot options would for example quit QEMU instead.
-qemu = [
-  "kickstart/qemu",
-  "libexception/qemu",
-  "libkicktest/qemu",
-  "libmachine/qemu",
-  "nucleus/qemu",
-]
 
 [dependencies]
 aarch64-cpu = { workspace = true }

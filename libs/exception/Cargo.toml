@@ -19,7 +19,6 @@ maintenance = { status = "experimental" }
 
 [features]
 default = []
-qemu = []
 test_build = []
 
 [dependencies]

@@ -1,6 +1,6 @@
 #![no_std]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! Log lines to the log server (`userspace/log-server`) on the component's
 //! `log_v1` io-channel, never waiting (`doc/agentic/logging-design.md`).

@@ -18,7 +18,6 @@ default = []
 # The host tests (`just _test-dispatcher-host`) need nothing extra; the feature
 # keeps them on the shared `_host-test` recipe.
 host-tests = []
-qemu = ["libuser/qemu"]
 
 # The program itself only builds for Vesper; host tests use the library.
 [target.'cfg(target_os = "vesper")'.dependencies]

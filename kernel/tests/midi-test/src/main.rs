@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! midi-test: Wood's music path alone, loaded by Kickstart: the MIDI
 //! synthesiser component with its SoundFont, a player program with one song
@@ -199,7 +199,7 @@ pub fn run() -> ! {
 
     semi::println!("midi-test: ✅ the player played its song through midi_synth_v1 and audio_v1");
     cfg_if::cfg_if! {
-        if #[cfg(feature = "qemu")] {
+        if #[cfg(qemu)] {
             libqemu::semihosting::exit_success()
         } else {
             // On the board the components stay up: this Thread waits for good

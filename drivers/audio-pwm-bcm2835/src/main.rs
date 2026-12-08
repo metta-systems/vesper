@@ -31,7 +31,7 @@
 //!
 //! QEMU does not emulate the PWM block (an access faults), and its DMA model
 //! runs a whole chain inside the write that starts it (a ring would never
-//! end), so under the `qemu` feature the driver checks `clock_v1` and
+//! end), so in a QEMU build (`cfg(qemu)`) the driver checks `clock_v1` and
 //! `dma_v1` at start, never touches the PWM registers, and plays each period
 //! by a one-block `dma_v1.copy` into a capture buffer, paced at the period's
 //! length, checking the captured words against what filled the period: the

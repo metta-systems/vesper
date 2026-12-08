@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! driver-test: Kickstart driver matching, end to end.
 //!
@@ -198,7 +198,7 @@ pub fn run() -> ! {
 
     semi::println!("driver-test: ✅ driver matching, handoff and probe checks passed");
     cfg_if::cfg_if! {
-        if #[cfg(feature = "qemu")] {
+        if #[cfg(qemu)] {
             libqemu::semihosting::exit_success()
         } else {
             libcpu::endless_sleep()

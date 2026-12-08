@@ -2,7 +2,7 @@
 #![no_main]
 // libqemu's semihosting `println!` (the frame Thread's progress under QEMU)
 // expands to it.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! The compositor program: it owns the outputs and the input, and clients
 //! draw into windows.

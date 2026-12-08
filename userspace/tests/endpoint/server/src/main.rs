@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! The rendezvous server: a Thread in its own `AddressSpace`. It only calls
 //! the endpoint — `receive` once, then `reply_receive` per request — and does

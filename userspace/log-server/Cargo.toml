@@ -16,8 +16,6 @@ publish = false
 
 [features]
 default = []
-# The server's own lines on the semihosting console under QEMU.
-qemu = ["libuser/qemu"]
 
 # The component only builds for Vesper.
 [target.'cfg(target_os = "vesper")'.dependencies]

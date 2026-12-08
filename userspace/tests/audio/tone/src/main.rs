@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! audio-test's program: a client of the PWM audio driver through the
 //! `audio_v1` import Kickstart wired along the PWM node's compatible string.
@@ -135,9 +135,9 @@ fn main(init_va: u64) -> ! {
     let channel = unsafe { channel_at(control) };
     let mut output = Output::new(channel, client);
 
-    #[cfg(feature = "qemu")]
+    #[cfg(qemu)]
     capture::run(init, &mut output);
-    #[cfg(not(feature = "qemu"))]
+    #[cfg(not(qemu))]
     tone::run(init, &mut output);
 
     NotificationKey::from_key(report_key(init.table))
@@ -150,7 +150,7 @@ fn main(init_va: u64) -> ! {
 }
 
 /// The capture test, under QEMU.
-#[cfg(feature = "qemu")]
+#[cfg(qemu)]
 mod capture {
     use {
         super::{BUFFER_FRAMES, Output, sleep_ms},
@@ -284,7 +284,7 @@ mod capture {
 }
 
 /// The tone, on the board.
-#[cfg(not(feature = "qemu"))]
+#[cfg(not(qemu))]
 mod tone {
     use {
         super::{BUFFER_FRAMES, Output, sleep_ms},

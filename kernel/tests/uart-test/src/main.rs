@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! uart-test: the PL011 driver component serving a client in loopback.
 //!
@@ -330,7 +330,7 @@ pub fn run() -> ! {
 
     semi::println!("uart-test: ✅ PL011 driver served transmit and receive in loopback");
     cfg_if::cfg_if! {
-        if #[cfg(feature = "qemu")] {
+        if #[cfg(qemu)] {
             libqemu::semihosting::exit_success()
         } else {
             libcpu::endless_sleep()

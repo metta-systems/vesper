@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! board-test: the drivers being brought up on new boards, with their lines on
 //! the UART.
@@ -48,7 +48,7 @@ fn boot_main(dtb: u32) -> ! {
 const BUILDER_ARCHIVE_GUARD: u32 = 0x0A_4C03;
 
 #[cfg_attr(
-    not(feature = "qemu"),
+    not(qemu),
     expect(
         unused_variables,
         reason = "the boot report prints over semihosting only"
@@ -74,7 +74,7 @@ pub fn run() -> ! {
         "pci_probe",
         // On the boards only, by request (`--cfg test_boot_panic`): its
         // panic on purpose would end a QEMU run.
-        #[cfg(all(not(feature = "qemu"), test_boot_panic))]
+        #[cfg(all(not(qemu), test_boot_panic))]
         "log_probe",
         "dispatcher",
     ];

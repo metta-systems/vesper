@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! panel-test: the SPI panel on a board, and nothing else. Kickstart loads the
 //! PL011 driver, the log server (holding its serial channel), the mailbox, the
@@ -38,7 +38,7 @@ fn boot_main(dtb: u32) -> ! {
 }
 
 #[cfg_attr(
-    not(feature = "qemu"),
+    not(qemu),
     expect(
         unused_variables,
         reason = "the boot report prints over semihosting only"

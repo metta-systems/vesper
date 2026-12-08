@@ -14,10 +14,6 @@ version = { workspace = true }
 
 publish = false
 
-[features]
-# Every line on the semihosting console too, under QEMU.
-qemu = ["libuser/qemu"]
-
 [dependencies]
 libdevice-driver = { workspace = true }
 libio-channel = { workspace = true }

@@ -1,6 +1,6 @@
 #![no_std]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! Shared scaffolding for Vesper's end-to-end boot-test kernels.
 //!
@@ -93,7 +93,7 @@ fn panic(info: &PanicInfo) -> ! {
     kickstart::early_console::panic_line(format_args!("PANICKED: {info}"));
     kickstart::early_console::panic_backtrace("");
     cfg_if::cfg_if! {
-        if #[cfg(feature = "qemu")] {
+        if #[cfg(qemu)] {
             libqemu::semihosting::exit_failure()
         } else {
             libcpu::endless_sleep()

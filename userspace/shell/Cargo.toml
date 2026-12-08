@@ -17,7 +17,6 @@ version = { workspace = true }
 default = []
 # Opt in to standard host integration tests of the command interpreter.
 host-tests = []
-qemu = ["libuser/qemu"]
 
 [target.'cfg(target_os = "vesper")'.dependencies]
 compositor-client = { workspace = true }

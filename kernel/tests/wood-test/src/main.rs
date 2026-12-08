@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! wood-test: the platform (kernel/kickstart/platform.compdl: the PL011, the
 //! mailbox, power and fb components, the SD controller, the gpio component,
@@ -62,7 +62,7 @@ fn boot_main(dtb: u32) -> ! {
 }
 
 #[cfg_attr(
-    not(feature = "qemu"),
+    not(qemu),
     expect(
         unused_variables,
         reason = "the boot report prints over semihosting only"

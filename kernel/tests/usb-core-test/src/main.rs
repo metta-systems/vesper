@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! usb-core-test: the DWC2 host controller component, the PL011 driver and the USB
 //! core, loaded by Kickstart.
@@ -153,7 +153,7 @@ pub fn run() -> ! {
 
     semi::println!("usb-core-test: ✅ usb-core enumerated the hub and the devices behind it");
     cfg_if::cfg_if! {
-        if #[cfg(feature = "qemu")] {
+        if #[cfg(qemu)] {
             libqemu::semihosting::exit_success()
         } else {
             // On the board the components keep running for whoever plugs

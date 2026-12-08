@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // libqemu's semihosting `println!` expands to it.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! window-events: the client end of the compositor's event channel, checked
 //! against a scripted sequence (`just _test-window-events`).
@@ -107,21 +107,21 @@ const B_EXPECTED: [Expect; 3] = [
 ];
 
 /// End the run with `code`.
-#[cfg_attr(not(feature = "qemu"), allow(unused_variables))]
+#[cfg_attr(not(qemu), allow(unused_variables))]
 fn finish(code: u32) -> ! {
-    #[cfg(feature = "qemu")]
+    #[cfg(qemu)]
     {
         libuser::semihosting::exit(code)
     }
     // The program needs QEMU's monitor to drive it; on a board it stops.
-    #[cfg(not(feature = "qemu"))]
+    #[cfg(not(qemu))]
     {
         libuser::halt()
     }
 }
 
 // Without `qemu`, semihosting printing compiles away and `reason` is unused.
-#[cfg_attr(not(feature = "qemu"), allow(unused_variables))]
+#[cfg_attr(not(qemu), allow(unused_variables))]
 fn fail(reason: core::fmt::Arguments<'_>) -> ! {
     libuser::semihosting::println!("window-events: ❌ {reason}");
     finish(1)

@@ -20,14 +20,6 @@ debug_kernel = ["kickstart/debug_kernel", "libkicktest/debug_kernel", "libobject
 # block waiting for JTAG probe attach at the start of kernel main.
 jtag = ["kickstart/jtag"]
 noserial = []
-# Build for running under QEMU with semihosting, so various halt/reboot options would for example quit QEMU instead.
-qemu = [
-  "kickstart/qemu",
-  "libexception/qemu",
-  "libkicktest/qemu",
-  "libmachine/qemu",
-  "nucleus/qemu",
-]
 
 [dependencies]
 cfg-if = { workspace = true }

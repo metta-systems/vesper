@@ -1,6 +1,6 @@
 #![no_std]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! Progress lines for the people bringing a program up, on the semihosting
 //! console under QEMU and, in order of preference:
@@ -178,7 +178,7 @@ pub fn note(arguments: fmt::Arguments<'_>) {
 /// KiB stack overflowed in wood-test with them together.
 #[inline(never)]
 #[cfg_attr(
-    not(feature = "qemu"),
+    not(qemu),
     expect(unused_variables, reason = "semihosting prints nothing on the board")
 )]
 fn print_semihosting(arguments: fmt::Arguments<'_>) {

@@ -2,7 +2,7 @@
 // Vesper.
 #![cfg_attr(target_os = "vesper", no_std, no_main)]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(all(target_os = "vesper", feature = "qemu"), feature(format_args_nl))]
+#![cfg_attr(all(target_os = "vesper", qemu), feature(format_args_nl))]
 
 //! The log server component (`doc/agentic/logging-design.md`): the image's
 //! one holder of the PL011's serial channel (`serial #true`), writing the

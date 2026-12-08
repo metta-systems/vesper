@@ -167,12 +167,13 @@ _alruna:
 # build/profiles.kdl and features, into the target directory of the image configuration
 # `board` + `image_features` (the features of the image they are bundled into, which may differ
 # from their own). Crates of a `debug_kernel` image get `--cfg debug_kernel`, for their own
-# debug-only diagnostics
+# debug-only diagnostics. `qemu` is no cargo feature: every crate of a `qemu` image gets
+# `--cfg qemu` (`doc/split.md`, decision 11)
 _alruna-build crates board profile features='' image_features=features: _alruna
     {{ alruna }} build --boards '{{ board }}' --profile '{{ profile }}' \
       --target-dir "{{ target_root / (board + (if image_features == '' { '' } else { '-' + replace(image_features, ',', '+') }) + profile_suffix) }}" \
-      --cargo-profile {{ cargo_profile }} --features '{{ features }}' \
-      --rustflags '{{ if image_features =~ 'debug_kernel' { '--cfg debug_kernel ' } else { '' } }}{{ extra_rustflags }}{{ stacktrace_rustflags }}' \
+      --cargo-profile {{ cargo_profile }} --features '{{ trim_start_match(trim_end_match(replace(',' + features + ',', ',qemu,', ','), ','), ',') }}' \
+      --rustflags '{{ if image_features =~ 'debug_kernel' { '--cfg debug_kernel ' } else { '' } }}{{ if image_features =~ 'qemu' { '--cfg qemu ' } else { '' } }}{{ extra_rustflags }}{{ stacktrace_rustflags }}' \
       {{ crates }}
 
 # === Kernel (nucleus + kickstart -> kernel-<config>.bin) ===
@@ -762,25 +763,25 @@ alias t := test
 
 # Run device crate tests in QEMU (rpi3) --verbose
 _test-device: (_alruna-build 'nucleus' boards 'nucleus' 'qemu') (_build-privileged boards 'qemu') (_build-drivers boards 'qemu')
-    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ boards }}' --profile test -- \
-    cargo test --tests {{ target_json }} --features=qemu {{ rust_std }} \
+    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ boards }}' --profile test --rustflags '--cfg qemu' -- \
+    cargo test --tests {{ target_json }} {{ rust_std }} \
       --workspace --exclude=chainofcommand --exclude=alruna --exclude=vesper-component-metadata --exclude=makesd --exclude=fp-scan --exclude=vesper-image-build --exclude=metta-meddle --exclude=meddler --exclude=chainboot --exclude=sf2-trim --exclude=wad-music --exclude=vesper-synth
 
-    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ boards }}' --profile test -- \
-    cargo test --doc {{ target_json }} --features=qemu {{ rust_std }} \
+    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ boards }}' --profile test --rustflags '--cfg qemu' -- \
+    cargo test --doc {{ target_json }} {{ rust_std }} \
     --workspace --exclude=chainofcommand --exclude=alruna --exclude=vesper-component-metadata --exclude=makesd --exclude=fp-scan --exclude=vesper-image-build --exclude=metta-meddle --exclude=meddler --exclude=chainboot --exclude=sf2-trim --exclude=wad-music --exclude=vesper-synth --exclude=vesper-boot-uart
 
-# Run one nucleus integration test binary in QEMU (rpi3)
-_test-nucleus test features='qemu': _alruna
-    {{ alruna }} run --boards '{{ boards }}' --profile test -- \
+# Run one nucleus integration test binary in QEMU (rpi3), with `features` besides `--cfg qemu`
+_test-nucleus test features='': _alruna
+    {{ alruna }} run --boards '{{ boards }}' --profile test --rustflags '--cfg qemu' -- \
     cargo test -p nucleus --test {{ test }} {{ target_json }} \
-      --features={{ features }} {{ rust_std }}
+      {{ if features != '' { '--features=' + features } else { '' } }} {{ rust_std }}
 
 # Test the debug-only nucleus console handler and the scheduler/PPC suites in QEMU (rpi3)
-_test-debug-console: (_test-nucleus 'debug_console' 'qemu,debug_kernel')
+_test-debug-console: (_test-nucleus 'debug_console' 'debug_kernel')
 
 # Test the nucleus KeyTable management handler in QEMU (rpi3)
-_test-key-table: (_test-nucleus 'key_table' 'qemu,debug_kernel')
+_test-key-table: (_test-nucleus 'key_table' 'debug_kernel')
 
 # Test the nucleus Untyped Retype handler in QEMU (rpi3)
 _test-untyped: (_test-nucleus 'untyped')
@@ -1256,8 +1257,8 @@ _test-shell: (build boards 'qemu')
 
 # Run chainboot tests in QEMU (rpi3) with its own linker script
 _test-chainboot: _alruna
-    {{ alruna }} run --boards '{{ boards }}' --profile chainboot -- \
-    cargo test {{ target_json }} --features=qemu {{ rust_std }} \
+    {{ alruna }} run --boards '{{ boards }}' --profile chainboot --rustflags '--cfg qemu' -- \
+    cargo test {{ target_json }} {{ rust_std }} \
       -p chainboot
 
 # Test runner invoked by .cargo/config.toml runner
@@ -1339,12 +1340,12 @@ _profile-synth:
 
 # === Lints ===
 
-# Cross-clippy the workspace for a board with a feature set
-_cross-clippy board=boards features='': _alruna
+# Cross-clippy the workspace for a board with a feature set (`qemu` as `--cfg qemu`)
+_cross-clippy board=boards features='' cargo_features=trim_start_match(trim_end_match(replace(',' + features + ',', ',qemu,', ','), ','), ','): _alruna
     VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ board }}' --profile lint \
-      --rustflags '{{ if features =~ 'debug_kernel' { '--cfg debug_kernel ' } else { '' } }}{{ extra_rustflags }}{{ stacktrace_rustflags }}' -- \
+      --rustflags '{{ if features =~ 'debug_kernel' { '--cfg debug_kernel ' } else { '' } }}{{ if features =~ 'qemu' { '--cfg qemu ' } else { '' } }}{{ extra_rustflags }}{{ stacktrace_rustflags }}' -- \
     cargo clippy {{ target_json }} \
-      {{ if features != '' { '--features=' + features } else { '' } }} \
+      {{ if cargo_features != '' { '--features=' + cargo_features } else { '' } }} \
       {{ rust_std }} \
       --workspace --exclude=chainofcommand --exclude=alruna --exclude=makesd --exclude=fp-scan --exclude=vesper-image-build --exclude=metta-meddle --exclude=meddler --exclude=sf2-trim --exclude=wad-music \
       -- --deny warnings --allow deprecated
@@ -1356,11 +1357,13 @@ _clippy-artifacts: (build boards 'qemu') (_build-components boards 'qemu') (_bui
 [group("lint")]
 clippy: _clippy-artifacts (_cross-clippy boards '') (_cross-clippy 'rpi5' '') (_cross-clippy boards 'noserial') (_cross-clippy boards 'qemu') (_cross-clippy boards 'noserial,qemu') (_cross-clippy boards 'jtag') (_cross-clippy boards 'noserial,jtag') (build boards 'qemu,debug_kernel') (_cross-clippy boards 'debug_kernel') (_cross-clippy boards 'qemu,debug_kernel') (_cross-clippy boards 'qemu,fp_trap_test') (_cross-clippy boards 'mmu') (_clippy-fp boards '') (_clippy-fp boards 'qemu') _clippy-host
 
-# Cross-clippy the FP/SIMD components for the hard-float target they are built for
-_clippy-fp board=boards features='': _alruna
-    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ board }}' --profile lint -- \
+# Cross-clippy the FP/SIMD components for the hard-float target they are built for (`qemu` as
+# `--cfg qemu`)
+_clippy-fp board=boards features='' cargo_features=trim_start_match(trim_end_match(replace(',' + features + ',', ',qemu,', ','), ','), ','): _alruna
+    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ board }}' --profile lint \
+      --rustflags '{{ if features =~ 'qemu' { '--cfg qemu ' } else { '' } }}' -- \
     cargo clippy -Zjson-target-spec --target='{{ justfile_directory() / 'targets' / fp_target + '.json' }}' \
-      {{ if features != '' { '--features=' + features } else { '' } }} \
+      {{ if cargo_features != '' { '--features=' + cargo_features } else { '' } }} \
       {{ rust_std }} $(for package in $({{ alruna }} hard-float --packages); do printf -- '-p %s ' "$package"; done) \
       -- --deny warnings --allow deprecated
 
@@ -1408,9 +1411,9 @@ _clippy-coc: (_host-clippy 'vesper-chainboot-protocol' 'chainboot_protocol')
 
 # Cross-clippy only the USB stack crates (controller, core, host library, HID) for a board with a feature set
 _cross-clippy-usb board=boards features='': _alruna
-    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ board }}' --profile lint -- \
+    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ board }}' --profile lint \
+      --rustflags '{{ if features =~ 'qemu' { '--cfg qemu' } else { '' } }}' -- \
     cargo clippy {{ target_json }} \
-      {{ if features != '' { '--features=' + features } else { '' } }} \
       {{ rust_std }} \
       -p usb-hcd-dwc2 -p usb-hcd-xhci -p usb-core -p vesper-usb-host -p vesper-usb-protocol -p usb-hid -p input-trace \
       -- --deny warnings --allow deprecated
@@ -1420,9 +1423,9 @@ _clippy-usb: (_cross-clippy-usb boards '') (_cross-clippy-usb boards 'qemu') _cl
 
 # Cross-clippy only the log crates (the log server component, its log_v1 interface crates, the client library, libserial-trace, which sends through it, and log-test's probe) for a board with a feature set
 _cross-clippy-log board=boards features='': _alruna
-    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ board }}' --profile lint -- \
+    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ board }}' --profile lint \
+      --rustflags '{{ if features =~ 'qemu' { '--cfg qemu' } else { '' } }}' -- \
     cargo clippy {{ target_json }} \
-      {{ if features != '' { '--features=' + features } else { '' } }} \
       {{ rust_std }} \
       -p log-server -p vesper-log-protocol -p log-interface -p log-interface-client -p vesper-log-client -p vesper-serial-trace -p log-probe \
       -- --deny warnings --allow deprecated --allow clippy::map_unwrap_or --allow clippy::doc_markdown
@@ -1432,9 +1435,9 @@ _clippy-log: (_cross-clippy-log boards '') (_cross-clippy-log boards 'qemu') _cl
 
 # Cross-clippy only Wood (the Room engine's Vesper program) for a board with a feature set
 _cross-clippy-wood board=boards features='': _alruna
-    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ board }}' --profile lint -- \
+    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ board }}' --profile lint \
+      --rustflags '{{ if features =~ 'qemu' { '--cfg qemu' } else { '' } }}' -- \
     cargo clippy {{ target_json }} \
-      {{ if features != '' { '--features=' + features } else { '' } }} \
       {{ rust_std }} \
       -p wood \
       -- --deny warnings --allow deprecated
@@ -1444,9 +1447,9 @@ _clippy-wood: (_cross-clippy-wood boards '') (_cross-clippy-wood boards 'qemu')
 
 # Cross-clippy only the audio crates (the clock manager, DMA and PWM audio components, their interface crates and the audio test client) for a board with a feature set
 _cross-clippy-audio board=boards features='': _alruna
-    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ board }}' --profile lint -- \
+    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ board }}' --profile lint \
+      --rustflags '{{ if features =~ 'qemu' { '--cfg qemu' } else { '' } }}' -- \
     cargo clippy {{ target_json }} \
-      {{ if features != '' { '--features=' + features } else { '' } }} \
       {{ rust_std }} \
       -p cprman-bcm2835 -p clock -p clock-client -p dma-bcm2835 -p dma -p dma-client -p audio-pwm-bcm2835 -p audio -p audio-client -p audio-test-client \
       -- --deny warnings --allow deprecated
@@ -1459,12 +1462,12 @@ _clippy-vesper-synth: _alruna (_host-clippy 'vesper-synth' 'synth') (_host-clipp
     {{ alruna }} run --boards '{{ boards }}' --profile lint -- \
     cargo clippy {{ target_json }} {{ rust_std }} -p vesper-synth -p midi-synth -p midi-synth-server -p midi-synth-client -p midi-player \
       -- --deny warnings --allow deprecated
-    {{ alruna }} run --boards '{{ boards }}' --profile lint -- \
-    cargo clippy {{ target_json }} {{ rust_std }} -p midi-synth -p midi-player --features qemu \
+    {{ alruna }} run --boards '{{ boards }}' --profile lint --rustflags '--cfg qemu' -- \
+    cargo clippy {{ target_json }} {{ rust_std }} -p midi-synth -p midi-player \
       -- --deny warnings --allow deprecated
-    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ boards }}' --profile lint -- \
+    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ boards }}' --profile lint --rustflags '--cfg qemu' -- \
     cargo clippy -Zjson-target-spec --target='{{ justfile_directory() / 'targets' / fp_target + '.json' }}' {{ rust_std }} \
-      -p vesper-synth -p midi-synth --features midi-synth/fp-mode,midi-synth/qemu \
+      -p vesper-synth -p midi-synth --features midi-synth/fp-mode \
       -- --deny warnings --allow deprecated
     RUSTFLAGS="{{ fixed_rustflags }}" cargo clippy -p sf2-trim -p wad-music --all-targets -- --deny warnings --allow deprecated
 

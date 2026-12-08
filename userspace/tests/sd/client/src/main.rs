@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! The program of sd-test and sdhci-test. It calls the SDHOST or the SDHCI
 //! component through the `block_v1` import Kickstart wired along the

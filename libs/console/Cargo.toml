@@ -19,7 +19,6 @@ maintenance = { status = "experimental" }
 
 [features]
 default = []
-qemu = []
 
 [dependencies]
 # aarch64-cpu = { workspace = true }

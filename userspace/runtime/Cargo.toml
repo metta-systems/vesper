@@ -15,9 +15,6 @@ version = { workspace = true }
 
 [features]
 default = []
-# Report panics and exit QEMU through semihosting (needs semihosting enabled
-# for EL0, `-semihosting-config userspace=on`).
-qemu = []
 
 [dependencies]
 cfg-if = { workspace = true }

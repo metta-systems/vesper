@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! An FP/SIMD component, and `fp-test`'s FP worker. It is built for the
 //! hard-float target (its `Cargo.toml` marks it `hard-float`), so the

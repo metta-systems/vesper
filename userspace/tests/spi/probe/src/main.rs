@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! spi-test's probe driver, for the panel node on SPI0 (`ili9341`, the
 //! MSP2202 panel of `targets/spi-panel-test.dtb`). Kickstart loads it for a

@@ -193,7 +193,7 @@ impl Provisioner<'_> {
         // One archived capability per mapped page per root: the image in both
         // roots, the source stack in the source root only.
         assert_eq!(image.archived, 2 * image.image_pages + image.stack_pages);
-        #[cfg(feature = "qemu")]
+        #[cfg(qemu)]
         {
             let count = libkickstart_loader::paging::image_table_count(builder.retained);
             let (image_start, image_end) = builder.retained.image();

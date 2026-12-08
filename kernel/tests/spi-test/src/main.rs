@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! spi-test: the spi component on SPI0 and a probe driver for the panel node
 //! on it (`targets/spi-panel-test.dtb`, the Raspberry Pi 4 tree with the
@@ -41,7 +41,7 @@ fn boot_main(dtb: u32) -> ! {
 }
 
 #[cfg_attr(
-    not(feature = "qemu"),
+    not(qemu),
     expect(
         unused_variables,
         reason = "the boot report prints over semihosting only"
@@ -114,7 +114,7 @@ pub fn run() -> ! {
     assert_eq!(bits, 1);
     semi::println!("spi-test: ✅ the panel's probe called the spi component through its parent");
     cfg_if::cfg_if! {
-        if #[cfg(feature = "qemu")] {
+        if #[cfg(qemu)] {
             libqemu::semihosting::exit_success()
         } else {
             libcpu::endless_sleep()

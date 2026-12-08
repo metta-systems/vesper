@@ -87,14 +87,14 @@ pub mod semihosting {
 macro_rules! semi_print {
     // semi::print!("a {} event", "log")
     ($($arg:tt)+) => {
-        #[cfg(feature = "qemu")]
+        #[cfg(qemu)]
         {
             let mut buf = [0_u8; 4096]; // Increase this buffer size to allow dumping larger panic texts.
             $crate::semihosting::sys_write0_call(
                 ::libprint::format_cstr(&mut buf, core::format_args!($($arg)+)).unwrap(),
             );
         }
-        #[cfg(not(feature = "qemu"))]
+        #[cfg(not(qemu))]
         {}
     };
 }
@@ -103,26 +103,26 @@ macro_rules! semi_print {
 macro_rules! semi_println {
     // semi::println!()
     () => {
-        #[cfg(feature = "qemu")]
+        #[cfg(qemu)]
         {
             let mut buf = [0_u8; 4096]; // Increase this buffer size to allow dumping larger panic texts.
             $crate::semihosting::sys_write0_call(
                 ::libprint::format_cstr(&mut buf, core::format_args_nl!("")).unwrap(),
             );
         }
-        #[cfg(not(feature = "qemu"))]
+        #[cfg(not(qemu))]
         {}
     };
     // semi::println!("a {} event", "log")
     ($($arg:tt)+) => {
-        #[cfg(feature = "qemu")]
+        #[cfg(qemu)]
         {
             let mut buf = [0_u8; 4096]; // Increase this buffer size to allow dumping larger panic texts.
             $crate::semihosting::sys_write0_call(
                 ::libprint::format_cstr(&mut buf, core::format_args_nl!($($arg)+)).unwrap(),
             );
         }
-        #[cfg(not(feature = "qemu"))]
+        #[cfg(not(qemu))]
         {}
     };
 }

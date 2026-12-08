@@ -18,14 +18,6 @@ default = []
 debug_kernel = ["kickstart/debug_kernel", "libkicktest/debug_kernel", "libobject/debug_kernel", "nucleus/debug_kernel"]
 jtag = ["kickstart/jtag"]
 noserial = []
-# Build for running under QEMU with semihosting, so exit reports the result.
-qemu = [
-  "kickstart/qemu",
-  "libexception/qemu",
-  "libkicktest/qemu",
-  "libmachine/qemu",
-  "nucleus/qemu",
-]
 
 [dependencies]
 aarch64-cpu = { workspace = true }

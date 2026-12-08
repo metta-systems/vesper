@@ -97,7 +97,7 @@ mod component {
     /// Slot of the component's table where a boot test installs a Notification;
     /// the component signals it once every port of the hub has settled and a
     /// device sits behind the hub.
-    #[cfg(feature = "qemu")]
+    #[cfg(qemu)]
     const REPORT_SLOT: u32 = 250;
     /// Milliseconds between two looks at the root port while no device is there.
     const ROOT_POLL_MS: u32 = 100;
@@ -1089,7 +1089,7 @@ mod component {
                         "usb-core: every port of the hub has settled: {behind} devices behind it"
                     );
                     if behind > 0 {
-                        #[cfg(feature = "qemu")]
+                        #[cfg(qemu)]
                         self.report();
                     }
                 }
@@ -1406,8 +1406,8 @@ mod component {
         }
 
         /// Signal the boot test's Notification. Only the QEMU boot tests install
-        /// one, so only images built with the `qemu` feature have this.
-        #[cfg(feature = "qemu")]
+        /// one, so only QEMU builds (`cfg(qemu)`) have this.
+        #[cfg(qemu)]
         fn report(&self) {
             let key = libobject::NotificationKey::from_key(libdevice_driver::local_key(
                 self.init.table,

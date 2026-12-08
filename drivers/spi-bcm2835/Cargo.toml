@@ -18,7 +18,6 @@ publish = false
 default = []
 # Opt in to standard host integration tests of the divisor and write sequence.
 host-tests = []
-qemu = ["libuser/qemu"]
 
 [dependencies]
 arbitrary-int = { workspace = true }

@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! audio-test: the clock manager component, the DMA controller component, the
 //! PWM audio driver and a client of its `audio_v1`, loaded by Kickstart
@@ -275,7 +275,7 @@ pub fn run() -> ! {
         "audio-test: ✅ the PWM clock runs at 100 MHz through clock_v1, DMA chains run through dma_v1, PCM streams through audio_v1"
     );
     cfg_if::cfg_if! {
-        if #[cfg(feature = "qemu")] {
+        if #[cfg(qemu)] {
             libqemu::semihosting::exit_success()
         } else {
             // On the board the components stay up: this Thread waits for good

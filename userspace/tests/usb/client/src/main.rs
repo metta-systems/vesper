@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! usb-test's program. It calls the DWC2 host controller component through the
 //! `usb_hcd_v1` import Kickstart wired along the controller's compatible
@@ -181,7 +181,7 @@ fn check_polling(hcd: &mut Pipes<'_>, speed: Speed) {
             "the report is tagged with the pipe's handle"
         );
     }
-    #[cfg(feature = "qemu")]
+    #[cfg(qemu)]
     libuser::semihosting::println!(
         "usb-test-client: the hub's status-change pipe {:#x} reported through the channel",
         status.handle
@@ -576,7 +576,7 @@ fn main(init_va: u64) -> ! {
             _ => None,
         })
         .count();
-    #[cfg(feature = "qemu")]
+    #[cfg(qemu)]
     libuser::semihosting::println!(
         "usb-test-client: root port {speed:?}: device at address {ROOT_ADDRESS}, class {:#x}, vendor {:#06x} product {:#06x}, {interfaces} interfaces",
         root.class_code,

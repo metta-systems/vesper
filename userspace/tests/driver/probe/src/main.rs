@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! driver-test's probe driver (see `driver-protocol`). It checks what its
 //! init page hands it: it maps its register pages, reads an identifying
@@ -121,11 +121,7 @@ const MAX_LATE_NS: u64 = 5_000_000;
 /// can stand still for several milliseconds while the others run, kernel
 /// included; one such stretch makes a wake or two late, so three may be.
 /// Without priorities nearly every wake is late.
-const ON_TIME_WAKES: u32 = if cfg!(feature = "qemu") {
-    SLEEPS - 3
-} else {
-    SLEEPS
-};
+const ON_TIME_WAKES: u32 = if cfg!(qemu) { SLEEPS - 3 } else { SLEEPS };
 
 /// Block for good on the probe's `EventCount`, which never reaches the target.
 fn park(init: &DriverInit) -> ! {

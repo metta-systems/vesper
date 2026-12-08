@@ -20,8 +20,6 @@ debug_kernel = ["kickstart/debug_kernel", "libkicktest/debug_kernel", "nucleus/d
 # block waiting for JTAG probe attach at the start of kernel main.
 jtag = ["kickstart/jtag"]
 noserial = []
-# Build for running under QEMU with semihosting, so various halt/reboot options would for example quit QEMU instead.
-qemu = ["kickstart/qemu", "libkicktest/qemu", "nucleus/qemu"]
 # The nucleus binary's IPI round-trip hook: the test-kernel recipes pass one feature list
 # to this crate and to the separately built nucleus, which needs it (`just _test-smp`,
 # `boot-smp-test`); the library side is always on through the dependency.

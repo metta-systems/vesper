@@ -257,7 +257,7 @@ pub fn frame_main(_init_va: u64) -> ! {
                 .is_some_and(|display| matches!(display.memory, Memory::Scanout(_)))
         })
     };
-    #[cfg(feature = "qemu")]
+    #[cfg(qemu)]
     let mut frames = 0_u32;
     loop {
         let mut drew = false;
@@ -267,7 +267,7 @@ pub fn frame_main(_init_va: u64) -> ! {
             };
             draw(&snapshot);
             drew = true;
-            #[cfg(feature = "qemu")]
+            #[cfg(qemu)]
             if index == 0 {
                 frames += 1;
                 report(&snapshot, frames);
@@ -396,7 +396,7 @@ fn requeue(index: usize, rect: &Rect) {
 
 /// Say what the first frames drew on output 0, for the test that boots the
 /// compositor.
-#[cfg(feature = "qemu")]
+#[cfg(qemu)]
 fn report(snapshot: &Snapshot, frames: u32) {
     use libuser::semihosting as semi;
     let Memory::Scanout(framebuffer) = snapshot.display.memory else {

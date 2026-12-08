@@ -438,17 +438,17 @@ fn lamp(init_va: u64) -> ! {
         let mut focus = Focus::open(&compositor);
         let mut screen = mapped_screen();
         let mut painter = Painter::new(&mut screen, order());
-        #[cfg(feature = "qemu")]
+        #[cfg(qemu)]
         let reader = mapped_screen();
-        #[cfg(feature = "qemu")]
+        #[cfg(qemu)]
         let mut frames = 0_u32;
         let mut lava = Lava::new(LAMP_COLUMNS, LAMP_ROWS, LAMP_CELL, 0x5eed_1a7a);
         loop {
             if !focus.focused {
-                #[cfg(feature = "qemu")]
+                #[cfg(qemu)]
                 libuser::semihosting::println!("lamp: paused after frame {frames}, unfocused");
                 focus.wait_for_focus(&compositor);
-                #[cfg(feature = "qemu")]
+                #[cfg(qemu)]
                 libuser::semihosting::println!("lamp: resumed, focused");
             }
             lava.step();
@@ -461,11 +461,11 @@ fn lamp(init_va: u64) -> ! {
                 LAMP_COLUMNS * LAMP_CELL,
                 LAMP_ROWS * LAMP_CELL,
             );
-            #[cfg(feature = "qemu")]
+            #[cfg(qemu)]
             {
                 frames += 1;
             }
-            #[cfg(feature = "qemu")]
+            #[cfg(qemu)]
             if frames == 1 || frames == 20 {
                 let lit = (0..LAMP_ROWS)
                     .step_by(8)

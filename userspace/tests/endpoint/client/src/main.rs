@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! A rendezvous client Thread. Several run in the client `AddressSpace`; each
 //! gets its index in `x0`, sends its requests through the endpoint, records

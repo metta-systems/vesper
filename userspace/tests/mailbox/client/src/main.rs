@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! mailbox-test's client, loaded for the vcsm node. It calls the
 //! mailbox component through the `mailbox_v1` import Kickstart wired along
@@ -55,7 +55,7 @@ fn background(init_va: u64) -> ! {
 }
 
 /// Report the firmware's answers (under QEMU, on the semihosting console).
-#[cfg(feature = "qemu")]
+#[cfg(qemu)]
 fn report(revision: u32, serial: u64, uart_hz: u32, uart_on: bool) {
     use libuser::semihosting as semi;
 
@@ -64,18 +64,18 @@ fn report(revision: u32, serial: u64, uart_hz: u32, uart_on: bool) {
     );
 }
 
-#[cfg(not(feature = "qemu"))]
+#[cfg(not(qemu))]
 fn report(_revision: u32, _serial: u64, _uart_hz: u32, _uart_on: bool) {}
 
 /// Report the core clock's current and fastest rates (under QEMU).
-#[cfg(feature = "qemu")]
+#[cfg(qemu)]
 fn report_core(core_hz: u32, core_max_hz: u32) {
     use libuser::semihosting as semi;
 
     semi::println!("mailbox-test-client: core clock {core_hz} Hz, at most {core_max_hz} Hz");
 }
 
-#[cfg(not(feature = "qemu"))]
+#[cfg(not(qemu))]
 fn report_core(_core_hz: u32, _core_max_hz: u32) {}
 
 /// A request of one tag with `value_words` zeroed value words: header, tag,
@@ -217,7 +217,7 @@ fn vc_memory(mailbox: &Client) -> (u64, u64) {
 }
 
 /// Report where the framebuffer and the `VideoCore` memory are (under QEMU).
-#[cfg(feature = "qemu")]
+#[cfg(qemu)]
 fn report_framebuffer(address: u64, bytes: u32, vc_base: u64, vc_size: u64) {
     use libuser::semihosting as semi;
 
@@ -226,7 +226,7 @@ fn report_framebuffer(address: u64, bytes: u32, vc_base: u64, vc_size: u64) {
     );
 }
 
-#[cfg(not(feature = "qemu"))]
+#[cfg(not(qemu))]
 fn report_framebuffer(_address: u64, _bytes: u32, _vc_base: u64, _vc_size: u64) {}
 
 /// The fb component: it configured the display's first mode at start, so a
@@ -351,14 +351,14 @@ fn check_frames(init: &libdevice_driver::DriverInit, fb: &FbClient, address: u64
 }
 
 /// Report what was handed out (under QEMU).
-#[cfg(feature = "qemu")]
+#[cfg(qemu)]
 fn report_frames(frames: u32, start: u64, end: u64) {
     use libuser::semihosting as semi;
 
     semi::println!("mailbox-test-client: {frames} Frames cover {start:#x}..{end:#x}");
 }
 
-#[cfg(not(feature = "qemu"))]
+#[cfg(not(qemu))]
 fn report_frames(_frames: u32, _start: u64, _end: u64) {}
 
 fn main(init_va: u64) -> ! {

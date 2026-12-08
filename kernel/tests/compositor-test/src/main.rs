@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! compositor-test: the DWC2 host controller component, the PL011 driver, the
 //! mailbox and fb components, the USB core, the USB HID component and the
@@ -149,7 +149,7 @@ pub fn run() -> ! {
 
     semi::println!("compositor-test: ✅ the compositor owns the input stream");
     cfg_if::cfg_if! {
-        if #[cfg(feature = "qemu")] {
+        if #[cfg(qemu)] {
             libqemu::semihosting::exit_success()
         } else {
             // On the board the components keep serving whoever types: this

@@ -6,7 +6,7 @@
 // Host tests build this binary natively too; it is only an empty `main` there.
 #![cfg_attr(target_os = "vesper", no_std, no_main)]
 // libqemu's semihosting `println!` (the lamp's progress under QEMU) expands to it.
-#![cfg_attr(all(target_os = "vesper", feature = "qemu"), feature(format_args_nl))]
+#![cfg_attr(all(target_os = "vesper", qemu), feature(format_args_nl))]
 
 //! `draw-demo`: the shell's `draw` without the shell. It asks the compositor for
 //! a window as soon as it starts, paints the shell's scene in it and leaves the

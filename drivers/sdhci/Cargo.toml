@@ -18,8 +18,6 @@ publish = false
 default = []
 # Opt in to standard host integration tests of the register values and descriptors.
 host-tests = []
-# Also serve the Arasan controller (`brcm,bcm2835-sdhci`), which holds QEMU's card.
-qemu = ["libuser/qemu", "liblog-client/qemu"]
 
 [dependencies]
 arbitrary-int = { workspace = true }

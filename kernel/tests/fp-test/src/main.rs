@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `libqemu::semihosting::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! fp-test: FP/SIMD state per `AddressSpace`, end to end.
 //!
@@ -37,9 +37,9 @@
 /// otherwise.
 macro_rules! report_line {
     ($($argument:tt)+) => {{
-        #[cfg(feature = "qemu")]
+        #[cfg(qemu)]
         libqemu::semihosting::println!($($argument)+);
-        #[cfg(not(feature = "qemu"))]
+        #[cfg(not(qemu))]
         kickstart::early_console::print_line(format_args!($($argument)+));
     }};
 }
@@ -486,7 +486,7 @@ pub fn run() -> ! {
     };
     report_line!("fp-test: ✅ FP/SIMD state per AddressSpace passed ({guard})");
     cfg_if::cfg_if! {
-        if #[cfg(feature = "qemu")] {
+        if #[cfg(qemu)] {
             libqemu::semihosting::exit_success()
         } else {
             libcpu::endless_sleep()

@@ -15,7 +15,6 @@ version = { workspace = true }
 
 [features]
 default = []
-qemu = ["libuser/qemu"]
 
 [dependencies]
 # libqemu's semihosting print macros expand to ::libprint::format_cstr().

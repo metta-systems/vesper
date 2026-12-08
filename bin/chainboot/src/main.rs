@@ -117,7 +117,7 @@ fn wait_for_host(wait: Wait, led: &mut Blinker) -> Option<u8> {
         }
         beacon_count = beacon_count.saturating_add(1);
         let uptime = libtime::time::time_manager().uptime();
-        #[cfg(not(feature = "qemu"))]
+        #[cfg(not(qemu))]
         let _: Duration = uptime;
         semi::println!(
             "⏪ Beacon #{beacon_count} at {}.{:03}s (sending ^C^C^C)",
@@ -134,7 +134,7 @@ fn wait_for_host(wait: Wait, led: &mut Blinker) -> Option<u8> {
         while since(beaconed) < wait.beacon_period {
             if let Some(b) = console().read_byte_nonblocking() {
                 let now = libtime::time::time_manager().uptime();
-                #[cfg(not(feature = "qemu"))]
+                #[cfg(not(qemu))]
                 let _: Duration = now;
                 semi::println!(
                     "⏪ Host byte 0x{b:02x} received at {}.{:03}s",
@@ -148,7 +148,7 @@ fn wait_for_host(wait: Wait, led: &mut Blinker) -> Option<u8> {
         }
 
         let waited = since(beaconed);
-        #[cfg(not(feature = "qemu"))]
+        #[cfg(not(qemu))]
         let _: Duration = waited;
         semi::println!(
             "⏪ No host data after {}.{:03}s, retrying beacon",
@@ -183,7 +183,7 @@ fn answer_rate_request(clock: u32) -> Option<u32> {
         }
         Err(why) => {
             // Only the transmitter not draining fails here: nobody hears it.
-            #[cfg(not(feature = "qemu"))]
+            #[cfg(not(qemu))]
             let _: &str = why;
             semi::println!("⏪ Accepted {rate} baud but stayed: {why}");
             None
@@ -267,7 +267,7 @@ fn kernel_main(dtb: u32, max_kernel_size: u64, bringup: platform::Bringup) -> ! 
                 }
                 Err(why) => {
                     // Only the transmitter not draining fails here: nobody hears it.
-                    #[cfg(not(feature = "qemu"))]
+                    #[cfg(not(qemu))]
                     let _: &str = why;
                     semi::println!("⏪ Could not go back to {BOOT_BAUD_RATE} baud: {why}");
                 }

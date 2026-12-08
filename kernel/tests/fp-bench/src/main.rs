@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `libqemu::semihosting::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! fp-bench: what FP/SIMD state per `AddressSpace` costs, on the board.
 //!
@@ -65,9 +65,9 @@ fn boot_main(dtb: u32) -> ! {
 /// otherwise.
 macro_rules! report_line {
     ($($argument:tt)+) => {{
-        #[cfg(feature = "qemu")]
+        #[cfg(qemu)]
         libqemu::semihosting::println!($($argument)+);
-        #[cfg(not(feature = "qemu"))]
+        #[cfg(not(qemu))]
         kickstart::early_console::print_line(format_args!($($argument)+));
     }};
 }
@@ -84,7 +84,7 @@ const CALL_INTEGER_SLOT: u32 = 7;
 const CALL_FP_SLOT: u32 = 8;
 /// Frames per run: a short run under QEMU, about a second per variant on the
 /// board.
-const FRAMES: u64 = if cfg!(feature = "qemu") { 20 } else { 10_000 };
+const FRAMES: u64 = if cfg!(qemu) { 20 } else { 10_000 };
 /// Stride of the scheduler's record table, and where its Frame is mapped in
 /// the builder's `AddressSpace`.
 const RECORD_STRIDE: u32 = 192;
@@ -380,7 +380,7 @@ pub fn run() -> ! {
     report_line!("fp-bench: nucleus FP totals {totals:?}");
     report_line!("fp-bench: ✅ done ({guard})");
     cfg_if::cfg_if! {
-        if #[cfg(feature = "qemu")] {
+        if #[cfg(qemu)] {
             libqemu::semihosting::exit_success()
         } else {
             libcpu::endless_sleep()

@@ -1,6 +1,6 @@
 #![no_std]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! Runtime for EL0 userspace components.
 //!
@@ -110,7 +110,7 @@ impl core::fmt::Write for ConsoleLine {
 /// Print `line` and a newline on the panic console, if the component has one.
 /// On hardware only: under `qemu` the line is on semihosting already.
 fn console_line(line: core::fmt::Arguments<'_>) {
-    if cfg!(feature = "qemu") {
+    if cfg!(qemu) {
         return;
     }
     if let Some(console) = panic_console() {
@@ -150,7 +150,9 @@ fn panic(info: &PanicInfo) -> ! {
         }
     }
     cfg_if::cfg_if! {
-        if #[cfg(feature = "qemu")] {
+        // A QEMU build ends the run through semihosting, which QEMU must
+        // enable for EL0 (`-semihosting-config userspace=on`).
+        if #[cfg(qemu)] {
             semi::exit_failure()
         } else {
             halt()

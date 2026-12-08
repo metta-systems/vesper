@@ -1,7 +1,7 @@
 // The component runs on Vesper only; see the host stub below.
 #![cfg_attr(target_os = "vesper", no_std, no_main)]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(all(target_os = "vesper", feature = "qemu"), feature(format_args_nl))]
+#![cfg_attr(all(target_os = "vesper", qemu), feature(format_args_nl))]
 
 //! The dma component: the one owner of the BCM2835 DMA controller, behind
 //! `dma_v1` (see `interfaces/dma_v1.if`; AUDIO-1 of
@@ -547,7 +547,7 @@ mod component {
 
     /// Trace what the component was handed: the channels, the interrupts and
     /// the channels on each, and where the control blocks live.
-    #[cfg(feature = "qemu")]
+    #[cfg(qemu)]
     fn trace_setup(init: &DriverInit, channels: Channels, slots_bus: u32) {
         let interrupts = init.interrupts();
         semi::println!(
@@ -581,7 +581,7 @@ mod component {
             device_address(init, init.regions()[0].start).expect("dma: registers mapped");
         let (slots, slots_bus) = slots_page(init, next_slot);
         let channels = Channels::new(u32::try_from(init.dma_channel_mask).unwrap_or(0));
-        #[cfg(feature = "qemu")]
+        #[cfg(qemu)]
         trace_setup(init, channels, slots_bus);
         let turns = UntypedKey::from_key(RawKey::from_wire(init.memory))
             .retype(

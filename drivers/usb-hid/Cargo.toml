@@ -18,7 +18,6 @@ publish = false
 default = []
 # Opt in to standard host integration tests of the report decoding.
 host-tests = []
-qemu = ["libserial-trace/qemu", "libuser/qemu"]
 
 [dependencies]
 libio-channel = { workspace = true }

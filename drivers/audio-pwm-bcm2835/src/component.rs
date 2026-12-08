@@ -350,7 +350,7 @@ impl DmaPages {
     /// Clean and discard bytes `start..end` of page `index`: before the DMA
     /// controller writes them (no dirty line may be written back over its
     /// bytes) and again after (no stale line may be read).
-    #[cfg_attr(not(feature = "qemu"), allow(dead_code))]
+    #[cfg_attr(not(qemu), allow(dead_code))]
     fn discard(&self, index: usize, start: u64, end: u64) {
         self.frame(index)
             .clean_invalidate_data(start, end)
@@ -598,13 +598,13 @@ fn main(init_va: u64) -> ! {
     assert_eq!(rate, timing().clock_hz, "audio: the PWM clock's rate");
     let dma = dma_v1::Client::new(dma_v1::Bindings::from_imports(init.imports()));
 
-    #[cfg(feature = "qemu")]
+    #[cfg(qemu)]
     let (mut output, next_slot) = {
         emulated::check_refusals(&mut trace, &clock);
         let next_slot = emulated::check_dma(&mut trace, init, &dma, init.first_free_slot);
         emulated::Capture::new(init, &dma, next_slot)
     };
-    #[cfg(not(feature = "qemu"))]
+    #[cfg(not(qemu))]
     let (mut output, next_slot) = {
         let (mut pwm, next_slot) = board::Pwm::new(init, &dma);
         pwm.probe_fifo_drain(&mut trace);
@@ -698,15 +698,15 @@ impl core::fmt::Display for DmaChannelStatus {
     }
 }
 
-#[cfg(feature = "qemu")]
+#[cfg(qemu)]
 use emulated::Capture as Output;
 
-#[cfg(not(feature = "qemu"))]
+#[cfg(not(qemu))]
 use board::Pwm as Output;
 
 /// The output on the board: the PWM block fed by a DMA ring paced by its
 /// DREQ.
-#[cfg(not(feature = "qemu"))]
+#[cfg(not(qemu))]
 mod board {
     use {
         super::{DmaChannelStatus, DmaPages, PERIOD_TIMEOUT_NS, dma_events, dma_v1, timing},
@@ -1034,7 +1034,7 @@ mod board {
 
 /// What QEMU can check: the clock manager's and the DMA controller's models,
 /// without the PWM block, and the stream through a capture buffer.
-#[cfg(feature = "qemu")]
+#[cfg(qemu)]
 mod emulated {
     use {
         super::{

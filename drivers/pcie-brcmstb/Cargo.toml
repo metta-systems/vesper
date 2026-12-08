@@ -18,7 +18,6 @@ publish = false
 default = []
 # Opt in to standard host integration tests of the register sequence.
 host-tests = []
-qemu = ["libuser/qemu", "liblog-client/qemu"]
 
 [dependencies]
 arbitrary-int = { workspace = true }

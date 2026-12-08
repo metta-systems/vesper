@@ -34,13 +34,6 @@ fp_entry_trap = []
 # block waiting for JTAG probe attach at the start of kernel main.
 jtag = ["libmachine/jtag"]
 noserial = [] #"libplatform/noserial"
-# Build for running under QEMU with semihosting, so various halt/reboot options would for example quit QEMU instead.
-qemu = [
-  "libconsole/qemu",
-  "libexception/qemu",
-  "libmachine/qemu",
-  # "libplatform/qemu",
-]
 
 [dependencies]
 aarch64-cpu = { workspace = true }
@@ -70,10 +63,6 @@ tock-registers = { workspace = true }
 
 [dev-dependencies]
 libboot = { workspace = true }
-# Test binaries have no UART console registered, so libconsole's semihosting
-# mirror is their only output path. It is gated on libconsole's own `qemu`
-# feature (cfg(test) does not apply to dependencies of a test binary).
-libconsole = { workspace = true, features = ["qemu"] }
 libexception = { workspace = true, features = ["test_build"] }
 liblocking = { workspace = true }
 libqemu = { workspace = true }

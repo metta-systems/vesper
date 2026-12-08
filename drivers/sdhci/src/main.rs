@@ -94,13 +94,15 @@ mod component {
     // The imports this component records in its ELF (`interfaces/imports.if`).
     include!(concat!(env!("OUT_DIR"), "/imports.rs"));
 
-    #[cfg(feature = "qemu")]
+    // QEMU builds also serve the Arasan controller (`brcm,bcm2835-sdhci`),
+    // which holds QEMU's card.
+    #[cfg(qemu)]
     driver_compatible!(
         "brcm,bcm2711-emmc2",
         "brcm,bcm2712-sdhci",
         "brcm,bcm2835-sdhci"
     );
-    #[cfg(not(feature = "qemu"))]
+    #[cfg(not(qemu))]
     driver_compatible!("brcm,bcm2711-emmc2", "brcm,bcm2712-sdhci");
 
     /// `DriverInit::compatible_index` of `brcm,bcm2712-sdhci`, whose node's

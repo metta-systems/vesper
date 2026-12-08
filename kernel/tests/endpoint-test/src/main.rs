@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! endpoint-test: separately linked EL0 components, and a rendezvous through
 //! a third-party endpoint component.
@@ -420,7 +420,7 @@ pub fn run() -> ! {
     }
     semi::println!("Endpoint rendezvous across three EL0 components passed");
     cfg_if::cfg_if! {
-        if #[cfg(feature = "qemu")] {
+        if #[cfg(qemu)] {
             libqemu::semihosting::exit_success()
         } else {
             libcpu::endless_sleep()

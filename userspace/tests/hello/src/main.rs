@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! Smoke-test EL0 component. Its loader passes a Notification key in `x0`;
 //! the component prints from EL0, signals that Notification, then parks on it

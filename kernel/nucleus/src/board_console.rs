@@ -41,7 +41,7 @@ pub fn attached() -> bool {
 
 /// Whether lines go to the board console: one is attached, outside QEMU.
 fn printing() -> bool {
-    !cfg!(feature = "qemu") && attached()
+    !cfg!(qemu) && attached()
 }
 
 /// Print `line` and a newline on the board console.

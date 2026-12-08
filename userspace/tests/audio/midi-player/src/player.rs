@@ -54,14 +54,14 @@ const SUMMARY_PERIODS: u64 = 256;
 
 /// Periods played before closing: two summaries under QEMU, for good on the
 /// board.
-const PERIOD_LIMIT: Option<u64> = if cfg!(feature = "qemu") {
+const PERIOD_LIMIT: Option<u64> = if cfg!(qemu) {
     Some(2 * SUMMARY_PERIODS)
 } else {
     None
 };
 
 /// Give up with `reason`: under QEMU the panic fails the run.
-#[cfg(feature = "qemu")]
+#[cfg(qemu)]
 fn give_up(_init: &DriverInit, reason: &str) -> ! {
     log::error!("{reason}; not playing");
     panic!("midi-player: {reason}");
@@ -69,7 +69,7 @@ fn give_up(_init: &DriverInit, reason: &str) -> ! {
 
 /// Give up with `reason`: on the board the line reaches the UART and the
 /// program parks.
-#[cfg(not(feature = "qemu"))]
+#[cfg(not(qemu))]
 fn give_up(init: &DriverInit, reason: &str) -> ! {
     log::error!("{reason}; not playing");
     park(init)

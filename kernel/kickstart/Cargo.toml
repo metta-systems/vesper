@@ -24,14 +24,6 @@ noserial = [] #"libplatform/noserial"
 # smp-test's cross-core coherency round: each secondary core takes part in it before it
 # idles.
 smp_test = []
-# Build for running under QEMU with semihosting, so various halt/reboot options would for example quit QEMU instead.
-qemu = [
-  # "libconsole/qemu",
-  "libexception/qemu",
-  "libmachine/qemu",
-  "nucleus/qemu",
-  # "libplatform/qemu",
-]
 
 [dependencies]
 aarch64-cpu = { workspace = true }

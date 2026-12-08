@@ -2,7 +2,7 @@
 // runs on Vesper.
 #![cfg_attr(target_os = "vesper", no_std, no_main)]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(all(target_os = "vesper", feature = "qemu"), feature(format_args_nl))]
+#![cfg_attr(all(target_os = "vesper", qemu), feature(format_args_nl))]
 
 //! EL0 driver component for the BCM2835 SDHOST controller, the Raspberry Pi's
 //! SD card slot, serving `block_v1` (see `interfaces/block_v1.if`).

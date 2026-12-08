@@ -15,7 +15,6 @@ version = { workspace = true }
 
 [features]
 default = []
-qemu = ["libuser/qemu", "liblog-client/qemu"]
 
 [dependencies]
 libdevice-driver = { workspace = true }

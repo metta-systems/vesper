@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! smp-test: the secondary cores come online. Kickstart releases them through the
 //! start-method component the device tree names; each reports, at EL1 with its MMU and
@@ -146,7 +146,7 @@ pub fn run() -> ! {
         ),
     );
     // QEMU's raspi3b and raspi4b model four cores, the boot core first.
-    #[cfg(feature = "qemu")]
+    #[cfg(qemu)]
     {
         passed &= check(
             released == 0b1110,
@@ -197,7 +197,7 @@ pub fn run() -> ! {
     finish(passed)
 }
 
-#[cfg(feature = "qemu")]
+#[cfg(qemu)]
 fn finish(passed: bool) -> ! {
     if passed {
         libqemu::semihosting::exit_success()
@@ -205,7 +205,7 @@ fn finish(passed: bool) -> ! {
     libqemu::semihosting::exit_failure()
 }
 
-#[cfg(not(feature = "qemu"))]
+#[cfg(not(qemu))]
 fn finish(_passed: bool) -> ! {
     libcpu::endless_sleep()
 }

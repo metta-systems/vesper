@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! preempt-test: interrupts and the kernel-owned tick end to end.
 //!
@@ -799,7 +799,7 @@ pub fn run() -> ! {
 
     semi::println!("preempt-test: ✅ preemption, tick, clock and budget checks passed");
     cfg_if::cfg_if! {
-        if #[cfg(feature = "qemu")] {
+        if #[cfg(qemu)] {
             libqemu::semihosting::exit_success()
         } else {
             libcpu::endless_sleep()

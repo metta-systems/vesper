@@ -18,9 +18,6 @@ default = []
 # Opt in to the host tests of the library (they read the test song,
 # userspace/midi-synth/fixtures/wtk1-prelude1.mid).
 host-tests = []
-# Under QEMU the program plays a bounded number of periods, closes and reports;
-# its log shows on the semihosting console too.
-qemu = ["libuser/qemu", "liblog-client/qemu"]
 
 [dependencies]
 # The midi_synth_v1 packet protocol, the data pages' layout and the service

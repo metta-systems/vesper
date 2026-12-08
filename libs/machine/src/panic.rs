@@ -26,9 +26,9 @@ pub fn handler(info: &PanicInfo) -> ! {
     print_panic_info(info);
     // Under QEMU a panic ends the run with a failure status, so test runs
     // report it instead of hanging.
-    #[cfg(feature = "qemu")]
+    #[cfg(qemu)]
     libqemu::semihosting::exit_failure();
-    #[cfg(not(feature = "qemu"))]
+    #[cfg(not(qemu))]
     libcpu::endless_sleep()
 }
 
@@ -62,8 +62,8 @@ fn panic_prevent_reenter() {
         return;
     }
 
-    #[cfg(feature = "qemu")]
+    #[cfg(qemu)]
     libqemu::semihosting::exit_failure();
-    #[cfg(not(feature = "qemu"))]
+    #[cfg(not(qemu))]
     libcpu::endless_sleep()
 }

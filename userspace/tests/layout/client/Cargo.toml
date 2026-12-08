@@ -15,7 +15,6 @@ version = { workspace = true }
 
 [features]
 default = []
-qemu = ["libuser/qemu"]
 
 [dependencies]
 compositor-client = { workspace = true }

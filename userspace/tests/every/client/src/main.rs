@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! every-test's client: it imports `echo_v1 via every max 2`, so Kickstart
 //! links `count` once to each of the first two of the three loaded exporters.

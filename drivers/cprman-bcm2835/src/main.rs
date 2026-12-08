@@ -1,7 +1,7 @@
 // The component runs on Vesper only; see the host stub below.
 #![cfg_attr(target_os = "vesper", no_std, no_main)]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(all(target_os = "vesper", feature = "qemu"), feature(format_args_nl))]
+#![cfg_attr(all(target_os = "vesper", qemu), feature(format_args_nl))]
 
 //! The cprman component: the one owner of the BCM2835 or BCM2711 clock
 //! manager, behind `clock_v1` (see `interfaces/clock_v1.if`).

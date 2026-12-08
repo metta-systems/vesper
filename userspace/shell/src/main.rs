@@ -2,7 +2,7 @@
 // Vesper.
 #![cfg_attr(target_os = "vesper", no_std, no_main)]
 // libqemu's semihosting `println!` (the lamp's progress under QEMU) expands to it.
-#![cfg_attr(all(target_os = "vesper", feature = "qemu"), feature(format_args_nl))]
+#![cfg_attr(all(target_os = "vesper", qemu), feature(format_args_nl))]
 
 //! The shell: a command prompt on the serial console.
 //!
@@ -227,7 +227,7 @@ mod program {
         layout: Option<LayoutClient>,
         init: &'static DriverInit,
         /// Resets the board; under QEMU `end` exits it instead.
-        #[cfg_attr(feature = "qemu", allow(dead_code))]
+        #[cfg_attr(qemu, allow(dead_code))]
         power: PowerClient,
     }
 
@@ -380,13 +380,13 @@ mod program {
     }
 
     /// Leave the shell: shut QEMU down.
-    #[cfg(feature = "qemu")]
+    #[cfg(qemu)]
     fn end(_services: &Services) -> ! {
         libuser::semihosting::exit_success()
     }
 
     /// Leave the shell: reset the board.
-    #[cfg(not(feature = "qemu"))]
+    #[cfg(not(qemu))]
     fn end(services: &Services) -> ! {
         // A reset that works never returns; if it is refused there is nothing
         // left to do but stop.

@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! capability-test: what the boot Thread can do with the capabilities
 //! Kickstart hands it — boot-table invariants, the issued debug console key,
@@ -38,7 +38,7 @@ pub fn run() -> ! {
     {
         suite::run();
         cfg_if::cfg_if! {
-            if #[cfg(feature = "qemu")] {
+            if #[cfg(qemu)] {
                 libqemu::semihosting::exit_success()
             } else {
                 libcpu::endless_sleep()

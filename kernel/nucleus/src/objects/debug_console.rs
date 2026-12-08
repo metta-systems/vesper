@@ -39,7 +39,7 @@ impl DebugConsole {
             // active through the call.
             *byte = unsafe { read_byte(address + offset, reader) };
         }
-        #[cfg(feature = "qemu")]
+        #[cfg(qemu)]
         if let Ok(text) = core::ffi::CStr::from_bytes_until_nul(&copy) {
             libqemu::semihosting::sys_write0_call(text);
         }

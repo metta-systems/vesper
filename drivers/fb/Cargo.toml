@@ -17,7 +17,6 @@ version = { workspace = true }
 default = []
 # Opt in to standard host integration tests of the property buffers.
 host-tests = []
-qemu = ["libuser/qemu"]
 
 [dependencies]
 fb = { workspace = true }

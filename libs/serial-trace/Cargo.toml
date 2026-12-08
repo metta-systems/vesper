@@ -24,9 +24,6 @@ libserial-channel = { workspace = true }
 libprint = { workspace = true }
 libuser = { workspace = true }
 
-[features]
-qemu = ["libuser/qemu"]
-
 [lib]
 name = "libserial_trace"
 test = false

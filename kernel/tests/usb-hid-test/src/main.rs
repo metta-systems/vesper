@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! usb-hid-test: the DWC2 host controller component, the PL011 driver, the USB
 //! core, the USB HID component and the input-trace program, loaded by Kickstart.
@@ -144,7 +144,7 @@ pub fn run() -> ! {
 
     semi::println!("usb-hid-test: ✅ usb-hid served the keyboard to input-trace");
     cfg_if::cfg_if! {
-        if #[cfg(feature = "qemu")] {
+        if #[cfg(qemu)] {
             libqemu::semihosting::exit_success()
         } else {
             // On the board the components keep serving whoever types: this

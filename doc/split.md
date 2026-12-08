@@ -76,6 +76,21 @@ port exists). Work on the physical split starts after the boundaries hold inside
      section's bounds.
    - A test kernel names a component by its list name, looked up in the archive at boot.
 
+2026-12-08:
+11. **QEMU is a build variant of its own.**
+   - QEMU and hardware builds are separate build paths that never mix: the kernel and every
+     component of a QEMU image are built for QEMU only.
+   - It is a cfg (`--cfg qemu`) set for the whole QEMU variant, as `debug_kernel` is, and not a
+     cargo feature.
+   - Semihosting carries only debug output of QEMU builds. A component's operational output
+     goes through `log_v1`; what components print over semihosting today is to be reviewed
+     against this.
+12. **`debug_kernel` is a build variant of its own, as QEMU is.**
+   - It is a cfg (`--cfg debug_kernel`) set for the whole debug build, and not a cargo feature.
+   - It enables creating the `DebugConsole` capability and handing it to components, for
+     detailed traces while debugging. A production build holds none of it, neither in the
+     kernel nor in any component.
+
 ## Three layers of a running system
 
 | Layer | Holds | Delivered as | Changes |
@@ -189,8 +204,8 @@ untrusted input.
 | Axis today | Plan |
 |---|---|
 | `target-cpu` per board set | stays: set by whoever starts the build, from the BSP's baseline; recorded in the ELF, checked at assembly ([Build configuration](#build-configuration)) |
-| `qemu` feature (semihosting output, `brcm,bcm2835-sdhci` matching) | leave components: lines go to the log server; matching by device tree or assembly option |
-| `debug_kernel` cfg | leave components where it only adds diagnostics; stays a nucleus variant |
+| `qemu` (semihosting output, `brcm,bcm2835-sdhci` matching) | stays a variant of the whole build (decision 11; done: `--cfg qemu`, no longer a cargo feature); operational output moves to `log_v1` |
+| `debug_kernel` cfg and features | a variant of the whole build, `--cfg debug_kernel` only (decision 12); `DebugConsole` absent from production builds, components included |
 | soft or hard float | a property of the component, in its own metadata (done: `[package.metadata.vesper] hard-float`) |
 | `fp-mode` and similar | a second package |
 

@@ -15,8 +15,6 @@ version = { workspace = true }
 
 [features]
 default = []
-# Under QEMU the program runs the capture test instead of playing a tone.
-qemu = ["libuser/qemu"]
 
 [dependencies]
 audio-client = { workspace = true }

@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! placement-test: the root dispatchers place Threads at run time (SMP-36).
 //!
@@ -73,7 +73,7 @@ fn placed_on(entry: KeyEntry) -> (usize, usize) {
 }
 
 #[cfg_attr(
-    not(feature = "qemu"),
+    not(qemu),
     expect(
         unused_variables,
         reason = "the boot report prints over semihosting only"
@@ -148,7 +148,7 @@ pub fn run() -> ! {
     );
     semi::println!("placement-test: ✅ the idle cores pulled {pulled} spinners from the boot core");
     cfg_if::cfg_if! {
-        if #[cfg(feature = "qemu")] {
+        if #[cfg(qemu)] {
             libqemu::semihosting::exit_success()
         } else {
             // Give the CPU back (`endless_sleep` would starve every other

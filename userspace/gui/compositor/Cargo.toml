@@ -15,7 +15,6 @@ version = { workspace = true }
 
 [features]
 default = []
-qemu = ["libserial-trace/qemu", "libuser/qemu"]
 
 [dependencies]
 compositor-server = { workspace = true }

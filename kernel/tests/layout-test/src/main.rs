@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! layout-test: `display_layout_v1`, the compositor's layout.
 //!
@@ -42,7 +42,7 @@ fn boot_main(dtb: u32) -> ! {
 }
 
 #[cfg_attr(
-    not(feature = "qemu"),
+    not(qemu),
     expect(
         unused_variables,
         reason = "the boot report prints over semihosting only"
@@ -94,7 +94,7 @@ pub fn run() -> ! {
         "layout-test: ✅ any client reads the layout, and only the one with layout #true turns and moves outputs"
     );
     cfg_if::cfg_if! {
-        if #[cfg(feature = "qemu")] {
+        if #[cfg(qemu)] {
             libqemu::semihosting::exit_success()
         } else {
             // Give the CPU back (`endless_sleep` would starve every other

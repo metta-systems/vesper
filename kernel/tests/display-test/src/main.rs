@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! display-test: the fb component as a scanout output of `display_v1`.
 //!
@@ -38,7 +38,7 @@ fn boot_main(dtb: u32) -> ! {
 }
 
 #[cfg_attr(
-    not(feature = "qemu"),
+    not(qemu),
     expect(
         unused_variables,
         reason = "the boot report prints over semihosting only"
@@ -90,7 +90,7 @@ pub fn run() -> ! {
     assert_eq!(bits, 1);
     semi::println!("display-test: ✅ the fb component serves display_v1 as a scanout output");
     cfg_if::cfg_if! {
-        if #[cfg(feature = "qemu")] {
+        if #[cfg(qemu)] {
             libqemu::semihosting::exit_success()
         } else {
             // On a board the components go on: the log server still has the

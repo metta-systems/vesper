@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(feature = "qemu", feature(format_args_nl))]
+#![cfg_attr(qemu, feature(format_args_nl))]
 
 //! fp-trap-test's EL0 component. It executes one FP/SIMD instruction (see
 //! `fp-trap-protocol`); a trap is delivered to this component's own fault
