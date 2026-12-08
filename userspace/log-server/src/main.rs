@@ -1,13 +1,12 @@
 // Host builds only check that the crate builds; the component itself runs on
 // Vesper.
 #![cfg_attr(target_os = "vesper", no_std, no_main)]
-// `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(all(target_os = "vesper", qemu), feature(format_args_nl))]
 
 //! The log server component (`doc/agentic/logging-design.md`): the image's
 //! one holder of the PL011's serial channel (`serial #true`), writing the
 //! lines its clients put on their `log_v1` io-channels (see
-//! `interfaces/log_v1.if`).
+//! `interfaces/log/log_v1.if`). Under QEMU it writes them to the semihosting
+//! console instead, at once, and leaves the serial channel alone.
 //!
 //! Its one Thread takes, in turn, at most one line from each client's channel
 //! (so a client that floods gets no more of the UART than the others),
@@ -23,6 +22,10 @@
 //! `flush` runs on the client's Thread: it only advances the server's own
 //! `EventCount` (`DriverInit::event_count`), which the server's Thread sleeps
 //! on.
+//!
+//! It also exports `log_server_v1`: `set_level` sets the least severe level it
+//! writes, for every client (`trace` until then); lines below it go back
+//! unwritten.
 
 #[cfg(target_os = "vesper")]
 mod component;

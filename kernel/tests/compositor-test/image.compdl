@@ -6,8 +6,8 @@ include "kernel/kickstart/boot.compdl"
 // USB core, the USB HID component that claims the keyboard and mouse from it, the
 // mailbox and fb components the compositor draws through, and the compositor,
 // which owns the display and is the single consumer of the HID component's input
-// stream. The PL011 driver's serial channel belongs to the compositor, so what it
-// routes shows on the UART. The core, the HID component and the compositor are
+// stream. The log server writes the components' lines, what the compositor
+// routes among them, to the PL011 driver's serial channel. The core, the HID component and the compositor are
 // programs: Kickstart starts them at boot,
 // without a device tree node.
 
@@ -36,9 +36,13 @@ program "usb_hid" {
     binary "usb-hid"
 }
 
+program "log_server" {
+    binary "log-server"
+    serial #true
+}
+
 program "compositor" {
     binary "compositor"
-    serial #true
     memory 33554432
 }
 

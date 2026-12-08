@@ -1,6 +1,6 @@
 # Logging design (several components, one PL011)
 
-The numbered sections are the maintainer's decisions (LOGGING-1 to LOGGING-14);
+The numbered sections are the maintainer's decisions (LOGGING-1 to LOGGING-15);
 the sections after them describe the log server as built. The log server in
 wood-test, with the compositor, Wood, the MIDI synthesiser, the audio driver and
 the three USB components as clients, and Wood's music summary, is built and
@@ -66,8 +66,8 @@ question to the maintainer.
 
 2026-10-28. An explicit import in the component's
   `imports.if`: `uses log_v1 via component log_server { flush }`. An image without the
-  log server leaves the import unlinked and the component falls back as before
-  (semihosting, the serial channel or the backlog). The import is recorded in the
+  log server leaves the import unlinked and the component's lines go nowhere
+  (LOGGING-9). The import is recorded in the
   component's ELF when it is built (`doc/split.md`, decision 9), so an image that
   does not bundle the log server needs nothing for it. Not chosen: a Kickstart default
   log channel for every component; a manifest flag (`log #true`) replacing
@@ -108,15 +108,23 @@ question to the maintainer.
   too"; section Panics and faults). The nucleus and Kickstart stay semihosting-only.
   Not chosen: a polled direct-UART fallback in components (breaks the one-owner rule);
   a kernel log object such as Fuchsia's debuglog (minimal kernel API).
-### LOGGING-9: QEMU prints on both semihosting and serial
+### LOGGING-9: under QEMU the log server writes to semihosting
 
-2026-10-28. `liblog-client`'s `Logger` and
-  `libserial-trace` keep printing on the semihosting console under `qemu`, so every
-  recipe's checks hold; `just _test-wood` sends the UART to its own file
-  (`target/wood-test-serial.log`, `-serial file:`) so serial lines are never split by
-  semihosting output, and checks the server's lines there. Not chosen: serial only
-  under QEMU (rewrites every recipe's checks); semihosting only (the log server is not
-  exercised).
+2026-12-08. A component's operational output goes only through `log_v1`; no client
+  library copies a line to semihosting. The log server chooses the output: the PL011 on
+  hardware, semihosting under `qemu` (later also log files). QEMU images still load the
+  PL011 driver, from the same image descriptions as hardware, but only the shell's
+  interactive console and the PL011 tests use it; the tests drive the port directly,
+  not through `log_v1`. An
+  image that wants component output bundles the log server. Under `qemu` the log server
+  runs at a higher priority than its clients, so their lines reach semihosting before a
+  test exits. Still on semihosting directly: debug lines of the drivers under the log
+  server (uart-pl011), QEMU-only test checks inside components (the compositor's frame
+  read-back, the shell's lamp), panics and exits, the kernel's early console and the
+  test kernels' own output (`doc/split.md`, decision 11). Not chosen: copying every
+  line to semihosting in the client libraries (each line twice where the log server
+  writes the UART); copying only when a component has no channel (the component would
+  still choose the output).
 ### LOGGING-10: naming
 
 2026-10-28. Component `log_server` (crate and binary `log-server`), interface
@@ -180,6 +188,17 @@ Keep the current pointer-based Write mechanism for trusted debugging only; do no
 
 Temporary debug-only leeway is not a safety or isolation guarantee. The existing EL1 bootstrap caller, the broad grant, the translation check standing in for copy-fault recovery, silent truncation, and missing rights enforcement remain migration gaps. Client errors now propagate through the shared decoder. The domain-zero fallback has been removed: the boot fixture explicitly selects its first domain after creation, while absent runtime caller identity fails lookup. The stateless console handler now validates the capability's type through a shared entry borrow without deriving an object reference from its payload; this removes the console-specific mutable casts, not the general storage/lifetime gaps. Deferred improvements and alternatives are recorded beside `kernel/nucleus/src/api/debug_console.rs::invoke`. General availability requires the normal supported-operation criteria, including explicit caller/rights, bounded caller-authorized memory access with fault recovery, defined byte/length/partial-output semantics, checked exception/argument decoding, and observable results. CAPABILITIES-1, CAPABILITIES-3, CAPABILITIES-4, CAPABILITIES-6 and CAPABILITIES-9 remain open beyond this limited availability decision.
 
+### LOGGING-15: a global log level, set through `log_server_v1`
+
+2026-12-09. `log_v1` defines `enum level { error, warn, info, debug, trace }`, the levels
+  lines carry today. A new interface the log server exports, `log_server_v1`, has
+  `set_level(log_v1.level level)` (a type of another interface, COMPONENTS-41): the
+  server then writes only lines at that level or more severe (`info` writes `info`,
+  `warn` and `error`). Clients always send every line; only the server filters, so a
+  client needs nothing new. The level is one setting for all clients, `trace` (every
+  line) until a component sets it; any component whose image wires the import may.
+  A per-client setting (`set_client_level`) can be added later.
+
 ## Current state before the log server
 
 ### Who can write to the UART
@@ -199,9 +218,8 @@ Temporary debug-only leeway is not a safety or isolation guarantee. The existing
   design (interrupt and transmit), writing `TRANSMIT_BURST` (8) bytes per transmit
   interrupt, at the baud rate chainboot left. Without a client the UART stays quiet.
 - **Holders:** the shell in the production image (the only component reading serial
-  input), the compositor in compositor-test and window-events-test (and wood-test
-  before the log server), the audio driver in audio-test, `usb_core` in usb-core-test,
-  `input_trace` in usb-hid-test.
+  input), the log server in every test image that has one, and the PL011 tests'
+  own clients.
 - **Baud rate:** chainboot starts at 115 200 (`libs/chainboot-protocol`,
   `BOOT_BAUD_RATE`); chainofcommand can switch it for the load and the console stays at
   that rate (`chainboot_load_baud` in the `Justfile`).
@@ -210,17 +228,14 @@ Temporary debug-only leeway is not a safety or isolation guarantee. The existing
 
 | Mechanism | Where | On QEMU | On the board |
 |---|---|---|---|
-| `semi::println!` (`libuser::semihosting`) | everywhere, incl. Kickstart's `🥾` lines | semihosting console | nothing |
-| `libserial_trace::Trace` + `trace!` | compositor, audio driver, `usb_core`, `input_trace` | semihosting and the serial channel | the serial channel if held, else the backlog |
-| `libserial_trace::note` + backlog | `midi_synth`, `usb_hid`, `usb-hcd-dwc2` | semihosting, plus a 4 KiB backlog | the backlog only, unless a holder pulls it |
-| backlog pull exports `trace(octet&)` | `input_v1`, `usb_v1`, `usb_hcd_v1` | pulled by `input_trace` / `usb_core` | an ad hoc relay, one pair at a time |
-| `log` crate, `userspace/wood/vesper/src/logger.rs` | Wood | semihosting, `wood: LEVEL text` | nothing (`enabled()` was false without `qemu`) |
+| `semi::println!` (`libuser::semihosting`) | test kernels, Kickstart's `🥾` lines, uart-pl011, the compositor's and shell's QEMU-only checks | semihosting console | nothing |
+| `liblog_client` (`log_println!`, `line`, `Logger`) | every component that logs | the log server, on semihosting | the log server, on the UART |
 | `libconsole` / `vesper-log` | nucleus, chainboot | semihosting | chainboot only; nucleus output and panics are silent |
 | `DebugConsole` kind | debug kernels | semihosting | nothing |
 | EL0 panic handler (`userspace/runtime`) | every component | `EL0 PANICKED: …`, exit | silent `halt()` |
 
-`Trace::line` waits for each line to be sent (`SerialLog::send`); the backlog never
-waits and drops silently when full or contended.
+Nothing here waits: the log channel drops and counts. A component without a log
+channel logs nothing (LOGGING-9).
 
 ### What io-channels and the kernel offer
 
@@ -281,6 +296,9 @@ One active Thread (`src/component.rs`):
 
 1. Finds its clients in `DriverInit::areas` and the serial channel in
    `DriverInit::serial`; writes `log-server: N clients, serial output attached`.
+   Under `qemu` it leaves the serial channel alone, writes each line to the
+   semihosting console at once (`log-server: N clients, semihosting output`) and its
+   Thread runs at `Priority::HIGH` (LOGGING-9).
 2. Each pass takes back finished serial buffers, then takes at most one line from each
    client in turn, checks the packet (one record, at most 256 bytes, inside that
    client's data pages), formats it into the serial buffer being filled (1 KiB each,
@@ -295,7 +313,9 @@ One active Thread (`src/component.rs`):
    with nothing to do it waits on its own `EventCount` (advanced by `flush`) with the
    same timeout.
 
-The server's export `flush` only advances its `EventCount`.
+The server's export `flush` only advances its `EventCount`. Its second export,
+`log_server_v1.set_level`, sets the least severe level it writes (LOGGING-15); a line
+below it goes back to its client unwritten.
 
 ### The client library (`libs/log-client`, `liblog_client`)
 
@@ -303,14 +323,10 @@ The server's export `flush` only advances its `EventCount`.
   the init record at `INIT_VA` (the `log_v1` import's channel), takes the try-lock,
   takes back returned buffers, formats into a free buffer, puts the packet, releases
   the lock and calls `flush`. Never waits. Marked `#[inline(never)]`: inlined into
-  `libserial-trace`'s callers it overflowed `usb-core`'s 16 KiB stack in
-  window-events-test.
-- `Logger::new("wood")`: a `log::Log` that sends `wood: text` at the record's level and,
-  under `qemu`, prints `wood: INFO text` on semihosting as before.
-- `log_println!` (Info) and `line(level, arguments)`.
-- `libserial-trace` sends through it first: `Trace::line` and `note` use the log
-  channel when the component has one, then the serial channel, then the backlog. So
-  every `Trace`/`note` user becomes a client by adding the import.
+  its callers it overflowed `usb-core`'s 16 KiB stack in window-events-test.
+- `Logger::new("wood")`: a `log::Log` that sends `wood: text` at the record's level.
+- `log_println!` (Info) and `line(level, arguments)`. A component becomes a client by
+  adding the import.
 
 ### Clients in wood-test
 
@@ -324,7 +340,7 @@ The server's export `flush` only advances its `EventCount`.
 - **Audio driver:** imports `log_v1` too; its `Trace` lines reach the UART.
 - **USB components (P-LOGGING-2):** `usb` (`drivers/usb-hcd-dwc2`), `usb_core` (`drivers/usb`)
   and `usb_hid` (`drivers/usb-hid`) import `log_v1`; their `note`/`Trace` lines reach
-  the UART, and the controller's backlog relay through `usb_core` finds nothing left.
+  the UART.
 
 ### USB log volume
 
@@ -468,24 +484,20 @@ probe whose second Thread overflows its stack and whose first Thread panics).
   every Thread once it traced to the log channel under QEMU (the hub loop with an
   enumeration inlined takes 7.7 KiB, the semihosting `println!` buffer 4 KiB): driver
   Threads now get 32 KiB (`STACK_PAGES` in `kernel/kickstart/src/drivers.rs`; approved
-  by the maintainer on 2026-10-29: "keep 32k stacks"), and
-  `libserial-trace` prints to semihosting, sends to the serial channel and keeps
-  backlog lines in separate non-inlined functions, so a trace line's stack is the
-  larger of those paths, not their sum. Tracing from deep call chains must still keep
-  frames small. On the board an overflow was silent until P-LOGGING-4: the fault report
-  (section Panics and faults) now names it.
-- **libserial-trace relays.** The backlog and the `trace(octet&)` exports of `input_v1`,
-  `usb_v1` and `usb_hcd_v1` exist because one component held the UART; they go once
-  every component has its own channel (P-LOGGING-7).
+  by the maintainer on 2026-10-29: "keep 32k stacks"), and `liblog_client::send` is
+  not inlined, so a trace line's buffer takes stack only while it is sent. Tracing
+  from deep call chains must still keep frames small. On the board an overflow was
+  silent until P-LOGGING-4: the fault report (section Panics and faults) now names it.
 
 ### Test images
 
 | Image | Serial holder | Log clients |
 |---|---|---|
-| wood-test | `log_server` | compositor, Wood, midi_synth, audio driver, usb, usb_core, usb_hid |
-| compositor-test, window-events-test | compositor | none (the compositor's and the USB components' imports are unlinked) |
-| audio-test | audio driver | none (unlinked) |
-| usb-core-test, usb-hid-test, usb-test | `usb_core` / `input_trace` / none | none (the USB components' imports are unlinked) |
+| wood-test | `log_server` | compositor, Wood, midi_synth, audio driver, the platform's mailbox, SD, cprman, dma, fb and USB components |
+| compositor-test, window-events-test | `log_server` | mailbox, fb, the USB components, compositor |
+| audio-test | `log_server` | audio driver, dma, cprman |
+| usb-core-test, usb-hid-test | `log_server` | mailbox, the USB components, `input_trace` (usb-hid-test) |
+| usb-test | none | none (the USB components' imports are unlinked) |
 | log-test | `log_server` | `log_probe` (overflows a stack, panics) |
 | production (`kernel/kickstart/image.compdl`) | shell | none (the compositor's and the USB components' imports are unlinked) |
 
@@ -493,8 +505,7 @@ probe whose second Thread overflows its stack and whose first Thread panics).
 
 - **Kernel: none.**
 - **Kickstart/Meddle:** no client-to-exporter signal in `channel` wiring (worked
-  around with `flush`); `MAX_AREAS` = 8; exporters do not learn clients' names;
-  `serial #true` should be checked to name exactly one component.
+  around with `flush`); exporters do not learn clients' names.
 - **Out of scope:** the nucleus and Kickstart print nothing on the board's UART; a
   kernel panic on the board is silent.
 

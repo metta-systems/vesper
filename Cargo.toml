@@ -153,7 +153,6 @@ members = [
   "libs/qemu",
   "libs/sd-card",
   "libs/serial-channel",
-  "libs/serial-trace",
   "libs/stacktrace",
   "libs/syscall",
   "libs/test",
@@ -346,7 +345,6 @@ libframebuffer = { path = "userspace/libs/framebuffer", package = "vesper-frameb
 libgraphics = { path = "libs/graphics", package = "vesper-graphics" }
 libsd-card = { path = "libs/sd-card", package = "vesper-sd-card" }
 libserial-channel = { path = "libs/serial-channel", package = "vesper-serial-channel" }
-libserial-trace = { path = "libs/serial-trace", package = "vesper-serial-trace" }
 libstacktrace = { path = "libs/stacktrace", package = "vesper-stacktrace" }
 libsyscall = { path = "libs/syscall", package = "vesper-syscalls" }
 libtest = { path = "libs/test", package = "vesper-tests" }

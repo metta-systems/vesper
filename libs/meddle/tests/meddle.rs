@@ -221,6 +221,13 @@ mod tests {
             "interface a_v1 { exception a_v1 {} }",
             "which the generated code defines",
         );
+        // An enum value is a variant inside its enum: `level::error` is
+        // `Level::Error`, apart from the module's `Error`.
+        assert!(check_messages("interface a_v1 { enum level { error, warn } f(); }").is_empty());
+        assert_reports(
+            "interface a_v1 { enum e { self } }",
+            "a reserved word in Rust",
+        );
     }
 
     #[test]
@@ -1062,6 +1069,70 @@ mod tests {
         let other = INSTALLED.replace("b_v1", "c_v1");
         assert_ne!(base, type_code_with(&renamed, &[&other]));
         assert_ne!(base, type_code(&INSTALLING.replace("installs (b_v1)", "")));
+    }
+
+    /// An interface whose enum `NAMING` names.
+    const NAMED: &str = "interface log_v1 { enum level { error, warn, info } f(); }";
+
+    /// An interface naming a type of `NAMED` by its qualified name.
+    const NAMING: &str = "interface log_server_v1 { set_level(log_v1.level level); }";
+
+    #[test]
+    fn a_type_of_another_interface_is_named_by_its_qualified_name() {
+        assert!(check_messages_with(NAMING, &[NAMED]).is_empty());
+        // The loader reads the named interface from the include directories.
+        assert_eq!(check::linked_interfaces(&interface(NAMING)), ["log_v1"]);
+        for (text, others, expected) in [
+            (NAMING, &[][..], "cannot find `log_v1.if`"),
+            (
+                "interface log_server_v1 { set_level(log_v1.colour colour); }",
+                &[NAMED][..],
+                "no type `colour` in `log_v1`",
+            ),
+            (
+                "interface log_server_v1 { set(log_v1.pair pair); }",
+                &["interface log_v1 { record pair { card32 a; } }"][..],
+                "is not an enum",
+            ),
+            (
+                "interface log_v1 { enum level { error } f(log_v1.level level); }",
+                &[][..],
+                "named without its interface",
+            ),
+        ] {
+            let messages = check_messages_with(text, others);
+            assert!(
+                messages.iter().any(|message| message.contains(expected)),
+                "{text}: expected {expected:?}, got {messages:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_named_interface_is_part_of_the_type_code() {
+        let base = type_code_with(NAMING, &[NAMED]);
+        assert_ne!(base, 0);
+        let grown = "interface log_v1 { enum level { error, warn, info, debug } f(); }";
+        assert_ne!(base, type_code_with(NAMING, &[grown]));
+        // An interface naming no other keeps the type code it had.
+        assert_eq!(
+            type_code("interface a_v1 { enum e { x } f(e value); }"),
+            type_code("interface a_v1 { enum e { x } f(e value); }")
+        );
+    }
+
+    #[test]
+    fn the_generated_code_names_the_type_in_its_module() {
+        let others = [interface(NAMED)];
+        let naming = interface(NAMING);
+        let checked = check::check(&naming, &others)
+            .unwrap_or_else(|diagnostics| panic!("unexpected check errors: {diagnostics:?}"));
+        for module in [
+            emit::interface_module(&checked, "log_server_v1.if"),
+            emit::client_module(&checked, "log_server_v1.if", "log"),
+        ] {
+            assert!(squash(&module).contains("super::log_v1::Level"), "{module}");
+        }
     }
 
     #[test]

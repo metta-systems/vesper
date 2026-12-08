@@ -17,12 +17,12 @@ use {
         driver_init,
     },
     libio_channel::{Consumer, DataArea, NoEvent, Packet, Producer},
+    liblog_client::log_println,
     libmeddle_runtime::PAGE_BYTES,
     libobject::{
         EventCountKey, FrameAttribute, FrameKey, KeyTableKey, ObjectType, RawKey, Rights,
         UntypedKey, export::init_return_key, thread::ThreadReturnKey,
     },
-    libserial_trace::{Trace, trace},
 };
 
 libuser::entry!(main);
@@ -145,11 +145,10 @@ audio::audio_v1_export!(Jack);
 // ── Set-up ─────────────────────────────────────────────────────────────────
 
 /// Route the pins of the node's pin group.
-fn route_pins(trace: &mut Trace, init: &DriverInit) {
+fn route_pins(init: &DriverInit) {
     let gpio = gpio_v1::Client::new(gpio_v1::Bindings::from_imports(init.imports()));
     if init.pins().is_empty() {
-        trace!(
-            trace,
+        log_println!(
             "audio: the node has no pin group; GPIO {} and {} stay as they are",
             JACK_PINS[0],
             JACK_PINS[1]
@@ -159,8 +158,7 @@ fn route_pins(trace: &mut Trace, init: &DriverInit) {
         let function = gpio_v1::PinFunction::from_select_code(setting.function);
         let routed =
             function.is_some_and(|function| gpio.set_function(setting.pin, function).is_ok());
-        trace!(
-            trace,
+        log_println!(
             "audio: GPIO {} to {:?}: {}",
             setting.pin,
             function,
@@ -171,7 +169,7 @@ fn route_pins(trace: &mut Trace, init: &DriverInit) {
 
 /// Set the PWM clock to the first of [`TIMINGS`] the clock manager reaches,
 /// keep that timing, start the clock and read its rate back.
-fn start_clock(trace: &mut Trace, clock: &clock_v1::Client) -> u32 {
+fn start_clock(clock: &clock_v1::Client) -> u32 {
     let (index, actual) = TIMINGS
         .iter()
         .enumerate()
@@ -193,16 +191,12 @@ fn start_clock(trace: &mut Trace, clock: &clock_v1::Client) -> u32 {
     let rate = clock
         .rate(PWM_CLOCK)
         .unwrap_or_else(|error| panic!("audio: reading the PWM clock failed: {error:?}"));
-    trace!(
-        trace,
-        "audio: PWM clock set to {actual} Hz, reads back {rate} Hz"
-    );
+    log_println!("audio: PWM clock set to {actual} Hz, reads back {rate} Hz");
     match clock.status(PWM_CLOCK) {
         // CTL: SRC bits 0..=3, ENAB bit 4, BUSY bit 7, MASH bits 9..=10; DIV:
         // DIVI bits 12..=23, DIVF bits 0..=11 (BCM2835 §6.3, tables 6-34 and
         // 6-35).
-        Ok((control, divisor)) => trace!(
-            trace,
+        Ok((control, divisor)) => log_println!(
             "audio: PWM clock generator: CTL {control:#08x} (source {}, enabled {}, busy {}, MASH {}), DIV {divisor:#08x} (integer {}, fraction {})",
             control & 0xf,
             control >> 4 & 1 == 1,
@@ -211,10 +205,7 @@ fn start_clock(trace: &mut Trace, clock: &clock_v1::Client) -> u32 {
             divisor >> 12 & 0xfff,
             divisor & 0xfff,
         ),
-        Err(error) => trace!(
-            trace,
-            "audio: reading the PWM clock generator failed: {error:?}"
-        ),
+        Err(error) => log_println!("audio: reading the PWM clock generator failed: {error:?}"),
     }
     rate
 }
@@ -500,7 +491,7 @@ impl Playback<'_> {
 /// it: fill the ring (a ramp up, then the client's frames), start the
 /// output, and refill each period the DMA leaves, as `dma_v1`'s `EventCount`
 /// reports them; then ramp down, stop, and hand every packet back.
-fn play(trace: &mut Trace, ring_pages: &DmaPages, output: &mut Output<'_>) {
+fn play(ring_pages: &DmaPages, output: &mut Output<'_>) {
     let init = init();
     let client = usize::try_from(OWNER.load(Ordering::Acquire) - 1).expect("a client");
     let area = init.areas()[client];
@@ -531,27 +522,22 @@ fn play(trace: &mut Trace, ring_pages: &DmaPages, output: &mut Output<'_>) {
         playback.write_period(ring_pages, period);
     }
     playback.queue.signal();
-    trace!(
-        trace,
-        "audio: open for client {client}: a ramp up, then its packets"
-    );
+    log_println!("audio: open for client {client}: a ramp up, then its packets");
     output.start(ring_pages);
-    output.report(trace, "started");
+    output.report("started");
 
     let mut late = 0;
     loop {
         let Some(finished) = output.wait(playback.ring.finished()) else {
-            trace!(
-                trace,
+            log_println!(
                 "audio: the DMA stalled after {} periods",
                 playback.ring.finished()
             );
-            output.report(trace, "stalled");
+            output.report("stalled");
             break;
         };
         for period in playback.ring.finished()..finished {
             output.played(
-                trace,
                 ring_pages,
                 period,
                 playback.contents[playback.ring.slot(period)],
@@ -573,12 +559,11 @@ fn play(trace: &mut Trace, ring_pages: &DmaPages, output: &mut Output<'_>) {
         output.next(ring_pages, playback.ring.finished());
     }
 
-    output.stop(trace);
+    output.stop();
     // Packets the client put while the output was closing.
     playback.stream.finish(&mut playback.queue);
     playback.queue.signal();
-    trace!(
-        trace,
+    log_println!(
         "audio: closed after {} periods: {} client frames, {} underruns, {late} late, {} packets back",
         playback.ring.finished(),
         playback.stream.frames(),
@@ -590,24 +575,23 @@ fn play(trace: &mut Trace, ring_pages: &DmaPages, output: &mut Output<'_>) {
 fn main(init_va: u64) -> ! {
     // SAFETY: Kickstart passes the init page's address in x0.
     let init = unsafe { driver_init(init_va) };
-    let mut trace = Trace::new(init);
-    trace!(trace, "audio: starting");
-    route_pins(&mut trace, init);
+    log_println!("audio: starting");
+    route_pins(init);
     let clock = clock_v1::Client::new(clock_v1::Bindings::from_imports(init.imports()));
-    let rate = start_clock(&mut trace, &clock);
+    let rate = start_clock(&clock);
     assert_eq!(rate, timing().clock_hz, "audio: the PWM clock's rate");
     let dma = dma_v1::Client::new(dma_v1::Bindings::from_imports(init.imports()));
 
     #[cfg(qemu)]
     let (mut output, next_slot) = {
-        emulated::check_refusals(&mut trace, &clock);
-        let next_slot = emulated::check_dma(&mut trace, init, &dma, init.first_free_slot);
+        emulated::check_refusals(&clock);
+        let next_slot = emulated::check_dma(init, &dma, init.first_free_slot);
         emulated::Capture::new(init, &dma, next_slot)
     };
     #[cfg(not(qemu))]
     let (mut output, next_slot) = {
         let (mut pwm, next_slot) = board::Pwm::new(init, &dma);
-        pwm.probe_fifo_drain(&mut trace);
+        pwm.probe_fifo_drain();
         (pwm, next_slot)
     };
 
@@ -631,8 +615,7 @@ fn main(init_va: u64) -> ! {
         Ordering::Release,
     );
     let (ring_pages, _next_slot) = DmaPages::carve(init, next_slot + 2, PERIODS, RING_VA);
-    trace!(
-        trace,
+    log_println!(
         "audio: audio_v1 ready: a ring of {PERIODS} periods of {PERIOD_FRAMES} frames at bus {:#010x}, range {}",
         ring_pages.bus_address(0),
         timing().range
@@ -653,7 +636,7 @@ fn main(init_va: u64) -> ! {
                 .unwrap_or_else(|error| panic!("audio: doorbell wait failed: {:?}", error.code()));
             continue;
         }
-        play(&mut trace, &ring_pages, &mut output);
+        play(&ring_pages, &mut output);
         CLOSING.store(false, Ordering::Release);
         OWNER.store(0, Ordering::Release);
         EventCountKey::from_key(RawKey::from_wire(CLOSED.load(Ordering::Acquire)))
@@ -716,8 +699,8 @@ mod board {
             dma_feed, fifo_stereo, measured_rate_millihertz, pwm_dreq, write_settled,
         },
         libdevice_driver::{DriverInit, device_address, map_device_pages},
+        liblog_client::log_println,
         libobject::EventCountKey,
-        libserial_trace::{Trace, trace},
     };
 
     /// Wait for a PWM register write to cross into the PWM clock domain.
@@ -842,7 +825,7 @@ mod board {
         /// Time how long the channels take to empty a full FIFO, filled with
         /// silence by the CPU, no DMA: whether they take words at all, and
         /// how fast. Leaves the block stopped.
-        pub fn probe_fifo_drain(&mut self, trace: &mut Trace) {
+        pub fn probe_fifo_drain(&mut self) {
             /// How long the probe waits for the FIFO to empty; it takes
             /// about 0.1 ms at the expected rate.
             const PROBE_TIMEOUT_NS: u64 = 10_000_000;
@@ -870,8 +853,7 @@ mod board {
             // Each channel takes one word per `range` clock cycles.
             let expected_ns = FIFO_WORDS as u64 / 2 * u64::from(range) * 1_000_000_000
                 / u64::from(timing().clock_hz);
-            trace!(
-                trace,
+            log_println!(
                 "audio: FIFO drain probe: {FIFO_WORDS} words in, STA {:#06x} (full {}); {} after {} us (about {} us expected); STA then {:#06x} (bus error {}, sending {} {})",
                 filled.raw_value(),
                 filled.fifo_full(),
@@ -938,14 +920,7 @@ mod board {
 
         /// The DMA finished `period`: nothing to check on the board.
         #[expect(clippy::unused_self, reason = "the same calls as the capture's")]
-        pub fn played(
-            &self,
-            _trace: &mut Trace,
-            _ring: &DmaPages,
-            _period: u64,
-            _content: super::Content,
-        ) {
-        }
+        pub fn played(&self, _ring: &DmaPages, _period: u64, _content: super::Content) {}
 
         /// The ring runs on by itself.
         #[expect(clippy::unused_self, reason = "the same calls as the capture's")]
@@ -955,12 +930,11 @@ mod board {
         /// the block's `STA`, as they read now (`when`: just started, or
         /// stalled). A ring stalled with the channel paused on its DREQ
         /// waits for the PWM block to ask; `STA` shows what the block saw.
-        pub fn report(&self, trace: &mut Trace, when: &str) {
+        pub fn report(&self, when: &str) {
             let control_status = self.dma.status(self.channel).unwrap_or(u32::MAX);
             let block = self.dma.position(self.channel).unwrap_or(u32::MAX);
             let status = self.registers.read_status();
-            trace!(
-                trace,
+            log_println!(
                 "audio: {when}: DMA CS {control_status:#010x} ({}), on block {block}; PWM STA {:#06x} (full {}, empty {}, write error {}, read error {}, bus error {}, sending {} {})",
                 DmaChannelStatus(control_status),
                 status.raw_value(),
@@ -972,8 +946,7 @@ mod board {
                 status.sending1(),
                 status.sending2(),
             );
-            trace!(
-                trace,
+            log_println!(
                 "audio: {when}: PWM CTL {:#06x} RNG1 {} RNG2 {} DMAC {:#010x} (range written {}); register writes retried {}, never settled {}",
                 self.registers.read_control().raw_value(),
                 self.registers.read_range1(),
@@ -987,7 +960,7 @@ mod board {
 
         /// Stop the ring and the channels, and trace the measured rate, the
         /// `STA` flags and the DMA errors.
-        pub fn stop(&mut self, trace: &mut Trace) {
+        pub fn stop(&mut self) {
             // Read while the ring still feeds the FIFO: once it stops, the
             // channels find it empty.
             let status = self.registers.read_status();
@@ -1005,8 +978,7 @@ mod board {
                 let frames = (self.latest.0 - first_count) * PERIOD_FRAMES as u64;
                 let measured = measured_rate_millihertz(frames, self.latest.1 - first_at);
                 let deviation = deviation_ppm(measured, rate_millihertz);
-                trace!(
-                    trace,
+                log_println!(
                     "audio: rate {}.{:03} Hz measured over {frames} frames, computed {}.{:03} Hz: {deviation} ppm off, {}",
                     measured / 1000,
                     measured % 1000,
@@ -1019,8 +991,7 @@ mod board {
                     }
                 );
             }
-            trace!(
-                trace,
+            log_println!(
                 "audio: stopped: write error {}, read error {}, gap right {} left {}, bus error {}, DMA errors {dma_errors:#x}",
                 status.write_error(),
                 status.read_error(),
@@ -1049,13 +1020,13 @@ mod emulated {
             },
         },
         libdevice_driver::DriverInit,
+        liblog_client::log_println,
         libobject::EventCountKey,
-        libserial_trace::{Trace, trace},
     };
 
     /// A clock the component does not serve and a rate no integer divisor
     /// reaches are refused, and leave the PWM clock as it was.
-    pub fn check_refusals(trace: &mut Trace, clock: &clock_v1::Client) {
+    pub fn check_refusals(clock: &clock_v1::Client) {
         let pwm_clock_hz = timing().clock_hz;
         let pcm_clock = PWM_CLOCK + 1;
         assert_eq!(
@@ -1072,14 +1043,10 @@ mod emulated {
             ))
         );
         assert_eq!(clock.rate(PWM_CLOCK), Ok(pwm_clock_hz));
-        trace!(
-            trace,
+        log_println!(
             "audio: clock_v1 refused clock {pcm_clock} and {uart_hz} Hz; the PWM clock still runs at {pwm_clock_hz} Hz"
         );
-        trace!(
-            trace,
-            "audio: QEMU has no PWM block: the stream goes to a capture buffer"
-        );
+        log_println!("audio: QEMU has no PWM block: the stream goes to a capture buffer");
     }
 
     /// Bytes of one block of the copies.
@@ -1176,20 +1143,14 @@ mod emulated {
     /// a channel on the line channels 11 to 14 share copies too; and the
     /// requests the component must refuse are refused. Every channel is
     /// released after. Returns the next free slot after `first_slot`.
-    pub fn check_dma(
-        trace: &mut Trace,
-        init: &DriverInit,
-        dma: &dma_v1::Client,
-        first_slot: u64,
-    ) -> u64 {
+    pub fn check_dma(init: &DriverInit, dma: &dma_v1::Client, first_slot: u64) -> u64 {
         let (pages, next_slot) = DmaPages::carve(init, first_slot, 1, CHECK_VA);
         let first = dma
             .claim(MEMORY_DREQ)
             .unwrap_or_else(|error| panic!("audio: claiming a DMA channel failed: {error:?}"));
         let half = COPY_BYTES / size_of::<u32>();
         copy_and_check(dma, &pages, first, 1, 0, half, BLOCKS);
-        trace!(
-            trace,
+        log_println!(
             "audio: DMA copied {COPY_BYTES} bytes in {BLOCKS} linked blocks on channel {first}: {BLOCKS} completions, destination matches"
         );
 
@@ -1205,13 +1166,12 @@ mod emulated {
             Err(dma_v1::Error::Exception(dma_v1::Exception::NoChannel))
         );
         let claimed = &claimed[..count];
-        trace!(trace, "audio: DMA channels handed out: {claimed:?}");
+        log_println!("audio: DMA channels handed out: {claimed:?}");
         // The last one sits on the line channels 11 to 14 share.
         let shared = *claimed.last().expect("channels");
         assert!(shared >= 11, "the mask grants channels 11 to 14");
         copy_and_check(dma, &pages, shared, 2, 0, half, 2);
-        trace!(
-            trace,
+        log_println!(
             "audio: DMA copied {} bytes in 2 blocks on channel {shared}, on the shared interrupt line",
             BLOCK_BYTES * 2
         );
@@ -1247,8 +1207,7 @@ mod emulated {
             dma.claim(PWM_DREQ + 1),
             dma_v1::Exception::UnknownRequest { dreq: PWM_DREQ + 1 },
         );
-        trace!(
-            trace,
+        log_println!(
             "audio: dma_v1 refused a ragged length, nine blocks, a ring without a peripheral, a channel not claimed and DREQ {}",
             PWM_DREQ + 1
         );
@@ -1371,13 +1330,7 @@ mod emulated {
 
         /// Check the capture of `period` against `content`, what its slot
         /// of `ring` was filled with.
-        pub fn played(
-            &mut self,
-            trace: &mut Trace,
-            ring: &DmaPages,
-            period: u64,
-            content: Content,
-        ) {
+        pub fn played(&mut self, ring: &DmaPages, period: u64, content: Content) {
             let slot = usize::try_from(period % PERIODS as u64).expect("a slot");
             self.pages.discard(slot, 0, PERIOD_BYTES as u64);
             let mut expected = [[0_u32; 2]; PERIOD_FRAMES];
@@ -1418,8 +1371,7 @@ mod emulated {
                         if self.check == Some(StreamCheck::AsFilled)
                             && self.tally.audible.is_power_of_two()
                         {
-                            trace!(
-                                trace,
+                            log_println!(
                                 "audio: capture: {} audible stream periods of {}",
                                 self.tally.audible,
                                 self.tally.stream
@@ -1457,21 +1409,19 @@ mod emulated {
 
         /// Trace the copy channel's `CS` as it reads now (`when`: just
         /// started, or stalled); QEMU has no PWM block to read.
-        pub fn report(&self, trace: &mut Trace, when: &str) {
+        pub fn report(&self, when: &str) {
             let control_status = self.dma.status(self.channel).unwrap_or(u32::MAX);
-            trace!(
-                trace,
+            log_println!(
                 "audio: {when}: DMA CS {control_status:#010x} ({})",
                 DmaChannelStatus(control_status)
             );
         }
 
-        pub fn stop(&mut self, trace: &mut Trace) {
+        pub fn stop(&mut self) {
             let tally = self.tally;
             let dma_errors = self.dma.errors(self.channel).unwrap_or(u32::MAX);
             if self.check == Some(StreamCheck::Pattern) {
-                trace!(
-                    trace,
+                log_println!(
                     "audio: capture checked: {} ramp up, {} stream periods with {} client frames of the pattern in order, {} of them silent at the end, {} ramp down, {} off; DMA errors {dma_errors:#x}",
                     tally.ramp_up,
                     tally.stream,
@@ -1481,8 +1431,7 @@ mod emulated {
                     tally.off,
                 );
             } else {
-                trace!(
-                    trace,
+                log_println!(
                     "audio: capture checked: {} ramp up, {} stream periods with {} client frames as filled, {} audible, {} of them silent at the end, {} ramp down, {} off; DMA errors {dma_errors:#x}",
                     tally.ramp_up,
                     tally.stream,

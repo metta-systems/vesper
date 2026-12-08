@@ -94,6 +94,13 @@ impl Emitter<'_, '_> {
         if ty.reference {
             return quote! { #runtime::IoRec };
         }
+        // A type of another interface generated into the same crate: its
+        // module sits beside this one (COMPONENTS-41).
+        if let Some(qualifier) = &ty.interface {
+            let module = ident(&qualifier.text);
+            let name = camel_ident(&ty.name.text);
+            return quote! { super::#module::#name };
+        }
         match self.checked.resolve(&ty.name.text) {
             Some(Resolved::Builtin(builtin)) => {
                 let name = ident(builtin.rust_name());

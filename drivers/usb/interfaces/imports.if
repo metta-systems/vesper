@@ -9,11 +9,9 @@
 # core's table, so the functions of a pipe (`pipe_v1`) are not listed.
 uses usb_hcd_v1 via device compatible "brcm,bcm2708-usb" or component xhci
 {
-    reset_port, port_status, address_device, release_device, mark_hub, open_pipe,
-    trace
+    reset_port, port_status, address_device, release_device, mark_hub, open_pipe
 }
-# In an image with the log server, the core's trace goes to it on
-# the interface's io-channel; elsewhere the import stays unlinked and the core
-# traces on the serial channel when it holds it (usb-core-test), or into its
-# backlog.
+# In an image with the log server, the core's trace goes to it on the
+# interface's io-channel; elsewhere the import stays unlinked and the core logs
+# nothing.
 uses log_v1 via component log_server { flush }

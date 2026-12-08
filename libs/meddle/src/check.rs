@@ -145,8 +145,9 @@ pub struct Checked<'interface> {
     interface: &'interface Interface,
     /// Words of each defined type, by definition index
     words: Vec<usize>,
-    /// The fingerprint of each interface a function installs, by name
-    installed: Vec<(String, u64)>,
+    /// The fingerprint of each interface a function installs or a qualified
+    /// type name names, by name
+    linked: Vec<(String, u64)>,
 }
 
 impl<'interface> Checked<'interface> {
@@ -203,6 +204,10 @@ impl<'interface> Checked<'interface> {
         if ty.reference {
             return 2;
         }
+        // A type of another interface is one of its enums (`foreign_type`).
+        if ty.interface.is_some() {
+            return 1;
+        }
         match self.resolve(&ty.name.text) {
             Some(Resolved::Defined(index)) => self.words[index],
             Some(Resolved::Builtin(_)) | None => 1,
@@ -225,7 +230,7 @@ impl<'interface> Checked<'interface> {
     /// The interface's type code: a 48-bit fingerprint of everything that
     /// defines its wire behavior, in the top bits; the low 16 bits are zero.
     pub fn type_code(&self) -> u64 {
-        seahash::hash(fingerprint_text(self.interface, &self.installed).as_bytes()) & !0xffff
+        seahash::hash(fingerprint_text(self.interface, &self.linked).as_bytes()) & !0xffff
     }
 }
 
@@ -257,25 +262,65 @@ fn resolve(interface: &Interface, name: &str) -> Option<Resolved> {
     })
 }
 
-/// Check `interface`. `installed` holds the interfaces its `installs` clauses
-/// name, read from the files the caller found; a clause whose interface is
-/// missing there is an error.
+/// The names of the other interfaces `interface` names, each once: in its
+/// `installs` clauses and its qualified type names (`log_v1.level`).
+pub fn linked_interfaces(interface: &Interface) -> Vec<&str> {
+    let types = interface
+        .types
+        .iter()
+        .flat_map(|definition| match &definition.kind {
+            TypeKind::Alias(target) => core::slice::from_ref(target).iter().collect::<Vec<_>>(),
+            TypeKind::Record(fields) => fields.iter().map(|field| &field.ty).collect(),
+            TypeKind::Enum(_) => Vec::new(),
+        });
+    let fields = interface
+        .exceptions
+        .iter()
+        .flat_map(|exception| &exception.fields)
+        .chain(
+            interface
+                .methods
+                .iter()
+                .flat_map(|method| method.parameters.iter().chain(&method.results)),
+        )
+        .map(|field| &field.ty);
+    let qualifiers = types.chain(fields).filter_map(|ty| ty.interface.as_ref());
+    let installs = interface
+        .methods
+        .iter()
+        .filter_map(|method| method.installs.as_ref());
+    let mut names: Vec<&str> = Vec::new();
+    for name in qualifiers.chain(installs) {
+        if !names.contains(&name.text.as_str()) {
+            names.push(&name.text);
+        }
+    }
+    names
+}
+
+/// Check `interface`. `others` holds the interfaces its `installs` clauses
+/// and qualified type names name ([`linked_interfaces`]), read from the files
+/// the caller found; one missing there is an error.
 pub fn check<'interface>(
     interface: &'interface Interface,
-    installed: &'interface [Interface],
+    others: &'interface [Interface],
 ) -> Result<Checked<'interface>, Vec<Diagnostic>> {
     let mut pass = Checker {
         interface,
-        installed,
+        others,
         diagnostics: Vec::new(),
     };
     pass.interface_name();
     pass.unique_names();
     pass.identifiers();
-    pass.type_references();
+    let mut linked = pass.type_references();
     pass.data_area();
     pass.lends();
-    let installed = pass.installs();
+    for (name, code) in pass.installs() {
+        if linked.iter().all(|(known, _)| *known != name) {
+            linked.push((name, code));
+        }
+    }
     pass.badged();
     pass.placement_window();
     pass.channel();
@@ -283,7 +328,7 @@ pub fn check<'interface>(
     let checked = Checked {
         interface,
         words,
-        installed,
+        linked,
     };
     pass.members(&checked);
     if pass.diagnostics.is_empty() {
@@ -397,8 +442,9 @@ fn duplicates<'name>(
 
 struct Checker<'interface> {
     interface: &'interface Interface,
-    /// The interfaces the `installs` clauses name, as the caller found them
-    installed: &'interface [Interface],
+    /// The interfaces the `installs` clauses and qualified type names name,
+    /// as the caller found them
+    others: &'interface [Interface],
     diagnostics: Vec<Diagnostic>,
 }
 
@@ -486,10 +532,13 @@ impl<'interface> Checker<'interface> {
         let trait_name = camel_case(&interface.name.text);
         let mut as_written: Vec<&Name> = vec![&interface.name];
         let mut camel: Vec<&Name> = Vec::new();
+        // Enum values become variants inside their enum, so they cannot clash
+        // with the names the generated module defines (`Level::Error`).
+        let mut variants: Vec<&Name> = Vec::new();
         for definition in &interface.types {
             camel.push(&definition.name);
             match &definition.kind {
-                TypeKind::Enum(values) => camel.extend(values),
+                TypeKind::Enum(values) => variants.extend(values),
                 TypeKind::Record(fields) => {
                     as_written.extend(fields.iter().map(|field| &field.name));
                 }
@@ -516,7 +565,7 @@ impl<'interface> Checker<'interface> {
                 self.error(name, format!("`{}` is a reserved word in Rust", name.text));
             }
         }
-        for name in camel {
+        for name in camel.iter().chain(&variants) {
             let rust_name = camel_case(&name.text);
             if syn::parse_str::<syn::Ident>(&rust_name).is_err() {
                 self.error(
@@ -526,7 +575,9 @@ impl<'interface> Checker<'interface> {
                         name.text
                     ),
                 );
-            } else if GENERATED_NAMES.contains(&rust_name.as_str()) || rust_name == trait_name {
+            } else if !variants.contains(name)
+                && (GENERATED_NAMES.contains(&rust_name.as_str()) || rust_name == trait_name)
+            {
                 self.error(
                     name,
                     format!(
@@ -538,15 +589,25 @@ impl<'interface> Checker<'interface> {
         }
     }
 
-    fn type_references(&mut self) {
+    /// Check every type the interface names; the fingerprint of each other
+    /// interface a qualified name names, by name.
+    fn type_references(&mut self) -> Vec<(String, u64)> {
         let interface = self.interface;
+        let mut linked: Vec<(String, u64)> = Vec::new();
+        let mut check = |pass: &mut Self, ty: &TypeReference, reference_allowed: bool| {
+            if let Some((name, code)) = pass.type_reference(ty, reference_allowed)
+                && linked.iter().all(|(known, _)| *known != name)
+            {
+                linked.push((name, code));
+            }
+        };
 
         for definition in &interface.types {
             match &definition.kind {
-                TypeKind::Alias(target) => self.type_reference(target, false),
+                TypeKind::Alias(target) => check(self, target, false),
                 TypeKind::Record(fields) => {
                     for field in fields {
-                        self.type_reference(&field.ty, false);
+                        check(self, &field.ty, false);
                     }
                 }
                 TypeKind::Enum(values) => {
@@ -561,12 +622,12 @@ impl<'interface> Checker<'interface> {
         }
         for exception in &interface.exceptions {
             for field in &exception.fields {
-                self.type_reference(&field.ty, false);
+                check(self, &field.ty, false);
             }
         }
         for method in &interface.methods {
             for parameter in &method.parameters {
-                self.type_reference(&parameter.ty, true);
+                check(self, &parameter.ty, true);
                 if parameter.ty.reference && !interface.local {
                     self.error(
                         &parameter.ty.name,
@@ -575,7 +636,7 @@ impl<'interface> Checker<'interface> {
                 }
             }
             for result in &method.results {
-                self.type_reference(&result.ty, false);
+                check(self, &result.ty, false);
             }
             for raised in &method.raises {
                 if !interface
@@ -590,19 +651,85 @@ impl<'interface> Checker<'interface> {
                 }
             }
         }
+        linked
     }
 
-    /// `ty` names a known type, and is a reference only where `reference_allowed`.
-    fn type_reference(&mut self, ty: &TypeReference, reference_allowed: bool) {
-        if resolve(self.interface, &ty.name.text).is_none() {
-            self.error(&ty.name, format!("unknown type `{}`", ty.name.text));
-        }
+    /// `ty` names a known type, and is a reference only where
+    /// `reference_allowed`. For a type of another interface, that interface's
+    /// name and fingerprint.
+    fn type_reference(
+        &mut self,
+        ty: &TypeReference,
+        reference_allowed: bool,
+    ) -> Option<(String, u64)> {
         if ty.reference && !reference_allowed {
             self.error(
                 &ty.name,
                 "references (`&`) are allowed only on function parameters",
             );
         }
+        if let Some(qualifier) = &ty.interface {
+            return self.foreign_type(qualifier, &ty.name);
+        }
+        if resolve(self.interface, &ty.name.text).is_none() {
+            self.error(&ty.name, format!("unknown type `{}`", ty.name.text));
+        }
+        None
+    }
+
+    /// The type `name` of the interface `qualifier`: it must be one of that
+    /// interface's enums. Returns that interface's name and fingerprint.
+    ///
+    /// shortcut: only enums (one word each); a record or alias of another
+    /// interface needs its word count from that interface's own check, add it
+    /// when an interface needs one.
+    fn foreign_type(&mut self, qualifier: &Name, name: &Name) -> Option<(String, u64)> {
+        if qualifier.text == self.interface.name.text {
+            self.error(
+                qualifier,
+                "a type of this interface is named without its interface",
+            );
+            return None;
+        }
+        let Some(other) = self
+            .others
+            .iter()
+            .find(|candidate| candidate.name.text == qualifier.text)
+        else {
+            self.error(
+                qualifier,
+                format!(
+                    "cannot find `{}.if`: add the directory holding it to the include directories",
+                    qualifier.text
+                ),
+            );
+            return None;
+        };
+        match other
+            .types
+            .iter()
+            .find(|definition| definition.name.text == name.text)
+            .map(|definition| &definition.kind)
+        {
+            Some(TypeKind::Enum(_)) => {}
+            Some(_) => self.error(
+                name,
+                format!(
+                    "`{}.{}` is not an enum: only an enum of another interface can be named",
+                    qualifier.text, name.text
+                ),
+            ),
+            None => self.error(
+                name,
+                format!("no type `{}` in `{}`", name.text, qualifier.text),
+            ),
+        }
+        // shortcut: the other interface's own installs and qualified names do
+        // not enter this fingerprint of it; fold them in when such a chain exists.
+        Some((
+            qualifier.text.clone(),
+            seahash::hash(fingerprint_text(other, &[]).as_bytes()) & !0xffff,
+        ))
     }
 
     /// Words of every defined type; a record that contains itself is an error
@@ -657,6 +784,10 @@ impl<'interface> Checker<'interface> {
     ) -> usize {
         if ty.reference {
             return 2;
+        }
+        // A type of another interface is one of its enums (`foreign_type`).
+        if ty.interface.is_some() {
+            return 1;
         }
         match resolve(self.interface, &ty.name.text) {
             Some(Resolved::Defined(index)) => self.words_of_definition(index, words, visiting),
@@ -818,7 +949,7 @@ impl<'interface> Checker<'interface> {
     fn installed_interface(&mut self, installed: &Name) -> Option<u64> {
         let interface = self.interface;
         let Some(other) = self
-            .installed
+            .others
             .iter()
             .find(|candidate| candidate.name.text == installed.text)
         else {
@@ -1016,7 +1147,7 @@ fn write_fingerprint(
         match &definition.kind {
             TypeKind::Alias(target) => {
                 write!(text, "type ")?;
-                write_type(text, target)?;
+                write_type(text, target, installed_codes)?;
                 write!(text, " {};", definition.name.text)?;
             }
             TypeKind::Enum(values) => {
@@ -1028,19 +1159,19 @@ fn write_fingerprint(
             }
             TypeKind::Record(fields) => {
                 write!(text, "record {}{{", definition.name.text)?;
-                write_fields(text, fields)?;
+                write_fields(text, fields, installed_codes)?;
                 write!(text, "}}")?;
             }
         }
     }
     for exception in &interface.exceptions {
         write!(text, "exception {}{{", exception.name.text)?;
-        write_fields(text, &exception.fields)?;
+        write_fields(text, &exception.fields, installed_codes)?;
         write!(text, "}}")?;
     }
     for method in &interface.methods {
         write!(text, "{}(", method.name.text)?;
-        write_fields(text, &method.parameters)?;
+        write_fields(text, &method.parameters, installed_codes)?;
         write!(text, ")")?;
         if !method.lends.is_empty() {
             write!(text, "lends(")?;
@@ -1054,7 +1185,7 @@ fn write_fingerprint(
             write!(text, "installs({}:{code:x});", installed.text)?;
         }
         write!(text, "returns(")?;
-        write_fields(text, &method.results)?;
+        write_fields(text, &method.results, installed_codes)?;
         write!(text, ")raises(")?;
         for raised in &method.raises {
             write!(text, "{},", raised.text)?;
@@ -1064,7 +1195,8 @@ fn write_fingerprint(
     write!(text, "}}")
 }
 
-/// The fingerprint recorded for the installed interface `name` (zero when missing).
+/// The fingerprint recorded for the installed or named interface `name`
+/// (zero when missing).
 fn installed_code(codes: &[(String, u64)], name: &str) -> u64 {
     codes
         .iter()
@@ -1072,14 +1204,20 @@ fn installed_code(codes: &[(String, u64)], name: &str) -> u64 {
         .map_or(0, |(_, code)| *code)
 }
 
-fn write_type(text: &mut String, ty: &TypeReference) -> fmt::Result {
+/// `ty`; a type of another interface with that interface's fingerprint, so
+/// a change there changes this type code too.
+fn write_type(text: &mut String, ty: &TypeReference, codes: &[(String, u64)]) -> fmt::Result {
+    if let Some(qualifier) = &ty.interface {
+        let code = installed_code(codes, &qualifier.text);
+        write!(text, "{}:{code:x}.", qualifier.text)?;
+    }
     let reference = if ty.reference { "&" } else { "" };
     write!(text, "{}{reference}", ty.name.text)
 }
 
-fn write_fields(text: &mut String, fields: &[Field]) -> fmt::Result {
+fn write_fields(text: &mut String, fields: &[Field], codes: &[(String, u64)]) -> fmt::Result {
     for field in fields {
-        write_type(text, &field.ty)?;
+        write_type(text, &field.ty, codes)?;
         write!(text, " {};", field.name.text)?;
     }
     Ok(())

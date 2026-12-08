@@ -78,10 +78,19 @@ where
         .collect::<Vec<_>>();
 
     let type_reference = name
+        .then(just(Token::Dot).ignore_then(name).or_not())
         .then(just(Token::Ampersand).or_not())
-        .map(|(name, ampersand)| TypeReference {
-            name,
-            reference: ampersand.is_some(),
+        .map(|((first, second), ampersand)| {
+            // `interface.type`, or a type of this interface.
+            let (interface, name) = match second {
+                Some(name) => (Some(first), name),
+                None => (None, first),
+            };
+            TypeReference {
+                interface,
+                name,
+                reference: ampersand.is_some(),
+            }
         })
         .labelled("a type");
 

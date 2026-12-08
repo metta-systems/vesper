@@ -1,7 +1,5 @@
 // The component runs on Vesper only; see the host stub below.
 #![cfg_attr(target_os = "vesper", no_std, no_main)]
-// `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(all(target_os = "vesper", qemu), feature(format_args_nl))]
 
 //! The cprman component: the one owner of the BCM2835 or BCM2711 clock
 //! manager, behind `clock_v1` (see `interfaces/clock_v1.if`).
@@ -40,14 +38,17 @@ mod component {
         libdevice_driver::{
             INIT_VA, Turnstile, device_address, driver_compatible, driver_init, map_device_pages,
         },
+        liblog_client::log_println,
         libobject::{
             EventCountKey, KeyTableKey, NotificationKey, ObjectType, RawKey, Rights, UntypedKey,
             export::init_return_key, thread::ThreadReturnKey,
         },
-        libuser::semihosting as semi,
     };
 
     libuser::entry!(main);
+
+    // The imports this component records in its ELF (`interfaces/imports.if`).
+    include!(concat!(env!("OUT_DIR"), "/imports.rs"));
 
     driver_compatible!("brcm,bcm2835-cprman", "brcm,bcm2711-cprman");
 
@@ -169,7 +170,7 @@ mod component {
             let running = generator.control().enable();
             program(generator, setting, running, deadline())
                 .map_err(|_still_busy| Exception::Busy)?;
-            semi::println!(
+            log_println!(
                 "cprman: {clock:?}: {:?} / {} = {} Hz{}, control {:?}",
                 setting.source,
                 setting.divisor,
@@ -186,7 +187,7 @@ mod component {
         with_generator(clock, |generator| {
             let current = generator.control();
             generator.set_control(starting(current));
-            semi::println!(
+            log_println!(
                 "cprman: {clock:?} started: {:?}, {:?}",
                 generator.control(),
                 generator.divisor()

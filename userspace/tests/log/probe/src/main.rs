@@ -4,22 +4,26 @@
 //! log-test's program: the last words of a component reach the UART through
 //! the log server.
 //!
-//! - The first Thread logs that it is ready, waits for the second to fault,
-//!   then panics on purpose: the runtime's panic handler has `liblog_client`
-//!   log `PANICKED: log_probe: … at <file>:<line>`.
+//! - The first Thread logs that it is ready and waits for the second to fault.
+//!   Then it sets the server's level to `warn` (`log_server_v1.set_level`)
+//!   and logs one `info` line, which the server must not write, and one
+//!   `warn` line, which it must. Last it panics on purpose: the runtime's
+//!   panic handler has `liblog_client` log `PANICKED: log_probe: … at
+//!   <file>:<line>`, an `error` line.
 //! - The second Thread waits for the first's `ready` line, then recurses until it runs into the guard page below its
 //!   stack: the kernel delivers the fault to the handler `liblog_client`
 //!   exports, which logs `FAULT: log_probe thread 1: stack overflow (guard
 //!   page) …` and stops the Thread.
 //!
 //! Under QEMU the panic ends the run (semihosting exit); `just _test-log`
-//! checks the UART file for both lines.
+//! checks the log server's lines.
 
 use {
     core::sync::atomic::{AtomicBool, Ordering},
     libdevice_driver::{driver_init, driver_threads},
-    liblog_client::log_println,
+    liblog_client::{Level, line, log_println},
     libobject::{EventCountKey, RawKey},
+    log_interface_client::log_server_v1::{Bindings, Client},
 };
 
 libuser::entry!(main);
@@ -76,5 +80,17 @@ fn main(init_va: u64) -> ! {
     READY.store(true, Ordering::Release);
     // Nobody advances the component's own EventCount: the wait is a sleep.
     let _slept = EventCountKey::from_key(RawKey::from_wire(init.event_count)).sleep(FAULT_WAIT_NS);
+    // Every line so far is written by now; the level applies to the next.
+    Client::new(Bindings::from_imports(init.imports()))
+        .set_level(Level::Warn)
+        .unwrap_or_else(|error| panic!("log-probe: set_level failed: {error:?}"));
+    line(
+        Level::Info,
+        format_args!("log-probe: an info line at level warn"),
+    );
+    line(
+        Level::Warn,
+        format_args!("log-probe: a warn line at level warn"),
+    );
     panic!("made to panic on purpose")
 }

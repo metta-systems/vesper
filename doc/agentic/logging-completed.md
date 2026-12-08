@@ -30,6 +30,18 @@ decision and the alternatives weighed, is in [logging-design.md](logging-design.
 - [x] chainofcommand answers the console beacon with `--load-baud`; `--console` sends no kernel (`just console`). What arrives after a protocol exchange's last read is printed (it was dropped, which lost Kickstart's first lines after a load). Host tests: `cargo test -p chainofcommand`.
 - [x] QEMU, by hand (logs in `target/kserial-*.log`): the production image with chainofcommand over TCP negotiates 187 500 baud (QEMU's UART clock is 3 MHz, so 1 500 000 is refused, which checks the refusal); chainboot loading it at 187 500 hands over and Kickstart keeps the rate; with no host Kickstart stays at 115 200. `just _test-wood` passes with the early lines ahead of the log server's.
 
+## LOGGING-15: the log level
+
+- [x] Meddle names a type of another interface by its qualified name (COMPONENTS-41; enums only, host tests in `libs/meddle/tests/meddle.rs`), and an enum value may be called `error`; `log_v1` has `enum level`, which `liblog-protocol`'s header uses; `interfaces/log/log_server_v1.if` (`set_level(log_v1.level level)`) is generated into the `log-interface` crates, and the log server exports it and writes only lines at the level set or more severe (`trace` at start); `libserial-trace` is gone, components log with `liblog_client`. Checked: `just _test-log` (the probe sets `warn`: its info line is dropped, its warn line written), `just _test-meddle`, `just _test-log-host`, `just test`, `just lint`.
+
+## P-LOGGING-7: relays removed
+
+- [x] `libserial-trace` sends only on the log channel (no backlog or `drain`); `trace(octet&)` is gone from `input_v1`, `usb_v1` and `usb_hcd_v1`, with its servers in dwc2, xhci, `usb_core` and `usb_hid`, `usb_core`'s relay and `input_trace`'s pulls (and its `usb_v1` import); `libs/image-build` refuses an image with two `serial #true` components (`one_serial_holder_per_image`). Checked: `just test`, `just lint`, `just _test-log-host`, `_test-wood`, `_test-window-events`, `_test-shell`.
+
+## LOGGING-9: one output path, semihosting under QEMU
+
+- [x] Under `qemu` the log server writes each line to semihosting at once, leaves its serial channel alone and runs at `Priority::HIGH`; `libserial-trace` (log channel, else backlog), `liblog-client` and Wood's logger no longer copy lines to semihosting; sdhost, mailbox, cprman and dma import `log_v1` (dma's per-interrupt line only under `qemu`, at Debug); the log server holds the serial channel in audio-, compositor-, window-events-, usb-core- and usb-hid-test; recipes read the log server's lines from the console. Checked: `just test`, `just lint`, `_test-midi`, `_test-wood`, `_test-window-events`, `_test-shell`, `_build-wood-test-hw`, `_build-audio-test-hw`.
+
 ## DebugConsole (LOGGING-13, LOGGING-14)
 
 - [x] DebugConsole gated behind `debug_kernel` (handler, grant, boot use); its results are propagated and its wrapper no longer prints.

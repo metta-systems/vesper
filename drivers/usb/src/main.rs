@@ -22,9 +22,8 @@
 //! pipe is polled. A low- or full-speed device behind a high-speed hub is reached with
 //! split transactions: its pipes carry the hub and port as their route.
 //!
-//! Progress is traced on the log channel when the image has a log server, else
-//! on the serial channel when the component has one (`serial #true` in its
-//! manifest entry), and on the semihosting console under QEMU. What is traced:
+//! Progress is traced on the log channel when the image has a log server. What
+//! is traced:
 //! the root port's first status and the wait for a device, each enumeration's
 //! control transfers and outcome, each device and hub found, Status Change
 //! pipes, port resets, devices gone, and failures. Nothing is traced while the
@@ -39,16 +38,12 @@
 //! not served yet.
 
 #[cfg(target_os = "vesper")]
-#[macro_use]
-mod trace;
-
-#[cfg(target_os = "vesper")]
 mod component {
     use {
-        crate::trace::Trace,
         core::cell::UnsafeCell,
         libdevice_driver::{DriverInit, INIT_VA, Turn, Turnstile, driver_init},
         libio_channel::{Consumer, IoRec, NoEvent, Packet, Producer},
+        liblog_client::log_println,
         libmeddle_runtime::DataArea,
         libobject::{
             CapError, EventCountKey, KeyTableKey, ObjectType, RawKey, Rights, UntypedKey,
@@ -210,37 +205,6 @@ mod component {
                 })
                 .and(Err(Exception::NotPermitted))
         }
-
-        fn trace(badge: u64, text: usb::usb_v1::__runtime::IoRec) -> Result<u32, Exception> {
-            let (_, exported) = init()
-                .area_for_badge(badge)
-                .ok_or(Exception::NotPermitted)?;
-            let area = DataArea {
-                base: exported.base,
-                len: exported.len,
-            };
-            if !area.contains(&text) {
-                return Err(Exception::NotPermitted);
-            }
-            let capacity =
-                usize::try_from(text.len).map_err(|_overflow| Exception::NotPermitted)?;
-            // The turn makes this the backlog's one reader.
-            let _turn = TURNSTILE.enter(init());
-            let mut written = 0;
-            let mut chunk = [0; 256];
-            while written < capacity {
-                let count = libserial_trace::drain(&mut chunk[..(capacity - written).min(256)]);
-                if count == 0 {
-                    break;
-                }
-                let offset = text.base - area.base + written as u64;
-                if !area.write_bytes(offset, &chunk[..count]) {
-                    return Err(Exception::NotPermitted);
-                }
-                written += count;
-            }
-            Ok(u32::try_from(written).unwrap_or(u32::MAX))
-        }
     }
 
     usb::usb_v1_export!(UsbCore);
@@ -268,7 +232,6 @@ mod component {
         init: &'static DriverInit,
         client: &'a Client,
         pipes: Pipes<'a>,
-        trace: Trace,
         devices: DeviceTable,
         /// The controller's report channel, where the hubs' Status Change pipes
         /// report; without it the ports are looked at on a timer.
@@ -435,11 +398,10 @@ mod component {
         }
     }
 
-    /// Trace one control transfer of an enumeration, marking those through a
+    /// Log one control transfer of an enumeration, marking those through a
     /// transaction translator (`routed`), so the first split transactions show
-    /// up on the serial line.
+    /// up in the log.
     fn trace_transfer(
-        trace: &mut Trace,
         place: core::fmt::Arguments<'_>,
         routed: bool,
         setup: SetupPacket,
@@ -448,20 +410,15 @@ mod component {
         use usb_hcd_client::pipe_v1::{Error, Exception as PipeException};
         let bytes = setup.to_bytes();
         match result {
-            Ok(moved) => trace!(
-                trace,
+            Ok(moved) => log_println!(
                 "usb-core: {place}: control {bytes:02x?}{}: {moved} bytes",
                 if routed { " (split)" } else { "" }
             ),
-            Err(Error::Exception(PipeException::TransferFailed { status })) => trace!(
-                trace,
+            Err(Error::Exception(PipeException::TransferFailed { status })) => log_println!(
                 "usb-core: {place}: control {bytes:02x?} failed: transfer_failed {}",
                 ChannelStatus(*status)
             ),
-            Err(error) => trace!(
-                trace,
-                "usb-core: {place}: control {bytes:02x?} failed: {error:?}"
-            ),
+            Err(error) => log_println!("usb-core: {place}: control {bytes:02x?} failed: {error:?}"),
         }
     }
 
@@ -523,13 +480,12 @@ mod component {
                 if looks == 0
                     && let Ok(bits) = status
                 {
-                    trace!(self.trace, "usb-core: root port status {bits:#x}");
+                    log_println!("usb-core: root port status {bits:#x}");
                 }
                 looks = looks.wrapping_add(1);
                 match status {
                     Ok(bits) if bits & 1 != 0 => {
-                        trace!(
-                            self.trace,
+                        log_println!(
                             "usb-core: root port: device connected (status {bits:#x}), enumerating"
                         );
                         return;
@@ -537,8 +493,7 @@ mod component {
                     Ok(bits) => {
                         let waited_ms = looks.saturating_mul(ROOT_POLL_MS);
                         if waited_ms.is_multiple_of(1000) && (waited_ms / 1000).is_power_of_two() {
-                            trace!(
-                                self.trace,
+                            log_println!(
                                 "usb-core: root port: no device yet after {} s (status {bits:#x})",
                                 waited_ms / 1000
                             );
@@ -546,10 +501,7 @@ mod component {
                         self.sleep(ROOT_POLL_MS);
                     }
                     Err(error) => {
-                        trace!(
-                            self.trace,
-                            "usb-core: the host controller did not come up: {error:?}"
-                        );
+                        log_println!("usb-core: the host controller did not come up: {error:?}");
                         self.park()
                     }
                 }
@@ -562,8 +514,7 @@ mod component {
             match self.client.release_device(u32::from(address)) {
                 Ok(()) => true,
                 Err(error) => {
-                    trace!(
-                        self.trace,
+                    log_println!(
                         "usb-core: the controller did not release address {address}: {error:?}"
                     );
                     false
@@ -575,7 +526,6 @@ mod component {
         fn enumerate_root(&mut self) -> Option<Enumerated> {
             let client = self.client;
             let init = self.init;
-            let trace = &mut self.trace;
             let routed = false;
             let result = enumerate(
                 &mut self.pipes,
@@ -595,7 +545,7 @@ mod component {
                         .map_err(|_error| EnumerateError::Reset)
                 },
                 |milliseconds| sleep_ms(init, milliseconds),
-                |setup, result| trace_transfer(trace, format_args!("root"), routed, setup, result),
+                |setup, result| trace_transfer(format_args!("root"), routed, setup, result),
             );
             match result {
                 Ok(device) => {
@@ -603,9 +553,9 @@ mod component {
                     Some(device)
                 }
                 Err(failed) => {
-                    trace!(
-                        self.trace,
-                        "usb-core: the root device did not enumerate: {:?}", failed.error
+                    log_println!(
+                        "usb-core: the root device did not enumerate: {:?}",
+                        failed.error
                     );
                     if let Some(address) = failed.address {
                         self.release(address);
@@ -643,7 +593,7 @@ mod component {
                         ..offer
                     };
                     if !claims.offer(offer) {
-                        trace!(self.trace, "usb-core: the interface table is full");
+                        log_println!("usb-core: the interface table is full");
                         break;
                     }
                 }
@@ -664,8 +614,7 @@ mod component {
                 vendor,
                 product,
             };
-            trace!(
-                self.trace,
+            log_println!(
                 "usb-core: {}: {} speed device at address {}: class {class_code:#04x}, \
                  vendor {vendor:#06x} product {product:#06x}, {interfaces} interfaces, \
                  control packets of {} bytes",
@@ -675,7 +624,7 @@ mod component {
                 found.max_packet0,
             );
             if !self.devices.add(device) {
-                trace!(self.trace, "usb-core: the device table is full");
+                log_println!("usb-core: the device table is full");
             }
         }
 
@@ -695,8 +644,7 @@ mod component {
                 Ok(4) => Some(PortStatus::from_bytes(reply)),
                 Ok(moved) => {
                     if let Some(count) = self.hub_failure() {
-                        trace!(
-                            self.trace,
+                        log_println!(
                             "usb-core: port {port}: no status ({moved} bytes; {count} hub request failures so far)"
                         );
                     }
@@ -704,8 +652,7 @@ mod component {
                 }
                 Err(error) => {
                     if let Some(count) = self.hub_failure() {
-                        trace!(
-                            self.trace,
+                        log_println!(
                             "usb-core: port {port}: no status: {error:?} ({count} hub request failures so far)"
                         );
                     }
@@ -729,8 +676,7 @@ mod component {
             ) {
                 Ok(pipe) => pipe,
                 Err(error) => {
-                    trace!(
-                        self.trace,
+                    log_println!(
                         "usb-core: no control pipe to the hub at address {}: {error:?}",
                         info.address
                     );
@@ -742,9 +688,9 @@ mod component {
                     .client
                     .set_route(u32::from(route.hub_address), u32::from(route.hub_port))
             {
-                trace!(
-                    self.trace,
-                    "usb-core: the hub at address {} cannot be routed: {error:?}", info.address
+                log_println!(
+                    "usb-core: the hub at address {} cannot be routed: {error:?}",
+                    info.address
                 );
                 self.pipes.close(&pipe);
                 return None;
@@ -769,8 +715,7 @@ mod component {
                 .hub_request(&control, get_hub_descriptor(length), &mut reply)
                 .and_then(|moved| HubDescriptor::parse(reply.get(..moved)?).ok());
             let Some(descriptor) = described else {
-                trace!(
-                    self.trace,
+                log_println!(
                     "usb-core: the descriptor of the hub at address {} could not be read",
                     hub.address
                 );
@@ -781,8 +726,7 @@ mod component {
                 Some(Ok(Descriptor::Device(device))) => device.protocol,
                 _ => 0,
             };
-            trace!(
-                self.trace,
+            log_println!(
                 "usb-core: hub at address {} ({} speed{}): {} ports, power good after {} ms, characteristics {:#06x}, device protocol {device_protocol} ({:?} transaction translators, think time {} FS bits)",
                 hub.address,
                 speed_name(hub.speed),
@@ -802,8 +746,7 @@ mod component {
                 think_time_bits(descriptor.characteristics),
                 false,
             ) {
-                trace!(
-                    self.trace,
+                log_println!(
                     "usb-core: the controller did not take the hub at address {}: {error:?}",
                     hub.address
                 );
@@ -812,10 +755,7 @@ mod component {
             }
             let ports = usize::from(descriptor.ports).min(MAX_PORTS);
             if usize::from(descriptor.ports) > MAX_PORTS {
-                trace!(
-                    self.trace,
-                    "usb-core: only the first {MAX_PORTS} ports are driven"
-                );
+                log_println!("usb-core: only the first {MAX_PORTS} ports are driven");
             }
             let status = self.open_status_pipe(info, hub);
             Some(HubState {
@@ -876,16 +816,14 @@ mod component {
                 )
                 .is_ok();
             if !configured {
-                trace!(
-                    self.trace,
+                log_println!(
                     "usb-core: hub at address {}: no Status Change pipe, its ports are polled",
                     info.address
                 );
                 self.pipes.close(&pipe);
                 return None;
             }
-            trace!(
-                self.trace,
+            log_println!(
                 "usb-core: hub at address {}: Status Change endpoint {:#04x} every {interval} ms",
                 info.address,
                 endpoint.address
@@ -969,50 +907,12 @@ mod component {
                     .is_some_and(|hub| addresses.contains(&hub.info.address))
                     && let Some(hub) = slot.take()
                 {
-                    trace!(
-                        self.trace,
-                        "usb-core: hub at address {} is gone", hub.info.address
-                    );
+                    log_println!("usb-core: hub at address {} is gone", hub.info.address);
                     self.pipes.close(&hub.control);
                     if let Some(status) = &hub.status {
                         self.pipes.close(status);
                     }
                 }
-            }
-        }
-
-        /// Trace the lines the controller kept since the last look, which has no
-        /// serial channel of its own.
-        fn relay_controller_trace(&mut self) {
-            let area = self.pipes.area();
-            let Some(text) = area.reference(0, area.len) else {
-                return;
-            };
-            let Ok(length) = self.client.trace(text) else {
-                return;
-            };
-            // One line at a time from the area: a buffer of the whole area would
-            // not fit the stack next to the hub loop.
-            let length = usize::try_from(length).unwrap_or(0);
-            let mut line = [0_u8; 256];
-            let mut start = 0;
-            while start < length {
-                let take = (length - start).min(line.len());
-                if !area.read_bytes(start as u64, &mut line[..take]) {
-                    return;
-                }
-                let end = line[..take]
-                    .iter()
-                    .position(|&byte| byte == b'\n')
-                    .unwrap_or(take);
-                if end > 0 {
-                    trace!(
-                        self.trace,
-                        "{}",
-                        core::str::from_utf8(&line[..end]).unwrap_or("?")
-                    );
-                }
-                start += end + 1;
             }
         }
 
@@ -1022,7 +922,6 @@ mod component {
             hubs[0] = Some(root);
             let mut reported = false;
             loop {
-                self.relay_controller_trace();
                 let now = now_ns();
                 for which in 0..MAX_HUBS {
                     let Some(mut hub) = hubs[which].take() else {
@@ -1063,7 +962,7 @@ mod component {
                         match hubs.iter_mut().find(|slot| slot.is_none()) {
                             Some(slot) => *slot = Some(started),
                             None => {
-                                trace!(self.trace, "usb-core: too many hubs, not driving one");
+                                log_println!("usb-core: too many hubs, not driving one");
                                 self.pipes.close(&started.control);
                             }
                         }
@@ -1079,8 +978,7 @@ mod component {
                 {
                     reported = true;
                     let behind = self.devices.len().saturating_sub(1);
-                    trace!(
-                        self.trace,
+                    log_println!(
                         "usb-core: every port of the hub has settled: {behind} devices behind it"
                     );
                     #[cfg(test_image)]
@@ -1126,9 +1024,9 @@ mod component {
                 let action = slot.port.next(event);
                 if was_failed && !slot.port.failed() {
                     // A device that never enumerated holds nothing to release.
-                    trace!(
-                        self.trace,
-                        "usb-core: hub {} port {number}: unusable device unplugged", hub.address
+                    log_println!(
+                        "usb-core: hub {} port {number}: unusable device unplugged",
+                        hub.address
                     );
                 }
                 event = match action {
@@ -1139,8 +1037,7 @@ mod component {
                         return;
                     }
                     PortAction::Failed => {
-                        trace!(
-                            self.trace,
+                        log_println!(
                             "usb-core: hub {} port {number}: unusable until the device is unplugged",
                             hub.address
                         );
@@ -1187,8 +1084,7 @@ mod component {
                         if self.hub_request(control, setup, &mut []).is_none()
                             && let Some(count) = self.hub_failure()
                         {
-                            trace!(
-                                self.trace,
+                            log_println!(
                                 "usb-core: port {number}: clearing {feature} failed ({count} hub request failures so far)"
                             );
                         }
@@ -1201,10 +1097,7 @@ mod component {
                         return;
                     }
                     PortAction::Reset => {
-                        trace!(
-                            self.trace,
-                            "usb-core: port {number}: device connected, resetting"
-                        );
+                        log_println!("usb-core: port {number}: device connected, resetting");
                         self.set_feature(control, number, PORT_RESET, "reset");
                         PortEvent::Done
                     }
@@ -1220,14 +1113,12 @@ mod component {
                         let disabled = self.hub_request(control, setup, &mut []).is_some();
                         match slot.failed_address.take() {
                             Some(address) if disabled && self.release(address) => {
-                                trace!(
-                                    self.trace,
+                                log_println!(
                                     "usb-core: hub {} port {number}: disabled after the failed enumeration, address {address} free again",
                                     hub.address
                                 );
                             }
-                            Some(address) if !disabled => trace!(
-                                self.trace,
+                            Some(address) if !disabled => log_println!(
                                 "usb-core: hub {} port {number}: could not be disabled after the failed enumeration; address {address} stays taken",
                                 hub.address
                             ),
@@ -1254,8 +1145,7 @@ mod component {
                             PortEvent::Status(seen) => (seen.status, seen.change),
                             _ => (0, 0),
                         };
-                        trace!(
-                            self.trace,
+                        log_println!(
                             "usb-core: hub {} port {number}: device gone ({} addresses released, port status {status:#06x} change {change:#06x})",
                             hub.address,
                             removed.addresses().len()
@@ -1274,8 +1164,7 @@ mod component {
         fn trace_reset_done(&mut self, hub: u8, number: u8, status: PortStatus) {
             self.resets_done = self.resets_done.wrapping_add(1);
             if self.resets_done.is_power_of_two() {
-                trace!(
-                    self.trace,
+                log_println!(
                     "usb-core: hub {hub} port {number}: reset done ({} so far): port status {:#06x} change {:#06x}: {} speed, {}",
                     self.resets_done,
                     status.status,
@@ -1296,8 +1185,7 @@ mod component {
             if self.hub_request(control, setup, &mut []).is_none()
                 && let Some(count) = self.hub_failure()
             {
-                trace!(
-                    self.trace,
+                log_println!(
                     "usb-core: port {number}: {what} failed ({count} hub request failures so far)"
                 );
             }
@@ -1336,8 +1224,7 @@ mod component {
                 hub_port: route.hub_port,
             });
             let started = now_ns();
-            trace!(
-                self.trace,
+            log_println!(
                 "usb-core: hub {} port {number}: enumerating a {} speed device{}",
                 hub.address,
                 speed_name(speed),
@@ -1348,7 +1235,6 @@ mod component {
                 }
             );
             let init = self.init;
-            let trace = &mut self.trace;
             let routed = route.is_some();
             let result = enumerate(
                 &mut self.pipes,
@@ -1361,7 +1247,6 @@ mod component {
                 |milliseconds| sleep_ms(init, milliseconds),
                 |setup, result| {
                     trace_transfer(
-                        trace,
                         format_args!("hub {} port {number}", hub.address),
                         routed,
                         setup,
@@ -1388,8 +1273,7 @@ mod component {
                     Ok(())
                 }
                 Err(failed) => {
-                    trace!(
-                        self.trace,
+                    log_println!(
                         "usb-core: hub {} port {number}: enumeration failed after {} ms: {:?}",
                         hub.address,
                         (now_ns() - started) / 1_000_000,
@@ -1410,14 +1294,13 @@ mod component {
 
     fn main(_init_va: u64) -> ! {
         let init = init();
-        let mut trace = Trace::new(init);
-        trace!(trace, "usb-core: starting");
+        log_println!("usb-core: starting");
         let bindings = Bindings::from_imports(init.imports());
         let client = Client::new(bindings);
         // An image for several boards carries the core where no controller
         // it links to was loaded.
         let Some(area) = client.data_area() else {
-            trace!(trace, "usb-core: no host controller linked");
+            log_println!("usb-core: no host controller linked");
             loop {
                 sleep_ms(init, 1000);
             }
@@ -1447,7 +1330,6 @@ mod component {
             init,
             client: &client,
             pipes,
-            trace,
             devices: DeviceTable::new(),
             reports: Reports::new(&client),
             hub_failures: 0,
@@ -1466,7 +1348,7 @@ mod component {
             };
             core.run_hubs(hub)
         }
-        trace!(core.trace, "usb-core: the root device is not a hub");
+        log_println!("usb-core: the root device is not a hub");
         core.park()
     }
 }

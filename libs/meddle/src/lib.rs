@@ -28,7 +28,7 @@
 //!             [ "returns" "(" [ field { "," field } ] ")" ]
 //!             [ "raises" "(" name { "," name } ")" ] ";" ;
 //! field     = { doc } type name ;
-//! type      = name [ "&" ] ;
+//! type      = [ name "." ] name [ "&" ] ;
 //! uses      = "uses" name "via" provider { "or" provider }
 //!             "{" name { "," name } [ "," ] "}" ;
 //! provider  = "device" link { "," link } | "component" name ;
@@ -77,6 +77,13 @@
 //! type code, so a change to one changes the other. The installed interface
 //! says `badged;` so its functions learn which key (which pipe) they were
 //! called through: each receives the key's badge as its first parameter.
+//!
+//! A type of another interface is named by both: `log_v1.level`. It must be
+//! one of that interface's enums; the checker reads that interface's file from
+//! the include directories, as for `installs`, and its fingerprint is part of
+//! this interface's type code. The generated code names the type in that
+//! interface's module (`super::log_v1::Level`), so both interfaces are
+//! generated into the same crate pair.
 //!
 //! Interface names carry their version
 //! (`name_vN`); while Meddle interfaces are prototypes, a change edits the
@@ -251,31 +258,27 @@ impl SourceFile {
     }
 
     /// Check the interface of an interface file and hand it to `use_checked`.
-    /// The interfaces its `installs` clauses name are read from `include`, the
-    /// directories to search for `<name>.if`, in order; none is searched unless
-    /// the caller lists it.
+    /// The interfaces its `installs` clauses and qualified type names name are
+    /// read from `include`, the directories to search for `<name>.if`, in
+    /// order; none is searched unless the caller lists it.
     pub fn with_checked<Output>(
         &self,
         include: &[PathBuf],
         use_checked: impl FnOnce(&Checked<'_>) -> Output,
     ) -> Result<Output, Failure> {
         let interface = self.interface()?;
-        let mut installed = Vec::new();
-        for name in interface
-            .methods
-            .iter()
-            .filter_map(|method| method.installs.as_ref())
-        {
+        let mut others = Vec::new();
+        for name in check::linked_interfaces(&interface) {
             let found = include
                 .iter()
-                .map(|directory| directory.join(format!("{}.if", name.text)))
+                .map(|directory| directory.join(format!("{name}.if")))
                 .find(|candidate| candidate.is_file());
             if let Some(path) = found {
-                installed.push(Self::read(path)?.interface()?);
+                others.push(Self::read(path)?.interface()?);
             }
         }
-        let checked = check::check(&interface, &installed)
-            .map_err(|diagnostics| self.failure(diagnostics))?;
+        let checked =
+            check::check(&interface, &others).map_err(|diagnostics| self.failure(diagnostics))?;
         Ok(use_checked(&checked))
     }
 

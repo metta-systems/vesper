@@ -21,9 +21,9 @@ libdevice-driver = { workspace = true }
 # The probe's lines, its fault handler and its panic reporter.
 liblog-client = { workspace = true }
 libobject = { workspace = true }
-# libqemu's semihosting print macros expand to ::libprint::format_cstr().
-libprint = { workspace = true }
 libuser = { workspace = true }
+# The server's level (`log_server_v1.set_level`).
+log-interface-client = { workspace = true }
 
 [[bin]]
 name = "log-probe"

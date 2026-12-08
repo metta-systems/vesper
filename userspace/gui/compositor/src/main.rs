@@ -39,11 +39,11 @@ use {
     },
     libdevice_driver::{BACK_BUFFER_VA, DriverInit, SURFACE_SPANS, local_key},
     libframebuffer::{Framebuffer, SLOTS_USED},
+    liblog_client::log_println,
     libobject::{
         AddressSpaceKey, EventCountKey, FrameAttribute, FrameKey, KeyTableKey, ObjectType, RawKey,
         Rights, StackPoolHandle, UntypedKey,
     },
-    libserial_trace::{Trace, trace},
     libuser as user,
     shared::{Display, LayoutMasters, Memory},
 };
@@ -60,15 +60,13 @@ libdevice_driver::entry_priority!(libdevice_driver::Priority::INPUT);
 
 fn main(_init_va: u64) -> ! {
     let init = shared::init();
-    let mut trace = Trace::new(init);
-    trace!(trace, "compositor: starting");
-    set_up(init, &mut trace);
+    log_println!("compositor: starting");
+    set_up(init);
 
     let client = InputClient::new(InputBindings::from_imports(init.imports()));
     input::run(
         #[cfg(test_image)]
         init,
-        &mut trace,
         &client,
     );
     // No input: the compositor still serves its clients.
@@ -99,7 +97,7 @@ struct Cursor {
 /// before it moves into its static) is free again for the input loop and the
 /// router under it.
 #[inline(never)]
-fn set_up(init: &DriverInit, trace: &mut Trace) {
+fn set_up(init: &DriverInit) {
     // The slots after the first free one: the turnstile's EventCount, then
     // for each scanout output a table and a slot to copy its Frames through,
     // and then whatever the back buffers and the surfaces need.
@@ -125,13 +123,10 @@ fn set_up(init: &DriverInit, trace: &mut Trace) {
     let instances = DisplayBindings::instances(imports);
     let mut displays = [None; MAX_OUTPUTS];
     for (index, slot) in displays.iter_mut().enumerate().take(instances) {
-        *slot = open_display(init, trace, index, &mut cursor);
+        *slot = open_display(init, index, &mut cursor);
     }
     if instances > MAX_OUTPUTS {
-        trace!(
-            trace,
-            "compositor: {instances} outputs; driving the first {MAX_OUTPUTS}"
-        );
+        log_println!("compositor: {instances} outputs; driving the first {MAX_OUTPUTS}");
     }
     // The primary output is the largest scanout output: scanout outputs come
     // first, then larger before smaller, in import order where they tie.
@@ -149,8 +144,7 @@ fn set_up(init: &DriverInit, trace: &mut Trace) {
     assert!(!layout.is_empty(), "compositor: no display output");
     for (index, viewport) in layout.viewports() {
         if let Some(display) = displays[index] {
-            trace!(
-                trace,
+            log_println!(
                 "compositor: output {index}: instance {}, {}x{} {:?}, {}, at {},{}",
                 display.instance,
                 display.width,
@@ -174,7 +168,7 @@ fn set_up(init: &DriverInit, trace: &mut Trace) {
         .map(|display| display.format)
         .find(|format| !format.is_rgb565())
         .unwrap_or(Format::Xrgb8888);
-    trace!(trace, "compositor: drawing in {canvas:?}");
+    log_println!("compositor: drawing in {canvas:?}");
 
     // The masters of the display_layout_v1 keys: calls through them run on
     // the stack pool Kickstart made for the compositor's clients.
@@ -203,39 +197,25 @@ fn set_up(init: &DriverInit, trace: &mut Trace) {
 /// Ask `display_v1` instance `index` what it is, map its memory and a back
 /// buffer for it. An output that is not present, or whose memory cannot be
 /// mapped, is left out.
-fn open_display(
-    init: &DriverInit,
-    trace: &mut Trace,
-    index: usize,
-    cursor: &mut Cursor,
-) -> Option<Display> {
+fn open_display(init: &DriverInit, index: usize, cursor: &mut Cursor) -> Option<Display> {
     let display = DisplayClient::new(DisplayBindings::from_imports_nth(init.imports(), index));
     let (_generation, scanout, width_mm, height_mm, rotations) = display
         .describe()
         .inspect_err(|error| {
-            trace!(
-                trace,
-                "compositor: display_v1 instance {index} left out: {error:?}"
-            );
+            log_println!("compositor: display_v1 instance {index} left out: {error:?}");
         })
         .ok()?;
     let (width, height, pitch, display_format) = display
         .get_mode()
         .inspect_err(|error| {
-            trace!(
-                trace,
-                "compositor: display_v1 instance {index} left out: {error:?}"
-            );
+            log_println!("compositor: display_v1 instance {index} left out: {error:?}");
         })
         .ok()?;
     let format = format(display_format);
     let memory = if scanout {
         let framebuffer = Framebuffer::map(init, &display, cursor.next_slot)
             .inspect_err(|error| {
-                trace!(
-                    trace,
-                    "compositor: display_v1 instance {index} left out: {error}"
-                );
+                log_println!("compositor: display_v1 instance {index} left out: {error}");
             })
             .ok()?;
         cursor.next_slot += SLOTS_USED;
@@ -244,8 +224,7 @@ fn open_display(
         let area = display.data_area()?;
         let pitch = pitch as usize;
         if (pitch * height as usize) as u64 > area.len {
-            trace!(
-                trace,
+            log_println!(
                 "compositor: display_v1 instance {index} left out: {width}x{height} does not fit its data area"
             );
             return None;
@@ -257,8 +236,7 @@ fn open_display(
         }
     };
     let back_buffer = map_back_buffer(init, width, height, cursor)?;
-    trace!(
-        trace,
+    log_println!(
         "compositor: display_v1 instance {index}: {width}x{height} {format:?}, {}, {width_mm}x{height_mm} mm",
         if scanout { "scanout" } else { "flush" }
     );

@@ -1037,60 +1037,59 @@ _test-window-events board=boards seconds='120' features=test_kernel_features con
     [ "$status" -eq 0 ] || { echo "window-events-test: failed with status $status; see $log"; exit 1; }
     echo "{{ ok_label }} a new window took the focus, a click moved it, the drag stayed with the window pressed on and the key reached the focused window"
 
-# Boot log-test: the probe's second Thread overflows its stack and its fault handler (liblog_client's, installed by Kickstart) logs `FAULT: log_probe thread 1: stack overflow (guard page)`; then its first Thread panics and the panic handler logs `PANICKED: log_probe: made to panic on purpose at …`, which ends the run. Both lines must reach the UART through the log server. The semihosting console goes to target/log-test.log, the UART to target/log-test-serial.log
+# Boot log-test: the probe's second Thread overflows its stack and its fault handler (liblog_client's, installed by Kickstart) logs `FAULT: log_probe thread 1: stack overflow (guard page)`; then its first Thread sets the log server's level to warn (log_server_v1), logs an info line the server must drop and a warn line it must write, and panics: the panic handler logs `PANICKED: log_probe: made to panic on purpose at …`, which ends the run. The lines must reach the log server, which writes them to the semihosting console under QEMU. The console goes to target/log-test.log
 _test-log board=boards features=test_kernel_features config=(board + '-' + replace(features, ',', '+') + profile_suffix): (_build-log-test board)
     #!/usr/bin/env bash
     set -uo pipefail
     log="{{ target_root }}/log-test.log"
-    serial="{{ target_root }}/log-test-serial.log"
-    rm -f "$log" "$serial"
+    rm -f "$log"
     # GNU timeout (`gtimeout` from Homebrew coreutils on macOS); without one the run is unbounded.
     limit=$(command -v timeout || command -v gtimeout || true)
     ${limit:+$limit 120} {{ qemu }} -M raspi3b -display none -monitor none \
-      -chardev stdio,mux=on,id=char0,signal=off -serial "file:$serial" -semihosting-config enable=on,userspace=on,chardev=char0 \
+      -chardev stdio,mux=on,id=char0,signal=off -serial chardev:char0 -semihosting-config enable=on,userspace=on,chardev=char0 \
       -dtb "{{ rpi3_dtb }}" -kernel "{{ images_dir / 'log-test-' + config + '.bin' }}" < /dev/null > "$log"
     status=$?
     grep -a "log-test: \|log-probe: \|FAULT: \|PANICKED" "$log" | tail -12
-    cat "$serial"
     # The panic ends the run with a failure exit; a timeout (124) means it never came.
     [ "$status" -ne 124 ] || { echo "log-test: timed out; see $log"; exit 1; }
     grep -a -q "log-test: ✅ the probe has its fault handler" "$log" || { echo "log-test: the probe's fault handler was not installed; see $log"; exit 1; }
     # Only the file name and line of the panic: the path before them is the host's spelling.
     grep -a -q "EL0 PANICKED: panicked at .*main\.rs:[0-9]*" "$log" || { echo "log-test: no panic on the semihosting console; see $log"; exit 1; }
     prefix='^\[ *[0-9]*\.[0-9]\{6\}\] '
-    for expected in "I log-server: 1 clients, serial output attached" "I log-probe: ready" "E FAULT: log_probe thread 1: stack overflow (guard page) at pc 0x[0-9a-f]*, far 0x[0-9a-f]*, sp 0x[0-9a-f]*, esr 0x[0-9a-f]*" "E PANICKED: log_probe: made to panic on purpose at .*main\.rs:[0-9]*"; do
-      grep -a -q "${prefix}${expected}" "$serial" || { echo "log-test: the UART got no line \"$expected\" from the log server"; exit 1; }
+    for expected in "I log-server: 1 clients, semihosting output" "I log-probe: ready" "E FAULT: log_probe thread 1: stack overflow (guard page) at pc 0x[0-9a-f]*, far 0x[0-9a-f]*, sp 0x[0-9a-f]*, esr 0x[0-9a-f]*" "W log-probe: a warn line at level warn" "E PANICKED: log_probe: made to panic on purpose at .*main\.rs:[0-9]*"; do
+      grep -a -q "${prefix}${expected}" "$log" || { echo "log-test: the log server wrote no line \"$expected\"; see $log"; exit 1; }
     done
-    echo "{{ ok_label }} the probe's stack overflow and panic reached the UART through the log server as FAULT: and PANICKED: lines"
+    # The level the probe set (warn) drops its info line.
+    ! grep -a -q "log-probe: an info line at level warn" "$log" || { echo "log-test: the log server wrote a line below the level set; see $log"; exit 1; }
+    echo "{{ ok_label }} the probe's stack overflow and panic reached the log server as FAULT: and PANICKED: lines; at level warn its info line was dropped and its warn line written"
 
-# Boot board-test on raspi4b with a 4 MiB card image holding a master boot record (signature 0x55aa, first partition type 0x0c): the SDHCI component's bring-up and block-0 lines must reach the UART through the log server, as on a board. QEMU holds the card on the Arasan controller, by the data port; EMMC2 comes up without one. The semihosting console goes to target/board-test.log, the UART to target/board-test-serial.log
+# Boot board-test on raspi4b with a 4 MiB card image holding a master boot record (signature 0x55aa, first partition type 0x0c): the SDHCI component's bring-up and block-0 lines must reach the log server, which writes them to the semihosting console under QEMU. QEMU holds the card on the Arasan controller, by the data port; EMMC2 comes up without one. The console goes to target/board-test.log
 _test-board board=boards features=test_kernel_features config=(board + '-' + replace(features, ',', '+') + profile_suffix): (_build-board-test board)
     #!/usr/bin/env bash
     set -uo pipefail
     log="{{ target_root }}/board-test.log"
-    serial="{{ target_root }}/board-test-serial.log"
     image="{{ target_root }}/board-test.img"
-    rm -f "$log" "$serial"
+    rm -f "$log"
     dd if=/dev/zero of="${image}" bs=1048576 count=4 2>/dev/null
     printf '\x0c' | dd of="${image}" bs=1 seek=450 conv=notrunc 2>/dev/null
     printf '\x55\xaa' | dd of="${image}" bs=1 seek=510 conv=notrunc 2>/dev/null
     # The kernel waits for good once the drivers are up: the run is stopped once
-    # every expected line is on the UART, or after 60 s.
+    # every expected line is on the console, or after 60 s.
     {{ qemu }} -M raspi4b -display none -monitor none \
-      -chardev stdio,mux=on,id=char0,signal=off -serial "file:$serial" -semihosting-config enable=on,userspace=on,chardev=char0 \
+      -chardev stdio,mux=on,id=char0,signal=off -serial chardev:char0 -semihosting-config enable=on,userspace=on,chardev=char0 \
       -drive if=sd,format=raw,file="${image}" \
       -dtb "{{ rpi4_dtb }}" -kernel "{{ images_dir / 'board-test-' + config + '.bin' }}" < /dev/null > "$log" &
     qemu_pid=$!
     prefix='^\[ *[0-9]*\.[0-9]\{6\}\] '
     expected=(
-      "I log-server: [0-9]* clients, serial output attached"
+      "I log-server: [0-9]* clients, semihosting output"
       "I sdhci: 0xfe300000 up, version 2, base clock 52000000 Hz, blocks by the data port: card 0x[0-9a-f]*, 8192 blocks, standard capacity"
       "I sdhci: block 0 read by the data port: a master boot record, first partition type 0x0c"
       "I sdhci: 0xfe340000 up, no card"
     )
     all_seen() {
       for line in "${expected[@]}"; do
-        grep -a -q "${prefix}${line}" "$serial" 2>/dev/null || return 1
+        grep -a -q "${prefix}${line}" "$log" 2>/dev/null || return 1
       done
     }
     for _tick in $(seq 1 120); do
@@ -1101,14 +1100,13 @@ _test-board board=boards features=test_kernel_features config=(board + '-' + rep
     kill "$qemu_pid" 2>/dev/null
     wait "$qemu_pid" 2>/dev/null
     grep -a "board-test: \|sdhci: \|PANICKED" "$log" | tail -12
-    cat "$serial"
     if grep -a -q "PANICKED" "$log"; then echo "board-test: a panic; see $log"; exit 1; fi
     for line in "${expected[@]}"; do
-      grep -a -q "${prefix}${line}" "$serial" || { echo "board-test: the UART got no line \"$line\" from the log server"; exit 1; }
+      grep -a -q "${prefix}${line}" "$log" || { echo "board-test: the log server wrote no line \"$line\"; see $log"; exit 1; }
     done
-    echo "{{ ok_label }} the SDHCI component's bring-up and block-0 lines reached the UART through the log server"
+    echo "{{ ok_label }} the SDHCI component's bring-up and block-0 lines reached the log server"
 
-# Boot midi-test on raspi3b with the audio test tree (targets/audio-test.dtb, the PWM node enabled): the player sends the test song (Bach's Prelude in C) to the MIDI synthesiser (looping, volume 64), pulls 512 periods with `service` and streams them through audio_v1, where the audio driver plays each into its capture buffer by DMA copies, checks it against the ring and counts the audible ones; then it closes and reports. The song must load and play, its first periods must hash as on the host (`midi_test_hash`), nearly every period must be audible, with 0 underruns, and the log server must write the player's summary to the UART. The semihosting console goes to target/midi-test.log, the UART to target/midi-test-serial.log
+# Boot midi-test on raspi3b with the audio test tree (targets/audio-test.dtb, the PWM node enabled): the player sends the test song (Bach's Prelude in C) to the MIDI synthesiser (looping, volume 64), pulls 512 periods with `service` and streams them through audio_v1, where the audio driver plays each into its capture buffer by DMA copies, checks it against the ring and counts the audible ones; then it closes and reports. The song must load and play, its first periods must hash as on the host (`midi_test_hash`), nearly every period must be audible, with 0 underruns, and the log server must write the player's summary. The console goes to target/midi-test.log
 _test-midi board=boards features=test_kernel_features config=(board + '-' + replace(features, ',', '+') + profile_suffix): (_build-midi-test board) (_run-midi (images_dir / 'midi-test-' + config + '.bin') midi_test_hash 'midi-test')
 
 # _test-midi with the f64 engine: midi-test bundling `midi-synth-fp` (AUDIO-20), an FP
@@ -1116,19 +1114,18 @@ _test-midi board=boards features=test_kernel_features config=(board + '-' + repl
 # (`midi_test_fp_hash`)
 _test-midi-fp board=boards features=test_kernel_features config=(board + '-' + replace(features, ',', '+') + profile_suffix): (_build-midi-fp-test board) (_run-midi (images_dir / 'midi-test-fp-mode-' + config + '.bin') midi_test_fp_hash 'midi-test-fp' 'fp')
 
-# Boot a midi-test `image` and check its run (see _test-midi): the start hash must be `hash`; logs
-# go to target/`log_stem`.log and target/`log_stem`-serial.log; `fp` set: the synthesiser must
+# Boot a midi-test `image` and check its run (see _test-midi): the start hash must be `hash`; the
+# console goes to target/`log_stem`.log; `fp` set: the synthesiser must
 # say it runs the f64 engine
 _run-midi image hash log_stem fp='':
     #!/usr/bin/env bash
     set -uo pipefail
     log="{{ target_root }}/{{ log_stem }}.log"
-    serial="{{ target_root }}/{{ log_stem }}-serial.log"
-    rm -f "$log" "$serial"
+    rm -f "$log"
     # GNU timeout (`gtimeout` from Homebrew coreutils on macOS); without one the run is unbounded.
     limit=$(command -v timeout || command -v gtimeout || true)
     ${limit:+$limit 600} {{ qemu }} -M raspi3b -display none -monitor none \
-      -chardev stdio,mux=on,id=char0,signal=off -serial "file:$serial" -semihosting-config enable=on,userspace=on,chardev=char0 \
+      -chardev stdio,mux=on,id=char0,signal=off -serial chardev:char0 -semihosting-config enable=on,userspace=on,chardev=char0 \
       -dtb "{{ audio_test_dtb }}" -kernel "{{ image }}" < /dev/null > "$log"
     status=$?
     grep -a "midi-test: \|midi-player: \|midi-synth: \|audio: open for\|audio: closed\|audio: capture checked" "$log" | grep -v "midi-test: .* on " | tail -40
@@ -1137,14 +1134,14 @@ _run-midi image hash log_stem fp='':
     expect "midi-synth: ready" "the MIDI synthesiser did not start"
     expect "midi-synth: open at 100000000/2268 (44091.710) Hz" "the player did not open the synthesiser at the audio driver's rate"
     if [ -n "{{ fp }}" ]; then expect "midi-synth: f64 engine (fp-mode)" "the synthesiser is not the fp-mode one"; fi
-    expect "midi-player: INFO song: 4676 bytes, division 384 ticks per quarter, tempo 1000000 us per quarter (60 bpm)" "the player did not read its song"
-    expect "midi-player: INFO song: first notes: ch" "the player did not log the first notes"
+    expect "midi-player: song: 4676 bytes, division 384 ticks per quarter, tempo 1000000 us per quarter (60 bpm)" "the player did not read its song"
+    expect "midi-player: song: first notes: ch" "the player did not log the first notes"
     expect "midi-synth: a song of 4676 bytes plays" "the synthesiser did not take the song"
-    expect "midi-player: INFO the synthesiser handled [1-9][0-9]* song packets; playing true at volume 64" "the synthesiser does not play the song"
+    expect "midi-player: the synthesiser handled [1-9][0-9]* song packets; playing true at volume 64" "the synthesiser does not play the song"
     expect "audio: open for client 0: a ramp up, then its packets" "the audio driver did not start the stream"
-    expect "midi-player: INFO music: summary of 256 periods: service min/avg/max" "no music summary"
-    expect "midi-player: INFO music: level peak [1-9][0-9]* rms [1-9][0-9]* of 32767; voices peak [1-9][0-9]* of 32" "no level and voices line"
-    expect "midi-player: INFO position: pass 0, tick [1-9][0-9]* of 53760" "no position line"
+    expect "midi-player: music: summary of 256 periods: service min/avg/max" "no music summary"
+    expect "midi-player: music: level peak [1-9][0-9]* rms [1-9][0-9]* of 32767; voices peak [1-9][0-9]* of 32" "no level and voices line"
+    expect "midi-player: position: pass 0, tick [1-9][0-9]* of 53760" "no position line"
     # The song's first periods hash as the host test computes them
     # (`start_hash_of_the_midi_test_song` in userspace/midi-synth/tests/session.rs, and
     # `..._on_the_f64_engine` for the f64 engine).
@@ -1155,9 +1152,9 @@ _run-midi image hash log_stem fp='':
     [ -n "$line" ] || { echo "midi-test: no start hash for the song"; exit 1; }
     [ "$(echo "$line" | grep -o '0x[0-9a-f]*')" = "$hash" ] || { echo "midi-test: the song rendered differently from the host: $line"; exit 1; }
     # Nearly every period has sound, every one reached the capture, none late.
-    closed=$(grep -a -o "midi-player: INFO closed after [0-9]* periods, [0-9]* with sound, [0-9]* underruns" "$log" | tail -1)
+    closed=$(grep -a -o "midi-player: closed after [0-9]* periods, [0-9]* with sound, [0-9]* underruns" "$log" | tail -1)
     [ -n "$closed" ] || { echo "midi-test: the player did not close"; exit 1; }
-    periods=$(echo "$closed" | cut -d' ' -f5); sounding=$(echo "$closed" | cut -d' ' -f7); underruns=$(echo "$closed" | cut -d' ' -f10)
+    periods=$(echo "$closed" | cut -d' ' -f4); sounding=$(echo "$closed" | cut -d' ' -f6); underruns=$(echo "$closed" | cut -d' ' -f9)
     [ $(( sounding * 10 )) -ge $(( periods * 9 )) ] || { echo "midi-test: too few periods with sound: $closed"; exit 1; }
     [ "$underruns" -eq 0 ] || { echo "midi-test: underruns: $closed"; exit 1; }
     expect "audio: closed after [0-9]* periods: [0-9]* client frames, 0 underruns" "the audio driver counted underruns"
@@ -1165,31 +1162,30 @@ _run-midi image hash log_stem fp='':
     [ -n "$capture" ] || { echo "midi-test: the capture was not checked"; exit 1; }
     stream=$(echo "$capture" | cut -d' ' -f7); audible=$(echo "$capture" | cut -d' ' -f16)
     [ $(( audible * 10 )) -ge $(( stream * 9 )) ] || { echo "midi-test: too few audible stream periods: $capture"; exit 1; }
-    # The log server wrote every client's lines to the UART, each with its prefix.
+    # The log server wrote every client's lines, each with its prefix.
     prefix='^\[ *[0-9]*\.[0-9]\{6\}\] I '
-    for expected in "log-server: 3 clients, serial output attached" "midi-synth: ready" "midi-player: music: summary of 256 periods" "audio: open for client 0"; do
-      grep -a -q "${prefix}\(([0-9]* dropped) \)\?${expected}" "$serial" || { echo "midi-test: the UART got no line \"$expected\" from the log server"; exit 1; }
+    for expected in "log-server: 6 clients, semihosting output" "midi-synth: ready" "midi-player: music: summary of 256 periods" "audio: open for client 0"; do
+      grep -a -q "${prefix}\(([0-9]* dropped) \)\?${expected}" "$log" || { echo "midi-test: the log server wrote no line \"$expected\"; see $log"; exit 1; }
     done
-    echo "{{ ok_label }} the player played the test song through the MIDI synthesiser and the audio driver: its first periods as on the host ($hash), $sounding of $periods periods with sound, $audible of $stream captured stream periods audible, 0 underruns; the log server wrote the lines to the UART"
+    echo "{{ ok_label }} the player played the test song through the MIDI synthesiser and the audio driver: its first periods as on the host ($hash), $sounding of $periods periods with sound, $audible of $stream captured stream periods audible, 0 underruns; the log server wrote the lines"
 
-# Boot wood-test on raspi3b with the devices of _test-compositor and the audio test tree (targets/audio-test.dtb, the PWM node enabled), wait up to `seconds` for the engine to start, press Escape (Doom's menu opens) and Down through the QEMU monitor, save the screen and stop QEMU: Wood's window has the focus as the newest window, so the keys reach it, and draw-demo's lava lamp, whose window lost the focus to it, must pause. Wood's playback Thread pulls each period's music from the MIDI synthesiser (midi_synth_v1), mixes the demo's sound effects on top and streams the result through audio_v1; the songs' first periods must hash as on the host (`wood_music_hashes`); the audio driver plays each period into its capture buffer by DMA copies, checks it against the ring and counts the audible ones. The log server holds the UART: the lines of the compositor, Wood, the synthesiser, the audio driver and the USB components (the controller's bring-up and port reset, a device the core enumerated, the keyboard the HID component serves) must reach it with its timestamp and level prefix, and Wood's music summary must appear. The semihosting console goes to target/wood-test.log, the UART to target/wood-test-serial.log, the screen to target/wood-test.ppm
+# Boot wood-test on raspi3b with the devices of _test-compositor and the audio test tree (targets/audio-test.dtb, the PWM node enabled), wait up to `seconds` for the engine to start, press Escape (Doom's menu opens) and Down through the QEMU monitor, save the screen and stop QEMU: Wood's window has the focus as the newest window, so the keys reach it, and draw-demo's lava lamp, whose window lost the focus to it, must pause. Wood's playback Thread pulls each period's music from the MIDI synthesiser (midi_synth_v1), mixes the demo's sound effects on top and streams the result through audio_v1; the songs' first periods must hash as on the host (`wood_music_hashes`); the audio driver plays each period into its capture buffer by DMA copies, checks it against the ring and counts the audible ones. The log server writes the lines of the compositor, Wood, the synthesiser, the audio driver and the USB components (the controller's bring-up and port reset, a device the core enumerated, the keyboard the HID component serves) with its timestamp and level prefix, to the semihosting console under QEMU, and Wood's music summary must appear. The console goes to target/wood-test.log, the screen to target/wood-test.ppm
 _test-wood board=boards seconds='90' features=test_kernel_features config=(board + '-' + replace(features, ',', '+') + profile_suffix): (_build-wood-test board)
     #!/usr/bin/env bash
     set -uo pipefail
     log="{{ target_root }}/wood-test.log"
-    serial="{{ target_root }}/wood-test-serial.log"
     screen="{{ target_root }}/wood-test.ppm"
     monitor="{{ target_root }}/wood-test-monitor.sock"
-    rm -f "$log" "$serial" "$screen" "$monitor"
+    rm -f "$log" "$screen" "$monitor"
     {{ qemu }} -M raspi3b -display none -monitor "unix:$monitor,server,nowait" \
-      -chardev stdio,mux=on,id=char0,signal=off -serial "file:$serial" -semihosting-config enable=on,userspace=on,chardev=char0 \
+      -chardev stdio,mux=on,id=char0,signal=off -serial chardev:char0 -semihosting-config enable=on,userspace=on,chardev=char0 \
       -device usb-hub,port=1 -device usb-kbd,port=1.1 \
       -dtb "{{ audio_test_dtb }}" -kernel "{{ images_dir / 'wood-test-' + config + '.bin' }}" < /dev/null > "$log" &
     qemu_pid=$!
     monitor_command() { printf '%s\n' "$1" | socat - "UNIX-CONNECT:$monitor" > /dev/null; }
     # The engine runs and the keyboard is the compositor's before keys are pressed.
     for _ in $(seq {{ seconds }}); do
-      grep -q "wood: INFO the engine started" "$log" && grep -q "compositor: device 1:" "$log" && break
+      grep -a -q "wood: the engine started" "$log" && grep -a -q "compositor: device 1:" "$log" && break
       sleep 1
     done
     sleep 5
@@ -1202,26 +1198,26 @@ _test-wood board=boards seconds='90' features=test_kernel_features config=(board
     monitor_command "quit"
     wait "$qemu_pid"
     grep -q "compositor: frame 1 drew the background: true" "$log" || { echo "wood-test: the background did not reach the framebuffer"; exit 1; }
-    grep -q "wood: INFO frame 1 presented: true" "$log" || { echo "wood-test: Wood presented no frame"; exit 1; }
-    grep -q "wood: INFO focus gained" "$log" || { echo "wood-test: Wood's window did not get the focus"; exit 1; }
+    grep -a -q "wood: frame 1 presented: true" "$log" || { echo "wood-test: Wood presented no frame"; exit 1; }
+    grep -a -q "wood: focus gained" "$log" || { echo "wood-test: Wood's window did not get the focus"; exit 1; }
     grep -q "lamp: paused after frame [0-9]*, unfocused" "$log" || { echo "wood-test: the lava lamp kept animating without the focus"; exit 1; }
     ! grep -q "lamp: resumed" "$log" || { echo "wood-test: the lava lamp resumed while Wood had the focus"; exit 1; }
-    grep -q "wood: INFO key 0x29 down: doom key 0x1b" "$log" || { echo "wood-test: Escape did not reach Wood"; exit 1; }
-    grep -q "wood: INFO key 0x51 down: doom key 0xaf" "$log" || { echo "wood-test: Down did not reach Wood"; exit 1; }
-    grep -a "wood: INFO audio: \|audio: open for\|audio: capture: " "$log" | tail -4
-    grep -q "wood: INFO audio: open at 44091.710 Hz" "$log" || { echo "wood-test: Wood did not open the audio output"; exit 1; }
-    grep -q "audio: open for client 0: a ramp up, then its packets" "$log" || { echo "wood-test: the audio driver did not start Wood's stream"; exit 1; }
-    grep -q "wood: INFO audio: [0-9]* buffers mixed, [1-9][0-9]* with sound" "$log" || { echo "wood-test: Wood mixed no sound effect"; exit 1; }
-    grep -q "audio: capture: [1-9][0-9]* audible stream periods of" "$log" || { echo "wood-test: no sound effect reached the capture buffer"; exit 1; }
+    grep -a -q "wood: key 0x29 down: doom key 0x1b" "$log" || { echo "wood-test: Escape did not reach Wood"; exit 1; }
+    grep -a -q "wood: key 0x51 down: doom key 0xaf" "$log" || { echo "wood-test: Down did not reach Wood"; exit 1; }
+    grep -a "wood: audio: \|audio: open for\|audio: capture: " "$log" | tail -4
+    grep -a -q "wood: audio: open at 44091.710 Hz" "$log" || { echo "wood-test: Wood did not open the audio output"; exit 1; }
+    grep -a -q "audio: open for client 0: a ramp up, then its packets" "$log" || { echo "wood-test: the audio driver did not start Wood's stream"; exit 1; }
+    grep -a -q "wood: audio: [0-9]* buffers mixed, [1-9][0-9]* with sound" "$log" || { echo "wood-test: Wood mixed no sound effect"; exit 1; }
+    grep -a -q "audio: capture: [1-9][0-9]* audible stream periods of" "$log" || { echo "wood-test: no sound effect reached the capture buffer"; exit 1; }
     audible=$(grep -a -o "audio: capture: [0-9]* audible stream periods of [0-9]*" "$log" | tail -1 | cut -d' ' -f3,8)
     underruns=$(grep -a -o "with sound, [0-9]* underruns" "$log" | tail -1 | cut -d' ' -f3)
     # Music: the synthesiser loaded its SoundFont, Wood took it, the title song's first
     # periods hash as the host test computes them (`start_hashes_of_the_first_songs` in
     # userspace/midi-synth/tests/session.rs), and nearly every period is audible.
-    grep -a "midi-synth: \|wood: INFO music: " "$log" | tail -4
-    grep -q "midi-synth: ready" "$log" || { echo "wood-test: the MIDI synthesiser did not start"; exit 1; }
-    grep -q "midi-synth: open at 100000000/2268 (44091.710) Hz" "$log" || { echo "wood-test: Wood did not open the synthesiser at the audio driver's rate"; exit 1; }
-    grep -q "wood: INFO music: the MIDI synthesiser plays at 100000000/2268 (44091.710) Hz" "$log" || { echo "wood-test: Wood did not take the MIDI synthesiser"; exit 1; }
+    grep -a "midi-synth: \|wood: music: " "$log" | tail -4
+    grep -a -q "midi-synth: ready" "$log" || { echo "wood-test: the MIDI synthesiser did not start"; exit 1; }
+    grep -a -q "midi-synth: open at 100000000/2268 (44091.710) Hz" "$log" || { echo "wood-test: Wood did not open the synthesiser at the audio driver's rate"; exit 1; }
+    grep -a -q "wood: music: the MIDI synthesiser plays at 100000000/2268 (44091.710) Hz" "$log" || { echo "wood-test: Wood did not take the MIDI synthesiser"; exit 1; }
     for expected in {{ wood_music_hashes }}; do
       bytes=${expected%%:*}; rest=${expected#*:}; looping=${rest%%:*}; hash=${rest#*:}
       line=$(grep -a -o "midi-synth: song of $bytes bytes (looping $looping, volume 64): first 64 periods hash 0x[0-9a-f]*, [0-9]* audible" "$log" | head -1)
@@ -1231,19 +1227,16 @@ _test-wood board=boards seconds='90' features=test_kernel_features config=(board
     music=$(grep -a -o "music: [0-9]* periods pulled, [0-9]* with sound" "$log" | tail -1 | cut -d' ' -f2,5)
     [ -n "$music" ] && [ $(( ${music#* } * 10 )) -ge $(( ${music% *} * 9 )) ] || { echo "wood-test: too few music periods with sound: $music"; exit 1; }
     [ $(( ${audible% *} * 10 )) -ge $(( ${audible#* } * 9 )) ] || { echo "wood-test: too few audible stream periods: $audible"; exit 1; }
-    # The log server wrote every client's lines to the UART, each with its prefix.
-    # Wood's start is a burst its log channel may drop lines of (the log
-    # server marks them), so Wood's line here is its periodic music summary;
-    # "the engine started" is waited for on the semihosting console above.
+    # The log server wrote every client's lines, each with its prefix.
     prefix='^\[ *[0-9]*\.[0-9]\{6\}\] I '
-    grep -a "${prefix}wood: music: summary" "$serial" | tail -2
-    for expected in "log-server: 9 clients, serial output attached" "sdhci: 0x[0-9a-f]* up" "compositor: output 0: instance [0-9]*, [0-9]*x[0-9]* [A-Za-z0-9]*, scanout" "compositor: device 1 added" "wood: music: summary of [0-9]* periods" "midi-synth: ready" "audio: open for client 0" "usb-hcd-dwc2: core 0x[0-9a-f]* reset, host mode" "usb-hcd-dwc2: port reset: enabled" "usb-core: hub [0-9]* port [0-9]*: [a-z]* speed device at address [0-9]*" "usb-hid: serving a Keyboard as device"; do
-      grep -a -q "${prefix}\(([0-9]* dropped) \)\?${expected}" "$serial" || { echo "wood-test: the UART got no line \"$expected\" from the log server"; exit 1; }
+    grep -a "${prefix}wood: music: summary" "$log" | tail -2
+    for expected in "log-server: [0-9]* clients, semihosting output" "sdhci: 0x[0-9a-f]* up" "compositor: output 0: instance [0-9]*, [0-9]*x[0-9]* [A-Za-z0-9]*, scanout" "compositor: device 1 added" "wood: music: summary of [0-9]* periods" "midi-synth: ready" "audio: open for client 0" "usb-hcd-dwc2: core 0x[0-9a-f]* reset, host mode" "usb-hcd-dwc2: port reset: enabled" "usb-core: hub [0-9]* port [0-9]*: [a-z]* speed device at address [0-9]*" "usb-hid: serving a Keyboard as device"; do
+      grep -a -q "${prefix}\(([0-9]* dropped) \)\?${expected}" "$log" || { echo "wood-test: the log server wrote no line \"$expected\"; see $log"; exit 1; }
     done
     dropped=0
-    for count in $(grep -a -o "([0-9]* dropped)" "$serial" | tr -dc '0-9\n'); do dropped=$(( dropped + count )); done
-    usb_lines=$(grep -a -c "${prefix}\(([0-9]* dropped) \)\?usb" "$serial")
-    echo "{{ ok_label }} Wood presented frames in its window and received Escape and Down; its music and sound effects reached the audio driver's capture (at least ${audible% *} of ${audible#* } stream periods audible, ${music#* } of ${music% *} music periods with sound, the songs' first periods as on the host, $underruns underruns); the log server wrote the compositor's, Wood's, the synthesiser's, the audio driver's and the USB components' lines to the UART ($usb_lines USB lines, $dropped dropped); the screen is in $screen"
+    for count in $(grep -a -o "([0-9]* dropped)" "$log" | tr -dc '0-9\n'); do dropped=$(( dropped + count )); done
+    usb_lines=$(grep -a -c "${prefix}\(([0-9]* dropped) \)\?usb" "$log")
+    echo "{{ ok_label }} Wood presented frames in its window and received Escape and Down; its music and sound effects reached the audio driver's capture (at least ${audible% *} of ${audible#* } stream periods audible, ${music#* } of ${music% *} music periods with sound, the songs' first periods as on the host, $underruns underruns); the log server wrote the compositor's, Wood's, the synthesiser's, the audio driver's and the USB components' lines ($usb_lines USB lines, $dropped dropped); the screen is in $screen"
 
 # Boot the production image (rpi3, QEMU) and type commands at the shell on the serial console (the kernel's semihosting output goes to its own file), from a slow feeder so the UART's FIFO never overflows: the commands must answer, and `end` must shut QEMU down with a success status. The feeder starts once the shell's banner is on the console (at most two minutes), since a line typed before it is lost
 _test-shell: (build boards 'qemu')
@@ -1430,13 +1423,13 @@ _cross-clippy-usb board=boards features='': _alruna
 # Lint just the USB stack: the target build with and without `qemu`, and the host tests (much shorter than `clippy`)
 _clippy-usb: (_cross-clippy-usb boards '') (_cross-clippy-usb boards 'qemu') _clippy-usb-host
 
-# Cross-clippy only the log crates (the log server component, its log_v1 interface crates, the client library, libserial-trace, which sends through it, and log-test's probe) for a board with a feature set
+# Cross-clippy only the log crates (the log server component, its log_v1 interface crates, the client library and log-test's probe) for a board with a feature set
 _cross-clippy-log board=boards features='': _alruna
     VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ board }}' --profile lint \
       --rustflags '{{ if features =~ 'qemu' { '--cfg qemu' } else { '' } }}' -- \
     cargo clippy {{ target_json }} \
       {{ rust_std }} \
-      -p log-server -p vesper-log-protocol -p log-interface -p log-interface-client -p vesper-log-client -p vesper-serial-trace -p log-probe \
+      -p log-server -p vesper-log-protocol -p log-interface -p log-interface-client -p vesper-log-client -p log-probe \
       -- --deny warnings --allow deprecated --allow clippy::map_unwrap_or --allow clippy::doc_markdown
 
 # Lint just the log crates: the target build with and without `qemu`, and their host tests (much shorter than `clippy`)

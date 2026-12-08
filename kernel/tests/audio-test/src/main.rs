@@ -11,8 +11,8 @@
 //! `brcm,bcm2835-cprman` node, `dma-bcm2835`, which serves `dma_v1` for the
 //! `brcm,bcm2835-dma` node, `audio-pwm-bcm2835`, which serves `audio_v1` for
 //! the `brcm,bcm2835-pwm` node, the gpio component it routes the jack's pins
-//! through, the PL011 driver, whose serial channel the audio driver traces
-//! on, and `audio-test-client`, a program streaming to the audio driver. The
+//! through, the PL011 driver and the log server, which carry the drivers'
+//! lines, and `audio-test-client`, a program streaming to the audio driver. The
 //! PWM node is disabled in the stock device trees: `just _test-audio` and
 //! `just _test-dma` boot QEMU with the test tree that
 //! `targets/overlays/audio-test-pwm.dts` makes, and the board needs
@@ -120,10 +120,10 @@ pub fn run() -> ! {
         let imports = init.imports();
         if name == "audio" {
             // The audio driver: the PWM block's page, four functions of
-            // clock_v1, set_function of gpio_v1, the jack's pins from the
-            // node's pin group, the serial channel, and the test client
-            // as the one client of audio_v1, with an io-channel and no
-            // data area.
+            // clock_v1, set_function of gpio_v1, `flush` of log_v1, the
+            // jack's pins from the node's pin group, no serial channel,
+            // and the test client as the one client of audio_v1, with an
+            // io-channel and no data area.
             assert_eq!(init.pages().len(), 1, "the PWM block's page");
             assert!(
                 imports
@@ -154,7 +154,7 @@ pub fn run() -> ! {
                     && record.channel(DMA_CHANNEL_PAGES).is_some()),
                 "the functions of dma_v1 share one io-channel"
             );
-            assert_eq!(imports.len(), 5 + DMA_V1_FUNCTIONS);
+            assert_eq!(imports.len(), 5 + DMA_V1_FUNCTIONS + 1);
             audio_channel = dma().next().map_or(0, |record| record.channel_base);
             assert!(
                 init.pins()
@@ -163,7 +163,7 @@ pub fn run() -> ! {
                     .eq(JACK_PINS),
                 "the jack's pins from the device tree"
             );
-            assert_ne!(init.serial.transmit_submitted, 0, "a serial channel");
+            assert_eq!(init.serial.transmit_submitted, 0, "no serial channel");
             assert_ne!(init.export_pool, 0, "the audio driver serves calls");
             let [area] = init.areas() else {
                 panic!("one client of audio_v1, found {}", init.areas().len());
@@ -197,7 +197,7 @@ pub fn run() -> ! {
         } else if name == "dma" {
             // The DMA controller: its page, the channel mask, each
             // interrupt line once (the node lists line 27 four times),
-            // no imports, and the audio driver as its client.
+            // `flush` of log_v1, and the audio driver as its client.
             assert_eq!(init.pages().len(), 1, "the DMA controller's page");
             assert_eq!(init.dma_channel_mask, DMA_CHANNEL_MASK);
             let interrupts = init.interrupts();
@@ -215,7 +215,7 @@ pub fn run() -> ! {
                     interrupt.line
                 );
             }
-            assert!(imports.is_empty());
+            assert_eq!(imports.len(), 1, "flush of log_v1");
             assert_ne!(init.export_pool, 0, "the DMA controller serves calls");
             let [area] = init.areas() else {
                 panic!("one client, found {}", init.areas().len());
@@ -224,11 +224,17 @@ pub fn run() -> ! {
             assert_ne!(area.channel_event, 0, "the io-channel has an EventCount");
             dma_channel = area.channel_base;
         } else if name == "cprman" {
-            // The clock manager: its two pages, no imports, and the audio
-            // driver as its client.
+            // The clock manager: its two pages, `flush` of log_v1, and the
+            // audio driver as its client.
             assert_eq!(init.pages().len(), 2, "the clock manager's two pages");
-            assert!(imports.is_empty());
+            assert_eq!(imports.len(), 1, "flush of log_v1");
             assert_ne!(init.export_pool, 0, "the clock manager serves calls");
+        } else if name == "log_server" {
+            // The log server: the serial channel, and the audio driver, the
+            // DMA controller and the clock manager as its clients.
+            assert_ne!(init.serial.transmit_submitted, 0, "a serial channel");
+            assert!(imports.is_empty());
+            assert_eq!(init.areas().len(), 3, "audio, dma and cprman");
         } else if name != "dispatcher" {
             // The gpio component and the PL011 driver: their registers.
             assert!(!init.pages().is_empty());

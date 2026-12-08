@@ -3,9 +3,8 @@ include "kernel/kickstart/boot.compdl"
 
 // What window-events-test bundles (see vesper-image-build): compositor-test's
 // DWC2 host controller component, USB core, USB HID component (it claims the
-// keyboard and the mouse), mailbox and fb components, PL011 driver and
-// compositor, which holds the serial channel and traces what it routes, plus
-// window-events, a client of the compositor that checks the events its windows
+// keyboard and the mouse), mailbox and fb components, PL011 driver, log server
+// and compositor, which traces what it routes, plus window-events, a client of the compositor that checks the events its windows
 // receive and ends the run with the result, and the root dispatcher.
 
 driver "mailbox" {
@@ -33,9 +32,13 @@ program "usb_hid" {
     binary "usb-hid"
 }
 
+program "log_server" {
+    binary "log-server"
+    serial #true
+}
+
 program "compositor" {
     binary "compositor"
-    serial #true
     memory 33554432
 }
 

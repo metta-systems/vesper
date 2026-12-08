@@ -34,12 +34,12 @@ mod component {
         libdevicetree::{
             DeviceTree, FallibleIterator, INDEX_BUFFER_BYTES, PropReader, gpio_specifier, property,
         },
+        liblog_client::log_println,
         libmeddle_runtime::{DataArea, IoRec},
         libobject::{
             EventCountKey, KeyTableKey, NotificationKey, ObjectType, RawKey, Rights, UntypedKey,
             export::init_return_key, thread::ThreadReturnKey,
         },
-        libserial_trace::{Trace, trace},
         mailbox_client::mailbox_v1,
         spi::spi_v1::{Exception, Mode, SpiV1},
         spi_bcm2835::{MmioRegisterBlock, RegisterBlock, Registers, idle, set_rate, write},
@@ -259,9 +259,9 @@ mod component {
     /// Read the node's chip selects from the device tree copy into
     /// [`CHIP_SELECTS`], and log the devices on the bus (its child nodes);
     /// returns how many chip selects it names.
-    fn read_chip_selects(trace: &mut Trace, init: &DriverInit) -> usize {
+    fn read_chip_selects(init: &DriverInit) -> usize {
         let (Some(blob), Some(path)) = (init.device_tree(), init.node_path()) else {
-            trace!(trace, "spi: no device tree copy: no chip selects");
+            log_println!("spi: no device tree copy: no chip selects");
             return 0;
         };
         // SAFETY: Kickstart mapped the copy read-only for good; the index
@@ -271,11 +271,11 @@ mod component {
                 .and_then(|raw| DeviceTree::new(raw, &mut *core::ptr::addr_of_mut!(INDEX)))
         };
         let Ok(tree) = tree else {
-            trace!(trace, "spi: the device tree copy does not parse");
+            log_println!("spi: the device tree copy does not parse");
             return 0;
         };
         let Some(node) = tree.node(path) else {
-            trace!(trace, "spi: {path} is not in the device tree copy");
+            log_println!("spi: {path} is not in the device tree copy");
             return 0;
         };
         // What sits on the bus, as the tree describes it: a device driver is
@@ -285,11 +285,11 @@ mod component {
             let status = property(&child, "status")
                 .and_then(|prop| prop.str().ok())
                 .unwrap_or("okay");
-            trace!(trace, "spi: device {name} ({status})");
+            log_println!("spi: device {name} ({status})");
             if let Some(prop) = property(&child, "compatible") {
                 let mut strings = prop.iter_str();
                 while let Ok(Some(compatible)) = strings.next() {
-                    trace!(trace, "spi:   compatible \"{compatible}\"");
+                    log_println!("spi:   compatible \"{compatible}\"");
                 }
             }
         }
@@ -304,8 +304,7 @@ mod component {
                 0
             };
             entry.store((specifier.pin + 1) | active_low, Ordering::Release);
-            trace!(
-                trace,
+            log_println!(
                 "spi: chip select {number} is GPIO {}, active {}",
                 specifier.pin,
                 if specifier.active_low() {
@@ -321,13 +320,12 @@ mod component {
 
     /// Route the node's pin group (MISO, MOSI and SCLK on ALT0, the chip
     /// selects as outputs).
-    fn route_pins(trace: &mut Trace, init: &DriverInit) {
+    fn route_pins(init: &DriverInit) {
         let gpio = gpio();
         for setting in init.pins() {
             let routed = gpio_v1::PinFunction::from_select_code(setting.function)
                 .is_some_and(|function| gpio.set_function(setting.pin, function).is_ok());
-            trace!(
-                trace,
+            log_println!(
                 "spi: GPIO {} to function {}: {}",
                 setting.pin,
                 setting.function,
@@ -347,27 +345,25 @@ mod component {
             device_address(init, init.regions()[0].start).expect("spi: registers mapped"),
             Ordering::Release,
         );
-        let mut trace = Trace::new(init);
         // Release every chip select before the pin group makes them outputs,
         // so no device sees one asserted. A pin the GPIO component does not
         // drive (none is linked, or it refuses the pin: the Raspberry Pi 5's
         // GPIO sits behind RP1, which has no component) leaves its chip
         // select unusable: calls naming it fail, the others work.
-        let chip_selects = read_chip_selects(&mut trace, init);
+        let chip_selects = read_chip_selects(init);
         for (number, entry) in CHIP_SELECTS.iter().enumerate().take(chip_selects) {
             let Some(chip_select) = u32::try_from(number).ok().and_then(chip_select) else {
                 continue;
             };
             if let Err(error) = set_chip_select(chip_select, false) {
-                trace!(
-                    trace,
+                log_println!(
                     "spi: chip select {number} (GPIO {}) cannot be driven: {error:?}; it serves no device",
                     chip_select.0
                 );
                 entry.store(0, Ordering::Release);
             }
         }
-        route_pins(&mut trace, init);
+        route_pins(init);
         let mailbox = mailbox_v1::Client::new(mailbox_v1::Bindings::from_imports(init.imports()));
         // Every divisor is sized against the core clock's fastest rate: when
         // the firmware does not tell it, no transfer can be timed, so every
@@ -375,8 +371,7 @@ mod component {
         let core_max_hz = match mailbox.get_max_clock_rate(mailbox_v1::Clock::Core) {
             Ok(hz) => hz,
             Err(error) => {
-                trace!(
-                    trace,
+                log_println!(
                     "spi: the core clock's fastest rate is unknown: {error:?}; it serves no device"
                 );
                 for entry in &CHIP_SELECTS {
@@ -389,10 +384,7 @@ mod component {
         // SAFETY: no call is served yet; nothing else touches the block.
         let mut registers = unsafe { registers() };
         registers.write_control_status(idle(spi_bcm2835::Mode::numbered(0)));
-        trace!(
-            trace,
-            "spi: {chip_selects} chip selects, the core clock at most {core_max_hz} Hz"
-        );
+        log_println!("spi: {chip_selects} chip selects, the core clock at most {core_max_hz} Hz");
         let table = KeyTableKey::from_key(RawKey::from_wire(init.table));
         let turns = UntypedKey::from_key(RawKey::from_wire(init.memory))
             .retype(

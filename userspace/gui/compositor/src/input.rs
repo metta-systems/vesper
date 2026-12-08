@@ -17,9 +17,9 @@ use {
     input_client::input_v1::{Client, Error, Exception},
     libcompositor_core::{events::Outbox, router::Output},
     libio_channel::{IoRec, NoEvent, Packet},
+    liblog_client::log_println,
     libmeddle_runtime::DataArea,
     libobject::{CapError, EventCountKey, RawKey},
-    libserial_trace::{Trace, trace},
     vesper_input_event::{
         channel::{EventChannel, data_area},
         descriptor::{DESCRIPTOR_SIZE, Descriptor},
@@ -114,17 +114,13 @@ fn resync(input: &Input<'_>, subject: u32, out: &mut Output) {
 /// has none. Its frame is its own, apart from `main`'s set-up: the router
 /// under it needs the stack.
 #[inline(never)]
-pub fn run(
-    #[cfg(test_image)] init: &libdevice_driver::DriverInit,
-    trace: &mut Trace,
-    client: &Client,
-) {
+pub fn run(#[cfg(test_image)] init: &libdevice_driver::DriverInit, client: &Client) {
     let Some(area) = client.data_area() else {
-        trace!(trace, "compositor: no input producer");
+        log_println!("compositor: no input producer");
         return;
     };
     let Some(channel_area) = client.channel() else {
-        trace!(trace, "compositor: no input channel");
+        log_println!("compositor: no input channel");
         return;
     };
     assert_ne!(channel_area.event, 0, "the channel has an EventCount");
@@ -167,8 +163,7 @@ pub fn run(
                 continue;
             };
             input.known[subject as usize] = true;
-            trace!(
-                trace,
+            log_println!(
                 "compositor: device {subject}: {} (USB {:04x}:{:04x})",
                 core::str::from_utf8(descriptor.name()).unwrap_or("?"),
                 descriptor.vendor(),
@@ -191,8 +186,7 @@ pub fn run(
         } else {
             quiet_looks += 1;
             if quiet_looks.is_multiple_of(QUIET_LOOKS) {
-                trace!(
-                    trace,
+                log_println!(
                     "compositor: no input device yet ({} s)",
                     u64::from(quiet_looks) * RECHECK_MS / 1000
                 );
@@ -204,7 +198,7 @@ pub fn run(
             Err(CapError::TimedOut { .. }) => {}
             Err(error) => panic!("waiting for events failed: {:?}", error.code()),
         }
-        flush_failures = report_flush_failures(trace, flush_failures);
+        flush_failures = report_flush_failures(flush_failures);
         while let Ok(Some(packet)) = completed.get() {
             let Some(rec) = packet.recs().first().copied() else {
                 continue;
@@ -222,22 +216,22 @@ pub fn run(
                     };
                 }
                 let Ok(event) = Event::from_bytes(&record) else {
-                    trace!(trace, "compositor: a bad record");
+                    log_println!("compositor: a bad record");
                     continue;
                 };
                 match event.kind {
                     // The next look for devices reads its descriptor and state.
                     Kind::DeviceAdded => {
-                        trace!(trace, "compositor: device {} added", event.subject);
+                        log_println!("compositor: device {} added", event.subject);
                     }
                     Kind::DeviceRemoved => {
                         let subject = event.subject;
                         if let Some(known) = input.known.get_mut(subject as usize) {
                             *known = false;
                         }
-                        trace!(trace, "compositor: device {subject} removed");
+                        log_println!("compositor: device {subject} removed");
                     }
-                    Kind::Dropped => trace!(trace, "compositor: the producer dropped records"),
+                    Kind::Dropped => log_println!("compositor: the producer dropped records"),
                     _ => {}
                 }
                 feed(&event, &mut out);
@@ -249,7 +243,7 @@ pub fn run(
                     }
                 }
                 if event.kind == Kind::Sync {
-                    report(trace, &out);
+                    report(&out);
                     let lost = {
                         let mut turn = shared::enter();
                         let state = shared::state(&mut turn);
@@ -263,7 +257,7 @@ pub fn run(
                             overflowed: state.router.counters().overflowed,
                         }
                     };
-                    losses.trace(trace, lost);
+                    losses.log(lost);
                     out.clear();
                 }
             }
@@ -281,10 +275,10 @@ pub fn run(
     }
 }
 
-/// Trace the presenters' failed flushes when their count reached a power of
-/// two since `before`, with how the last one failed; the input Thread holds
-/// the trace, and the presenters only count. Returns the count now.
-fn report_flush_failures(trace: &mut Trace, before: u32) -> u32 {
+/// Log the presenters' failed flushes when their count reached a power of
+/// two since `before`, with how the last one failed; the input Thread logs
+/// them, and the presenters only count. Returns the count now.
+fn report_flush_failures(before: u32) -> u32 {
     let (failures, last) = crate::frame::flush_failures();
     if failures > before && (before == 0 || failures.ilog2() > before.ilog2()) {
         let value = last & 0xffff_ffff;
@@ -296,8 +290,7 @@ fn report_flush_failures(trace: &mut Trace, before: u32) -> u32 {
             5 => "the call failed",
             _ => "not granted",
         };
-        trace!(
-            trace,
+        log_println!(
             "compositor: a flush failed: {how} ({value:#x}); {failures} so far, each sent again"
         );
     }
@@ -314,22 +307,20 @@ struct Losses {
 }
 
 impl Losses {
-    /// Trace the counts that reached a power of two since the last look, so
+    /// Log the counts that reached a power of two since the last look, so
     /// a client that stops reading adds a line per doubling.
-    fn trace(&mut self, trace: &mut Trace, now: Self) {
+    fn log(&mut self, now: Self) {
         let doubled = |before: u32, after: u32| {
             after > before && (before == 0 || after.ilog2() > before.ilog2())
         };
         if doubled(self.dropped, now.dropped) {
-            trace!(
-                trace,
+            log_println!(
                 "compositor: a window's event channel had no buffer posted, deliveries dropped ({} so far)",
                 now.dropped
             );
         }
         if doubled(self.overflowed, now.overflowed) {
-            trace!(
-                trace,
+            log_println!(
                 "compositor: records past what a routed frame holds were lost ({} so far)",
                 now.overflowed
             );
@@ -338,9 +329,9 @@ impl Losses {
     }
 }
 
-/// Trace what the windows are to receive for one producer frame, with how
+/// Log what the windows are to receive for one producer frame, with how
 /// long ago the producer stamped each event.
-fn report(trace: &mut Trace, out: &Output) {
+fn report(out: &Output) {
     if out.items().is_empty() {
         return;
     }
@@ -352,8 +343,7 @@ fn report(trace: &mut Trace, out: &Output) {
         }
         // A record the router made itself (a resync's release) has no stamp.
         if event.timestamp == 0 {
-            trace!(
-                trace,
+            log_println!(
                 "compositor: window {}: {:?} code {:#010x} value {}",
                 routed.window,
                 event.kind,
@@ -361,8 +351,7 @@ fn report(trace: &mut Trace, out: &Output) {
                 event.value
             );
         } else {
-            trace!(
-                trace,
+            log_println!(
                 "compositor: window {}: {:?} code {:#010x} value {} ({} us after usb-hid)",
                 routed.window,
                 event.kind,
@@ -377,8 +366,11 @@ fn report(trace: &mut Trace, out: &Output) {
         let router = &shared::state(&mut turn).router;
         (router.pointer(), router.hover(), router.focus())
     };
-    trace!(
-        trace,
-        "compositor: pointer {},{} hover {:?} focus {:?}", pointer.0, pointer.1, hover, focus
+    log_println!(
+        "compositor: pointer {},{} hover {:?} focus {:?}",
+        pointer.0,
+        pointer.1,
+        hover,
+        focus
     );
 }

@@ -3,13 +3,13 @@
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
 #![cfg_attr(qemu, feature(format_args_nl))]
 
-//! usb-core-test: the DWC2 host controller component, the PL011 driver and the USB
-//! core, loaded by Kickstart.
+//! usb-core-test: the DWC2 host controller component, the PL011 driver, the log
+//! server and the USB core, loaded by Kickstart.
 //!
-//! The image bundles `usb-hcd-dwc2`, `uart-pl011` and `usb-core`. Kickstart loads
-//! one controller instance per enabled `brcm,bcm2708-usb` node, which is the
-//! Raspberry Pi 3's controller, and starts `usb-core` as a program that imports
-//! `usb_hcd_v1` from it and traces on the PL011's serial channel. On raspi3b,
+//! The image bundles `usb-hcd-dwc2`, `uart-pl011`, `log-server` and `usb-core`.
+//! Kickstart loads one controller instance per enabled `brcm,bcm2708-usb` node,
+//! which is the Raspberry Pi 3's controller, and starts `usb-core` as a program
+//! that imports `usb_hcd_v1` from it and logs through the log server. On raspi3b,
 //! QEMU attaches a hub on the root port and a keyboard behind it
 //! (`just _test-usb-core`): `usb-core` enumerates both.
 //!
@@ -18,7 +18,8 @@
 //! with a device behind the hub, and then the boot Thread exits the run
 //! successfully. A failed check panics in `usb-core` and fails the run instead.
 //!
-//! The same image on a Raspberry Pi 3 prints `usb-core`'s trace on the UART.
+//! The same image on a Raspberry Pi 3 prints `usb-core`'s trace on the UART,
+//! through the log server.
 //!
 //! In-guest assertions and the QEMU semihosting exit status are the result
 //! (`just _test-usb-core`).
@@ -76,11 +77,11 @@ pub fn run() -> ! {
         let name = loaded.driver.name();
         let imports = init.imports();
         if name == "usb" {
-            // The controller: registers, one import (the mailbox, to power
-            // its domain), and one client with a data area and a stack of
-            // its own.
+            // The controller: registers, two imports (the mailbox, to power
+            // its domain, and `flush` of log_v1), and one client with a data
+            // area and a stack of its own.
             assert!(!init.pages().is_empty());
-            assert_eq!(imports.len(), 1, "set_power_state of mailbox_v1");
+            assert_eq!(imports.len(), 2, "set_power_state of mailbox_v1, flush");
             let [area] = init.areas() else {
                 panic!("one client, one data area, found {}", init.areas().len());
             };
@@ -98,25 +99,36 @@ pub fn run() -> ! {
             assert!(!init.pages().is_empty());
             assert!(imports.is_empty());
         } else if name == "mailbox" {
-            // The mailbox: its registers, and the controller as a client.
+            // The mailbox: its registers, `flush` of log_v1, and the
+            // controller as a client.
             assert!(!init.pages().is_empty());
-            assert!(imports.is_empty());
-        } else {
-            // usb-core: the seven functions of `usb_hcd_v1` it uses, sharing one
-            // data area with the controller, and a serial channel. It has no
-            // registers.
+            assert_eq!(imports.len(), 1, "flush of log_v1");
+        } else if name == "log_server" {
+            // The log server: the serial channel, and the controller, the
+            // mailbox and usb-core as its clients.
             assert_ne!(init.serial.transmit_submitted, 0, "a serial channel");
+            assert_eq!(init.areas().len(), 3, "usb, mailbox and usb-core");
+        } else {
+            // usb-core: the six functions of `usb_hcd_v1` it uses, sharing one
+            // data area with the controller, `flush` of log_v1, and no serial
+            // channel. It has no registers.
+            assert_eq!(init.serial.transmit_submitted, 0, "no serial channel");
             assert!(init.pages().is_empty());
-            assert_eq!(imports.len(), 7, "the seven functions of usb_hcd_v1");
+            assert_eq!(imports.len(), 7, "the six functions of usb_hcd_v1, flush");
+            let hcd = || {
+                imports
+                    .iter()
+                    .filter(|record| record.type_code == USB_HCD_V1)
+            };
+            let first = hcd().next().expect("usb_hcd_v1");
             assert!(
-                imports.iter().all(|record| record.type_code == USB_HCD_V1
-                    && record.area_len == 4096
-                    && record.area_base == imports[0].area_base
+                hcd().all(|record| record.area_len == 4096
+                    && record.area_base == first.area_base
                     && record.channel_base == record.area_base + 4096),
                 "the functions of one pair share one area"
             );
-            assert!(imports.iter().map(|record| record.function).eq(0..7));
-            client_area = imports[0].area_base;
+            assert!(hcd().map(|record| record.function).eq(0..6));
+            client_area = first.area_base;
             // The report key, in usb-core's table only.
             loaded.grant_report(report_id, 1);
         }

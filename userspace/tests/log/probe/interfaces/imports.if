@@ -5,3 +5,5 @@
 # The probe's lines, its fault report and its panic report go to the log
 # server, the program holding the UART.
 uses log_v1 via component log_server { flush }
+# The probe sets the server's level to see the lines below it dropped.
+uses log_server_v1 via component log_server { set_level }

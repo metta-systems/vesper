@@ -7,10 +7,10 @@ include "kernel/kickstart/boot.compdl"
 // (`just _test-audio`) or the board's `pwm-2chan` overlay enable, and the DMA
 // controller component, loaded for the `brcm,bcm2835-dma` node. The audio
 // driver sets the PWM clock through the clock manager, routes the jack's pins
-// through the gpio component and runs its DMA ring through the DMA component;
-// it holds the PL011 driver's serial channel, so on the board its trace shows
-// on the UART. The test client is a program that streams to it through
-// audio_v1.
+// through the gpio component and runs its DMA ring through the DMA component.
+// The log server writes their lines to the UART on the board, to the
+// semihosting console under QEMU. The test client is a program that streams
+// to it through audio_v1.
 
 // The gpio component, through which the audio driver routes the jack's pins.
 driver "gpio" {
@@ -29,11 +29,15 @@ driver "dma" {
 
 driver "audio" {
     binary "audio-pwm-bcm2835"
-    serial #true
 }
 
 driver "uart" {
     binary "uart-pl011"
+}
+
+program "log_server" {
+    binary "log-server"
+    serial #true
 }
 
 // The test client: a program (Kickstart starts it at boot, without a device

@@ -15,7 +15,7 @@ uses usb_hcd_v1 via device compatible "brcm,bcm2708-usb" or component xhci
 {
     open_pipe
 }
-# In an image with the log server, the driver's trace goes to it on
-# the interface's io-channel; elsewhere the import stays unlinked and the lines
-# wait in the backlog `input_v1.trace` drains.
+# In an image with the log server, the driver's trace goes to it on the
+# interface's io-channel; elsewhere the import stays unlinked and the driver
+# logs nothing.
 uses log_v1 via component log_server { flush }

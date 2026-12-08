@@ -74,40 +74,53 @@ pub fn run() -> ! {
         let name = loaded.driver.name();
         let imports = init.imports();
         if name == "usb" {
-            // The controller: registers, one import (the mailbox, to power
-            // its domain), and a client each for usb-core and usb-hid, each
-            // with a data area and a channel.
+            // The controller: registers, two imports (the mailbox, to power
+            // its domain, and `flush` of log_v1), and a client each for
+            // usb-core and usb-hid, each with a data area and a channel.
             assert!(!init.pages().is_empty());
-            assert_eq!(imports.len(), 1, "set_power_state of mailbox_v1");
+            assert_eq!(imports.len(), 2, "set_power_state of mailbox_v1, flush");
             assert_eq!(init.areas().len(), 2, "usb-core and usb-hid");
             assert!(init.areas().iter().all(|area| area.channel_event != 0));
         } else if name == "uart" {
             // The serial driver: its registers, and a client attached.
             assert!(!init.pages().is_empty());
             assert!(imports.is_empty());
+        } else if name == "log_server" {
+            // The log server: the serial channel, and every component that
+            // logs as its client.
+            assert_ne!(init.serial.transmit_submitted, 0, "a serial channel");
+            assert_eq!(
+                init.areas().len(),
+                6,
+                "mailbox, fb, usb, usb-core, usb-hid and the compositor"
+            );
         } else if name == "usb_core" {
-            // usb-core: the functions of `usb_hcd_v1` it uses, and usb_v1
-            // served to usb-hid.
+            // usb-core: the functions of `usb_hcd_v1` it uses, `flush` of
+            // log_v1, and usb_v1 served to usb-hid.
             assert!(init.pages().is_empty());
-            assert_eq!(imports.len(), 7, "the seven functions of usb_hcd_v1");
+            assert_eq!(imports.len(), 7, "the six functions of usb_hcd_v1, flush");
             assert_eq!(init.areas().len(), 1, "usb-hid is its client");
         } else if name == "usb_hid" {
             // usb-hid: usb_v1 from the core, one function of usb_hcd_v1,
-            // and the compositor as its only client.
+            // `flush` of log_v1, and the compositor as its only client.
             assert!(init.pages().is_empty());
-            assert_eq!(imports.len(), 4, "three of usb_v1 and one of usb_hcd_v1");
+            assert_eq!(
+                imports.len(),
+                5,
+                "three of usb_v1, one of usb_hcd_v1, flush"
+            );
             assert_eq!(init.areas().len(), 1, "the compositor is its client");
             assert_ne!(init.areas()[0].channel_base, 0);
             assert_ne!(init.areas()[0].channel_event, 0);
         } else if name == "compositor" {
             // The compositor: the five functions of display_v1 from the one
-            // output, the two of input_v1 and the serial channel; the report
-            // key goes in its table only.
-            assert_ne!(init.serial.transmit_submitted, 0, "a serial channel");
+            // output, the two of input_v1, `flush` of log_v1 and no serial
+            // channel; the report key goes in its table only.
+            assert_eq!(init.serial.transmit_submitted, 0, "no serial channel");
             assert_eq!(
                 imports.len(),
-                7,
-                "five of display_v1, descriptor and snapshot"
+                8,
+                "five of display_v1, descriptor and snapshot, flush"
             );
             assert!(imports.iter().any(|record| record.channel_event != 0));
             assert_ne!(init.map_window.l2, 0, "a window to map the framebuffer");

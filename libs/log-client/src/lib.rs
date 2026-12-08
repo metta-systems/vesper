@@ -16,11 +16,11 @@
 //!
 //! - [`Logger`] is a `log::Log` for components that use the `log` crate;
 //! - [`log_println!`] logs a formatted line at `Info`;
-//! - [`send`] is the bare call (`libserial-trace` uses it).
+//! - [`line`] logs a line at a given level;
+//! - [`send`] is the bare call, which says what became of the line.
 //!
-//! Under `qemu` the logger and the macro print every line on the
-//! semihosting console as well, as before the log server existed; [`send`]
-//! does not.
+//! The log server chooses where a line ends up (the UART, or semihosting
+//! under `qemu`); a component without a log channel logs nothing.
 //!
 //! The component's last words go here too (`doc/agentic/logging-design.md`,
 //! section Panics and faults):
@@ -49,7 +49,7 @@ use {
     libio_channel::{Consumer, NoEvent, Packet, Producer},
     liblog_protocol::{
         BUFFERS, CHANNEL_PAGES, CHANNEL_SLOTS, FreeBuffers, Header, LINE_BYTES, LINE_LEN,
-        LineWriter, buffer_of, buffer_record, channel_at, report::FaultReport,
+        LineWriter, buffer_of, buffer_record, channel_at, fault_report::FaultReport,
     },
     libobject::{
         EventCountKey, RawKey,
@@ -403,15 +403,13 @@ ppc_export!(
     pub fn vesper_fault_entry => fault_body
 );
 
-/// A line at `level` on the semihosting console (under QEMU) and the log
-/// channel.
+/// A line at `level` on the log channel.
 pub fn line(level: Level, arguments: fmt::Arguments<'_>) {
-    libuser::semihosting::println!("{arguments}");
     send(Some(level), arguments);
 }
 
-/// `log_println!("text {value}")`: one line at `Info` on the semihosting
-/// console (under QEMU) and the log channel. Never waits.
+/// `log_println!("text {value}")`: one line at `Info` on the log channel.
+/// Never waits.
 #[macro_export]
 macro_rules! log_println {
     ($($argument:tt)*) => {
@@ -420,8 +418,7 @@ macro_rules! log_println {
 }
 
 /// The `log` crate's records as lines on the log channel, each starting with
-/// the component's name: `wood: text`, at the record's level. Under QEMU also
-/// on the semihosting console as `wood: INFO text`.
+/// the component's name: `wood: text`, at the record's level.
 pub struct Logger {
     name: &'static str,
 }
@@ -446,8 +443,8 @@ impl log::Log for Logger {
 
     fn log(&self, record: &log::Record<'_>) {
         let text = DropTrailingNewline(record.args());
-        libuser::semihosting::println!("{}: {} {text}", self.name, record.level());
-        let level = Level::from_number(record.level() as u64);
+        // The `log` crate numbers its levels as the header does.
+        let level = liblog_protocol::level_from_number(record.level() as u64);
         send(level, format_args!("{}: {text}", self.name));
     }
 

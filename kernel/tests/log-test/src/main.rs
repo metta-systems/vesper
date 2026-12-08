@@ -64,7 +64,11 @@ pub fn run() -> ! {
                 init.thread_stacks[1].top, 0,
                 "the overflowing Thread's stack"
             );
-            assert_eq!(init.imports().len(), 1, "flush of log_v1");
+            assert_eq!(
+                init.imports().len(),
+                2,
+                "flush of log_v1, set_level of log_server_v1"
+            );
         } else if name == "log_server" {
             assert_ne!(init.serial.transmit_submitted, 0, "a serial channel");
             assert_eq!(init.areas().len(), 1, "the probe is its client");

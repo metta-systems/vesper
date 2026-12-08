@@ -37,22 +37,13 @@
 //! clients. They share the device table with the Thread that publishes
 //! events, under a `Turnstile`.
 
-/// `note!("text {value}")`: one trace line, on the semihosting console and on
-/// the log channel when the image has a log server, else in the backlog
-/// `input_v1.trace` drains.
-///
-/// What is traced: each claim with its interrupt pipe's parameters, the
-/// device served or gone, and failures. Nothing is traced per report. The
-/// claim is retried every `RECHECK_MS`, so a wait for a device and a set-up
-/// that keeps failing are traced the 1st, 2nd, 4th, 8th... time with their
-/// count; so are reports that did not decode and frames a client of
-/// `input_v1` missed.
-#[cfg(target_os = "vesper")]
-macro_rules! note {
-    ($($argument:tt)*) => {
-        libserial_trace::note(format_args!($($argument)*))
-    };
-}
+//!
+//! What is logged: each claim with its interrupt pipe's parameters, the
+//! device served or gone, and failures. Nothing is logged per report. The
+//! claim is retried every `RECHECK_MS`, so a wait for a device and a set-up
+//! that keeps failing are logged the 1st, 2nd, 4th, 8th... time with their
+//! count; so are reports that did not decode and frames a client of
+//! `input_v1` missed.
 
 #[cfg(target_os = "vesper")]
 mod component {
@@ -64,6 +55,7 @@ mod component {
             entry_priority,
         },
         libio_channel::{Consumer, Cursor, IoRec, NoEvent, Packet, Producer},
+        liblog_client::log_println,
         libmeddle_runtime::{DataArea, IoRec as StageRec},
         libobject::{
             CapError, EventCountKey, KeyTableKey, ObjectType, RawKey, Rights, UntypedKey,
@@ -185,31 +177,6 @@ mod component {
             } else {
                 Err(Exception::NotPermitted)
             }
-        }
-
-        fn trace(badge: u64, text: StageRec) -> Result<u32, Exception> {
-            let area = caller_area(badge).ok_or(Exception::NotPermitted)?;
-            if !area.contains(&text) {
-                return Err(Exception::NotPermitted);
-            }
-            let capacity =
-                usize::try_from(text.len).map_err(|_overflow| Exception::NotPermitted)?;
-            // The turn makes this the backlog's one reader.
-            let _turn = TURNSTILE.enter(init());
-            let mut written = 0;
-            let mut chunk = [0; 256];
-            while written < capacity {
-                let count = libserial_trace::drain(&mut chunk[..(capacity - written).min(256)]);
-                if count == 0 {
-                    break;
-                }
-                let offset = text.base - area.base + written as u64;
-                if !area.write_bytes(offset, &chunk[..count]) {
-                    return Err(Exception::NotPermitted);
-                }
-                written += count;
-            }
-            Ok(u32::try_from(written).unwrap_or(u32::MAX))
         }
 
         fn snapshot(badge: u64, subject: u32, stage: StageRec) -> Result<u32, Exception> {
@@ -334,7 +301,7 @@ mod component {
                     if let Some(waits) = counted(&mut self.waits[which])
                         && u64::from(waits) >= ticks_per_second
                     {
-                        note!(
+                        log_println!(
                             "usb-hid: the USB core offers no {kind:?} yet ({} s)",
                             u64::from(waits) / ticks_per_second
                         );
@@ -343,7 +310,7 @@ mod component {
                 }
                 Err(error) => {
                     if let Some(count) = counted(&mut self.failures[which]) {
-                        note!(
+                        log_println!(
                             "usb-hid: claiming a {kind:?} failed ({count} failures so far): {error:?}"
                         );
                     }
@@ -357,7 +324,9 @@ mod component {
                 let _released = self.usb.release(claim);
                 let count = counted(&mut self.failures[which]);
                 if let Some(count) = count {
-                    note!("usb-hid: setting up the {kind:?} failed ({count} failures so far)");
+                    log_println!(
+                        "usb-hid: setting up the {kind:?} failed ({count} failures so far)"
+                    );
                 }
                 return;
             };
@@ -366,7 +335,7 @@ mod component {
                 *slot = Some(active);
             }
             self.publish_one(Event::new(now_ns(), subject, Kind::DeviceAdded, 0, 0));
-            note!(
+            log_println!(
                 "usb-hid: serving a {kind:?} as device {subject} ({} failures before)",
                 self.failures[which]
             );
@@ -378,7 +347,7 @@ mod component {
             macro_rules! report {
                 ($($argument:tt)*) => {
                     if report {
-                        note!($($argument)*);
+                        log_println!($($argument)*);
                     }
                 };
             }
@@ -544,7 +513,7 @@ mod component {
                     0,
                     0,
                 ));
-                note!("usb-hid: device {} went away", active.subject);
+                log_println!("usb-hid: device {} went away", active.subject);
             }
         }
 
@@ -591,7 +560,7 @@ mod component {
                     Ok(_) => {}
                     Err(error) => {
                         if let Some(count) = counted(&mut self.bad_reports) {
-                            note!(
+                            log_println!(
                                 "usb-hid: a report of {length} bytes on pipe {} was not decoded ({count} so far): {error:?}",
                                 packet.value()
                             );
@@ -619,7 +588,7 @@ mod component {
                     let delivered = deliver(area, frame, self.missed[index]);
                     self.missed[index] = !delivered;
                     if !delivered && let Some(count) = counted(&mut self.missed_frames) {
-                        note!(
+                        log_println!(
                             "usb-hid: client {index} of input_v1 had no buffer posted and missed a frame ({count} so far); it gets Dropped next"
                         );
                     }
@@ -692,7 +661,7 @@ mod component {
 
     fn main(_init_va: u64) -> ! {
         let init = init();
-        note!("usb-hid: starting");
+        log_println!("usb-hid: starting");
         // The first free slot holds the EventCount that counts the turns of
         // the exports; the pipes' slots follow it.
         let table = KeyTableKey::from_key(RawKey::from_wire(init.table));
@@ -719,7 +688,7 @@ mod component {
         // An image for several boards carries the driver where no controller
         // it links to was loaded.
         let (Some(area), Some(channel_area)) = (hcd.data_area(), hcd.channel()) else {
-            note!("usb-hid: no host controller linked");
+            log_println!("usb-hid: no host controller linked");
             loop {
                 let _woken = EventCountKey::from_key(RawKey::from_wire(init.event_count))
                     .sleep(1_000_000_000);

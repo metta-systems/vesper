@@ -8,3 +8,7 @@ uses mailbox_v1 via device compatible "raspberrypi,bcm2835-firmware", mboxes { g
 # The pins of the node's pin group (`pinctrl-0`) get their pulls and are
 # routed to the controller at start.
 uses gpio_v1 via device compatible "brcm,bcm2835-gpio" { set_function, set_pull }
+# In an image with the log server, the component's lines (the card found, or
+# what failed) go to it on the interface's io-channel; elsewhere the import
+# stays unlinked.
+uses log_v1 via component log_server { flush }

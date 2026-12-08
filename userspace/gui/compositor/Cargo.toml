@@ -26,11 +26,11 @@ libdevice-driver = { workspace = true }
 libframebuffer = { workspace = true }
 libgraphics = { workspace = true }
 libio-channel = { workspace = true }
+liblog-client = { workspace = true }
 libmeddle-runtime = { workspace = true }
 libobject = { workspace = true }
 # libqemu's semihosting print macros expand to ::libprint::format_cstr().
 libprint = { workspace = true }
-libserial-trace = { workspace = true }
 libuser = { workspace = true }
 vesper-input-event = { workspace = true }
 

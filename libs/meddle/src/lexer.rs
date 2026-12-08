@@ -74,6 +74,8 @@ pub enum Token<'source> {
     Semicolon,
     #[token("&")]
     Ampersand,
+    #[token(".")]
+    Dot,
 }
 
 impl fmt::Display for Token<'_> {
@@ -108,6 +110,7 @@ impl fmt::Display for Token<'_> {
             Self::Comma => "`,`",
             Self::Semicolon => "`;`",
             Self::Ampersand => "`&`",
+            Self::Dot => "`.`",
         };
         formatter.write_str(text)
     }

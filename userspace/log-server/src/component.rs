@@ -1,20 +1,33 @@
-//! The component's Thread and its `log_v1` export (see the crate
-//! documentation in `main.rs`).
+//! The component's Thread and its `log_v1` and `log_server_v1` exports (see
+//! the crate documentation in `main.rs`).
 
 use {
+    core::sync::atomic::{AtomicU64, Ordering},
     libdevice_driver::{DriverInit, INIT_VA, driver_init},
     libio_channel::{Consumer, DataArea, IoRec, NoEvent, Packet, Producer},
     liblog_protocol::{
         CHANNEL_PAGES, CHANNEL_SLOTS, Header, LINE_BYTES, Level, OUTPUT_LINE_BYTES, buffer_of,
-        buffer_record, channel_at, format_line,
+        buffer_record, channel_at, format_line, level_number,
     },
     libobject::{
         CapError, EventCountKey, RawKey, export::init_return_key, thread::ThreadReturnKey,
     },
     libserial_channel::{CONTROL_VA, DATA_AREA_VA, DATA_PAGES, SLOTS, SerialChannel},
-    libuser::semihosting as semi,
-    log_interface::log_v1::{CHANNEL_PAGES as DECLARED_PAGES, LogV1},
+    log_interface::{
+        log_server_v1::LogServerV1,
+        log_v1::{CHANNEL_PAGES as DECLARED_PAGES, LogV1},
+    },
 };
+
+/// The least severe level written ([`level_number`]), for every client
+/// (LOGGING-15): `trace`, every line, until `log_server_v1.set_level`.
+static LEVEL: AtomicU64 = AtomicU64::new(level_number(Level::Trace));
+
+/// Whether a line of `level` is written at the level set now; a line
+/// without one always is.
+fn written(level: Option<Level>) -> bool {
+    level.is_none_or(|level| level_number(level) <= LEVEL.load(Ordering::Relaxed))
+}
 
 const _: () = assert!(
     DECLARED_PAGES == CHANNEL_PAGES,
@@ -22,6 +35,11 @@ const _: () = assert!(
 );
 
 libuser::entry!(main);
+
+// Under QEMU the server's Thread runs ahead of its clients, so their lines
+// reach the semihosting console before a test ends the run (LOGGING-9).
+#[cfg(qemu)]
+libdevice_driver::entry_priority!(libdevice_driver::Priority::HIGH);
 
 fn init() -> &'static DriverInit {
     // SAFETY: Kickstart maps every component's init record at `INIT_VA`; it
@@ -103,10 +121,11 @@ struct Serial {
 
 impl Serial {
     /// The serial channel Kickstart attached, if the image gives this
-    /// component one (`serial #true`).
+    /// component one (`serial #true`). None under QEMU, where the lines go to
+    /// the semihosting console ([`print_semihosting`]).
     fn attach(init: &DriverInit) -> Option<Self> {
         let keys = init.serial;
-        if keys.transmit_submitted == 0 {
+        if cfg!(qemu) || keys.transmit_submitted == 0 {
             return None;
         }
         // SAFETY: Kickstart mapped the control page read/write at
@@ -217,22 +236,47 @@ impl Serial {
     }
 }
 
-/// The server's own line: on the semihosting console under QEMU, and on the
-/// UART.
+/// The server's own line: on the UART, or on the semihosting console under
+/// QEMU.
 fn own_line(serial: &mut Option<Serial>, text: &str) {
-    semi::println!("{text}");
-    if let Some(serial) = serial
-        && serial.has_room()
+    let header = Header {
+        level: Some(Level::Info),
+        cut: false,
+        last: false,
+        dropped: 0,
+        micros: libuser::clock::now_ns() / 1000,
+    };
+    match serial {
+        Some(serial) if serial.has_room() => {
+            let _index = serial.write(header, text.as_bytes());
+            serial.send();
+        }
+        Some(_full) => {}
+        None => print_semihosting(header, text.as_bytes()),
+    }
+}
+
+/// A line on the semihosting console, formatted as on the UART: where the
+/// lines go under QEMU (LOGGING-9). Nothing on the board.
+#[cfg_attr(
+    not(qemu),
+    expect(unused_variables, reason = "semihosting prints nothing on the board")
+)]
+fn print_semihosting(header: Header, text: &[u8]) {
+    #[cfg(qemu)]
     {
-        let header = Header {
-            level: Some(Level::Info),
-            cut: false,
-            last: false,
-            dropped: 0,
-            micros: libuser::clock::now_ns() / 1000,
-        };
-        let _index = serial.write(header, text.as_bytes());
-        serial.send();
+        let mut out = [0_u8; OUTPUT_LINE_BYTES + 1];
+        let mut len = format_line(header, text, &mut out[..OUTPUT_LINE_BYTES]);
+        // The UART's line end is "\r\n"; the console's is "\n". The text has
+        // no NUL: `format_line` replaced control bytes.
+        if out[..len].ends_with(b"\r\n") {
+            len -= 1;
+            out[len - 1] = b'\n';
+        }
+        out[len] = 0;
+        if let Ok(line) = core::ffi::CStr::from_bytes_until_nul(&out) {
+            libuser::semihosting::sys_write0_call(line);
+        }
     }
 }
 
@@ -265,15 +309,14 @@ fn main(_init_va: u64) -> ! {
     let text = {
         use core::fmt::Write;
         let mut writer = liblog_protocol::LineWriter::new(&mut line);
-        let _written = write!(
-            writer,
-            "log-server: {count} clients, serial output {}",
-            if serial.is_some() {
-                "attached"
-            } else {
-                "missing"
-            }
-        );
+        let output = if cfg!(qemu) {
+            "semihosting output"
+        } else if serial.is_some() {
+            "serial output attached"
+        } else {
+            "serial output missing"
+        };
+        let _written = write!(writer, "log-server: {count} clients, {output}");
         writer.finish().0
     };
     own_line(
@@ -324,7 +367,6 @@ fn serve_once(clients: &mut [Option<Client>], mut serial: Option<&mut Serial>) -
             && packet.recs().len() == 1
             && record.len <= LINE_BYTES
             && client.data.contains(&record)
-            && let Some(serial) = serial.as_deref_mut()
         {
             let address = usize::try_from(record.base).unwrap_or(usize::MAX);
             let len = usize::try_from(record.len).unwrap_or(0);
@@ -336,16 +378,25 @@ fn serve_once(clients: &mut [Option<Client>], mut serial: Option<&mut Serial>) -
                 core::slice::from_raw_parts(core::ptr::with_exposed_provenance::<u8>(address), len)
             };
             let header = Header::decode(packet.value());
-            if let Some(serial_index) = serial.write(header, text)
-                && header.last
-                && let Some(index) = buffer_of(client.data.base, record)
-            {
-                // A last line: back once the driver sent the serial buffer.
-                client.held[serial_index as usize] |= 1 << index;
-                continue;
+            match serial.as_deref_mut() {
+                // Below the level set: back unwritten, at once.
+                _ if !written(header.level) => {}
+                Some(serial) => {
+                    if let Some(serial_index) = serial.write(header, text)
+                        && header.last
+                        && let Some(index) = buffer_of(client.data.base, record)
+                    {
+                        // A last line: back once the driver sent the serial
+                        // buffer.
+                        client.held[serial_index as usize] |= 1 << index;
+                        continue;
+                    }
+                }
+                // Written at once: a last line can go back now.
+                None => print_semihosting(header, text),
             }
         } else if let Some(record) = packet.recs_mut().first_mut() {
-            // Malformed, or no serial output: back unwritten.
+            // Malformed: back unwritten.
             record.len = 0;
         }
         // The return FIFO holds every buffer the client has, so this never
@@ -375,3 +426,17 @@ impl LogV1 for Server {
 }
 
 log_interface::log_v1_export!(Server);
+
+impl LogServerV1 for Server {
+    fn enter(_badge: u64) {
+        init_return_key(&ThreadReturnKey::from_key(RawKey::from_wire(
+            init().return_key,
+        )));
+    }
+
+    fn set_level(level: Level) {
+        LEVEL.store(level_number(level), Ordering::Relaxed);
+    }
+}
+
+log_interface::log_server_v1_export!(Server);

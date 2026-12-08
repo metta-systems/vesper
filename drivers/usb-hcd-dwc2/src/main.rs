@@ -58,22 +58,12 @@
 //! table the caller lends, badged with the pipe's handle: holding a key is the
 //! right to use the pipe. The component keeps one master key per client and
 //! function (see `libdevice_driver::Masters`) and derives the badged copies.
-
-/// `note!("text {value}")`: one trace line, on the semihosting console and on
-/// the log channel when the image has a log server, else in the backlog
-/// `usb_hcd_v1.trace` drains.
-///
-/// What is traced: the bring-up (power domain, core reset, root port power),
-/// each root port reset, each interrupt pipe scheduled, and failures. Nothing
-/// is traced per transfer or per poll; repeating failures and slow transfers
-/// are traced the 1st, 2nd, 4th, 8th... time with their count (see
-/// `counted`), so a dead device cannot flood the log.
-#[cfg(target_os = "vesper")]
-macro_rules! note {
-    ($($argument:tt)*) => {
-        libserial_trace::note(format_args!($($argument)*))
-    };
-}
+//!
+//! What is logged: the bring-up (power domain, core reset, root port power),
+//! each root port reset, each interrupt pipe scheduled, and failures. Nothing
+//! is logged per transfer or per poll; repeating failures and slow transfers
+//! are logged the 1st, 2nd, 4th, 8th... time with their count (see
+//! `counted`), so a dead device cannot flood the log.
 
 #[cfg(target_os = "vesper")]
 mod component {
@@ -89,6 +79,7 @@ mod component {
             driver_init, driver_threads, entry_priority, map_device_pages,
         },
         libio_channel::{Cursor, NoEvent, Packet},
+        liblog_client::log_println,
         libobject::{
             AddressSpaceKey, CapError, EventCountKey, FrameAttribute, FrameKey, IrqHandlerKey,
             KeyTableKey, NotificationKey, ObjectType, RawKey, Rights, StackPoolHandle, UntypedKey,
@@ -441,12 +432,12 @@ mod component {
             let connected = wait_until(Self::CONNECT_MS, || self.registers.read_port().connected());
             let port = self.registers.read_port().raw_value();
             if connected {
-                note!(
+                log_println!(
                     "usb-hcd-dwc2: root port powered, device connected after {} ms (port {port:#010x})",
                     now_ms() - started
                 );
             } else {
-                note!(
+                log_println!(
                     "usb-hcd-dwc2: root port powered, nothing connected within {} ms (port {port:#010x})",
                     Self::CONNECT_MS
                 );
@@ -460,7 +451,7 @@ mod component {
                 return Err(Exception::NoDevice);
             }
             if !self.registers.read_port().connected() {
-                note!(
+                log_println!(
                     "usb-hcd-dwc2: port reset: no device connected (port {:#010x})",
                     self.registers.read_port().raw_value()
                 );
@@ -476,7 +467,7 @@ mod component {
             self.registers
                 .write_port(port_with_reset_and_power(control, false, true));
             if !wait_until(100, || self.registers.read_port().enabled()) {
-                note!(
+                log_println!(
                     "usb-hcd-dwc2: port reset: not enabled within 100 ms (port {:#010x})",
                     self.registers.read_port().raw_value()
                 );
@@ -490,11 +481,11 @@ mod component {
             let status = self.registers.read_port();
             let found = port_speed(status);
             match found {
-                Some(speed) => note!(
+                Some(speed) => log_println!(
                     "usb-hcd-dwc2: port reset: enabled, {speed:?} speed (port {:#010x})",
                     status.raw_value()
                 ),
-                None => note!(
+                None => log_println!(
                     "usb-hcd-dwc2: port reset: enabled, reserved speed bits (port {:#010x})",
                     status.raw_value()
                 ),
@@ -542,7 +533,7 @@ mod component {
             if !wait_until(10, || channel.read_interrupt().halted()) {
                 let (count, report) = counted(&HALT_FAILURES);
                 if report {
-                    note!(
+                    log_println!(
                         "usb-hcd-dwc2: channel {index} did not halt ({count} so far): characteristics {:#010x} split {:#010x} events {:#010x}",
                         channel.read_characteristics().raw_value(),
                         channel.read_split().raw_value(),
@@ -979,7 +970,7 @@ mod component {
                     // and the next one may come with the other DATA PID.
                     let (count, traced) = counted(&LOST_SPLITS);
                     if traced {
-                        note!(
+                        log_println!(
                             "usb-hcd-dwc2: complete split of device {} endpoint {} restarted ({count} so far), a report may be lost: {event:?}, events {status:#010x} after {} NYETs; start split in microframe {} (of 8), last complete split {} microframes after it{}; this poll {}",
                             target.device_address,
                             target.endpoint,
@@ -1170,7 +1161,7 @@ mod component {
                 if traced {
                     let mut setup = [0_u8; control::SETUP_BYTES];
                     let _read = area.read_bytes(offset, &mut setup);
-                    note!(
+                    log_println!(
                         "usb-hcd-dwc2: control {setup:02x?} to device {} ({:?} speed{}) failed ({count} so far) in the {} stage after {} ms: {error:?}; {}",
                         pipe.device_address,
                         pipe.speed,
@@ -1721,7 +1712,7 @@ mod component {
                 Ok(()) => Ok(u32::from(address)),
                 Err(error) => {
                     hcd.devices.release(address);
-                    note!(
+                    log_println!(
                         "usb-hcd-dwc2: SET_ADDRESS {address} to the {speed:?} speed device on {} port {port}{} failed: {error:?}",
                         if hub_address == 0 { "root" } else { "hub" },
                         Hops(device.route)
@@ -1781,31 +1772,6 @@ mod component {
                 .get(address)
                 .map(|_| ())
                 .ok_or(Exception::NotPermitted)
-        }
-
-        fn trace(badge: u64, text: IoRec) -> Result<u32, Exception> {
-            let (_client, _area, data) = caller(badge).ok_or(Exception::NotPermitted)?;
-            if !data.contains(&text) {
-                return Err(Exception::NotPermitted);
-            }
-            let capacity =
-                usize::try_from(text.len).map_err(|_overflow| Exception::NotPermitted)?;
-            // The turn makes this the backlog's one reader.
-            let _turn = TURNSTILE.enter(init());
-            let mut written = 0;
-            let mut chunk = [0; 256];
-            while written < capacity {
-                let count = libserial_trace::drain(&mut chunk[..(capacity - written).min(256)]);
-                if count == 0 {
-                    break;
-                }
-                let offset = text.base - data.base + written as u64;
-                if !data.write_bytes(offset, &chunk[..count]) {
-                    return Err(Exception::NotPermitted);
-                }
-                written += count;
-            }
-            Ok(u32::try_from(written).unwrap_or(u32::MAX))
         }
 
         fn open_pipe(
@@ -1919,7 +1885,7 @@ mod component {
             drop(turn);
             wake_poller();
             if kind == UsbKind::Interrupt {
-                note!(
+                log_println!(
                     "usb-hcd-dwc2: pipe {handle}: polling endpoint {} of device {} ({:?} speed{}) every {} ms, {} bytes",
                     pipe.endpoint,
                     pipe.device_address,
@@ -2037,7 +2003,7 @@ mod component {
             if took > SLOW_MS {
                 let (count, report) = counted(&SLOW_CONTROLS);
                 if report {
-                    note!(
+                    log_println!(
                         "usb-hcd-dwc2: control to device {} held the channel {took} ms ({count} slow so far): {result:?}",
                         pipe.device_address
                     );
@@ -2171,7 +2137,7 @@ mod component {
             if took > SLOW_MS {
                 let (count, report) = counted(&SLOW_POLLS);
                 if report {
-                    note!(
+                    log_println!(
                         "usb-hcd-dwc2: poll of pipe {handle} held the channel {took} ms ({count} slow so far): {polled:?}"
                     );
                 }
@@ -2183,7 +2149,7 @@ mod component {
                 }
                 // A stall stops the polls until `clear_halt`.
                 Err(PipeException::Stalled) => {
-                    note!("usb-hcd-dwc2: pipe {handle} stalled, polls stop");
+                    log_println!("usb-hcd-dwc2: pipe {handle} stalled, polls stop");
                     hcd.poller.remove(handle);
                 }
                 Ok(None) => hcd.poller.polled(handle, now_ms(), Polled::Nothing),
@@ -2199,7 +2165,7 @@ mod component {
                             PipeException::TransferFailed { status } => status,
                             _ => 0,
                         };
-                        note!(
+                        log_println!(
                             "usb-hcd-dwc2: poll of pipe {handle} (device {} endpoint {}{}) failed ({failures} so far): {error:?} status {status:#010x}; this poll {this_poll}; the pipe's failed polls {}",
                             pipe.device_address,
                             pipe.endpoint,
@@ -2251,8 +2217,10 @@ mod component {
     fn power_domain(init: &DriverInit) {
         let mailbox = Client::new(Bindings::from_imports(init.imports()));
         match mailbox.set_power_state(Device::UsbHcd, true) {
-            Ok(on) => note!("usb-hcd-dwc2: power domain requested on, firmware says on: {on}"),
-            Err(error) => note!("usb-hcd-dwc2: power domain request failed: {error:?}"),
+            Ok(on) => {
+                log_println!("usb-hcd-dwc2: power domain requested on, firmware says on: {on}");
+            }
+            Err(error) => log_println!("usb-hcd-dwc2: power domain request failed: {error:?}"),
         }
     }
 
@@ -2311,10 +2279,10 @@ mod component {
         let failed = controller.init_core().err();
         match failed {
             None => {
-                note!("usb-hcd-dwc2: core {core_id:#010x} reset, host mode, DMA on");
+                log_println!("usb-hcd-dwc2: core {core_id:#010x} reset, host mode, DMA on");
                 controller.power_port();
             }
-            Some(step) => note!(
+            Some(step) => log_println!(
                 "usb-hcd-dwc2: core {core_id:#010x} bring-up timed out at {step:?} (step {}): every call raises controller_failed",
                 step as u32
             ),
@@ -2377,7 +2345,7 @@ mod component {
             .unwrap_or_else(|error| {
                 panic!("usb-hcd-dwc2: ready advance failed: {:?}", error.code())
             });
-        note!(
+        log_println!(
             "usb-hcd-dwc2: serving usb_hcd_v1: {} data areas",
             init.areas().len()
         );

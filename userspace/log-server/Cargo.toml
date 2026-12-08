@@ -24,8 +24,6 @@ libio-channel = { workspace = true }
 # The channel's layout and the line header.
 liblog-protocol = { workspace = true }
 libobject = { workspace = true }
-# libqemu's semihosting print macros expand to ::libprint::format_cstr().
-libprint = { workspace = true }
 libserial-channel = { workspace = true }
 libuser = { workspace = true }
 log-interface = { workspace = true }

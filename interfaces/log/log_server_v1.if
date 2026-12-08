@@ -1,0 +1,14 @@
+#
+# SPDX-License-Identifier: BlueOak-1.0.0
+# Copyright (c) Berkus Decker <berkus+vesper@metta.systems>
+#
+## The log server's own settings. Clients always send every line on their
+## `log_v1` channels; the server chooses which it writes. Prototype: edited in
+## place.
+local interface log_server_v1
+{
+    ## Write only lines at `level` or more severe (`info` writes `info`, `warn`
+    ## and `error`), for every client; lines without a level are always
+    ## written. The server starts at `trace`: every line.
+    set_level(log_v1.level level);
+}

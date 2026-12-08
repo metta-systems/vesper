@@ -3,8 +3,8 @@ include "kernel/kickstart/boot.compdl"
 
 // What usb-core-test bundles (see vesper-image-build): the DWC2 host controller
 // component, loaded by Kickstart once per enabled `brcm,bcm2708-usb` node, the
-// PL011 driver whose serial channel carries the USB core's trace, and the USB
-// core itself. The core is a program:
+// PL011 driver and the log server, which carry the USB components' trace, and
+// the USB core itself. The core is a program:
 // Kickstart starts it at boot, without a device tree node. It imports
 // usb_hcd_v1 through the controller's compatible string.
 
@@ -21,9 +21,13 @@ driver "uart" {
     binary "uart-pl011"
 }
 
+program "log_server" {
+    binary "log-server"
+    serial #true
+}
+
 program "usb_core" {
     binary "usb-core"
-    serial #true
 }
 
 // The root dispatcher: Kickstart binds it once every other program and driver

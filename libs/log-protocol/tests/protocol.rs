@@ -8,8 +8,9 @@ mod tests {
         libio_channel::IoRec,
         liblog_protocol::{
             BUFFERS, FreeBuffers, Header, LINE_BYTES, LINE_LEN, Level, LineWriter,
-            OUTPUT_LINE_BYTES, buffer_of, buffer_record, format_line,
-            report::{Cause, FaultReport},
+            OUTPUT_LINE_BYTES, buffer_of, buffer_record,
+            fault_report::{Cause, FaultReport},
+            format_line,
         },
     };
 

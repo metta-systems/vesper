@@ -374,10 +374,10 @@ dependencies = [
  "vesper-audio-channel",
  "vesper-device-driver",
  "vesper-io-channel",
+ "vesper-log-client",
  "vesper-mmio",
  "vesper-objects",
  "vesper-print",
- "vesper-serial-trace",
  "vesper-user-runtime",
 ]
 
@@ -782,9 +782,9 @@ dependencies = [
  "vesper-graphics",
  "vesper-input-event",
  "vesper-io-channel",
+ "vesper-log-client",
  "vesper-objects",
  "vesper-print",
- "vesper-serial-trace",
  "vesper-user-runtime",
 ]
 
@@ -961,11 +961,12 @@ dependencies = [
  "bitbybit",
  "clock",
  "derive-mmio",
+ "metta-meddle",
  "metta-meddle-runtime",
  "vesper-device-driver",
+ "vesper-log-client",
  "vesper-mmio",
  "vesper-objects",
- "vesper-print",
  "vesper-user-runtime",
 ]
 
@@ -1234,11 +1235,12 @@ dependencies = [
  "bitbybit",
  "derive-mmio",
  "dma",
+ "metta-meddle",
  "metta-meddle-runtime",
  "vesper-device-driver",
+ "vesper-log-client",
  "vesper-mmio",
  "vesper-objects",
- "vesper-print",
  "vesper-user-runtime",
 ]
 
@@ -1649,9 +1651,9 @@ dependencies = [
  "metta-meddle",
  "metta-meddle-runtime",
  "vesper-device-driver",
+ "vesper-log-client",
  "vesper-objects",
  "vesper-print",
- "vesper-serial-trace",
  "vesper-user-runtime",
 ]
 
@@ -2165,13 +2167,11 @@ dependencies = [
  "input-client",
  "metta-meddle",
  "metta-meddle-runtime",
- "usb-client",
  "vesper-device-driver",
  "vesper-input-event",
  "vesper-io-channel",
+ "vesper-log-client",
  "vesper-objects",
- "vesper-print",
- "vesper-serial-trace",
  "vesper-user-runtime",
 ]
 
@@ -2578,11 +2578,11 @@ dependencies = [
 name = "log-probe"
 version = "0.0.1"
 dependencies = [
+ "log-interface-client",
  "metta-meddle",
  "vesper-device-driver",
  "vesper-log-client",
  "vesper-objects",
- "vesper-print",
  "vesper-user-runtime",
 ]
 
@@ -2595,7 +2595,6 @@ dependencies = [
  "vesper-io-channel",
  "vesper-log-protocol",
  "vesper-objects",
- "vesper-print",
  "vesper-serial-channel",
  "vesper-user-runtime",
 ]
@@ -2699,9 +2698,9 @@ dependencies = [
  "mailbox",
  "metta-meddle",
  "vesper-device-driver",
+ "vesper-log-client",
  "vesper-mmio",
  "vesper-objects",
- "vesper-print",
  "vesper-user-runtime",
 ]
 
@@ -2876,9 +2875,9 @@ dependencies = [
  "vesper-device-driver",
  "vesper-heap",
  "vesper-io-channel",
+ "vesper-log-client",
  "vesper-objects",
  "vesper-print",
- "vesper-serial-trace",
  "vesper-synth",
  "vesper-user-runtime",
 ]
@@ -3579,9 +3578,9 @@ dependencies = [
  "spi-client",
  "vesper-device-driver",
  "vesper-devicetree",
+ "vesper-log-client",
  "vesper-objects",
  "vesper-print",
- "vesper-serial-trace",
  "vesper-user-runtime",
 ]
 
@@ -4385,9 +4384,9 @@ dependencies = [
  "vesper-block-channel",
  "vesper-device-driver",
  "vesper-io-channel",
+ "vesper-log-client",
  "vesper-mmio",
  "vesper-objects",
- "vesper-print",
  "vesper-sd-card",
  "vesper-user-runtime",
 ]
@@ -4688,10 +4687,10 @@ dependencies = [
  "spi",
  "vesper-device-driver",
  "vesper-devicetree",
+ "vesper-log-client",
  "vesper-mmio",
  "vesper-objects",
  "vesper-print",
- "vesper-serial-trace",
  "vesper-user-runtime",
 ]
 
@@ -5291,9 +5290,9 @@ dependencies = [
  "usb-hcd-client",
  "vesper-device-driver",
  "vesper-io-channel",
+ "vesper-log-client",
  "vesper-objects",
  "vesper-print",
- "vesper-serial-trace",
  "vesper-usb-host",
  "vesper-usb-protocol",
  "vesper-user-runtime",
@@ -5354,10 +5353,10 @@ dependencies = [
  "usb-hcd",
  "vesper-device-driver",
  "vesper-io-channel",
+ "vesper-log-client",
  "vesper-mmio",
  "vesper-objects",
  "vesper-print",
- "vesper-serial-trace",
  "vesper-usb-protocol",
  "vesper-user-runtime",
 ]
@@ -5378,10 +5377,10 @@ dependencies = [
  "usb-hcd",
  "vesper-device-driver",
  "vesper-io-channel",
+ "vesper-log-client",
  "vesper-mmio",
  "vesper-objects",
  "vesper-print",
- "vesper-serial-trace",
  "vesper-usb-protocol",
  "vesper-user-runtime",
 ]
@@ -5399,9 +5398,9 @@ dependencies = [
  "vesper-device-driver",
  "vesper-input-event",
  "vesper-io-channel",
+ "vesper-log-client",
  "vesper-objects",
  "vesper-print",
- "vesper-serial-trace",
  "vesper-usb-host",
  "vesper-usb-protocol",
  "vesper-user-runtime",
@@ -5769,6 +5768,7 @@ dependencies = [
 name = "vesper-log-protocol"
 version = "0.0.1"
 dependencies = [
+ "log-interface",
  "vesper-io-channel",
 ]
 
@@ -5855,19 +5855,6 @@ name = "vesper-serial-channel"
 version = "0.0.1"
 dependencies = [
  "vesper-io-channel",
-]
-
-[[package]]
-name = "vesper-serial-trace"
-version = "0.0.1"
-dependencies = [
- "vesper-device-driver",
- "vesper-io-channel",
- "vesper-log-client",
- "vesper-objects",
- "vesper-print",
- "vesper-serial-channel",
- "vesper-user-runtime",
 ]
 
 [[package]]

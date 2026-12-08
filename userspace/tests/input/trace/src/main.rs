@@ -4,22 +4,20 @@
 //! input-trace's program: the consumer of the USB HID component's `input_v1`.
 //!
 //! It posts empty buffers on the interface's io-channel and traces every record
-//! that comes back on the serial channel (and, under QEMU, the semihosting
-//! console), so a person at a keyboard sees what the producer publishes. Since
-//! a `DeviceAdded` record sent before the program posted a buffer is lost, it
-//! also asks for the descriptor of device ids from 1 on, as `input_v1`
-//! prescribes, and traces each device it finds. When it has found a device and
-//! read its state it signals the report key (`DriverInit::report`), when a
-//! boot test granted one. In an image with the log server its lines
-//! go to the log instead of the serial channel.
+//! that comes back on its log channel, so a person at a keyboard sees what the
+//! producer publishes. Since a `DeviceAdded` record sent before the program
+//! posted a buffer is lost, it also asks for the descriptor of device ids from
+//! 1 on, as `input_v1` prescribes, and traces each device it finds. When it
+//! has found a device and read its state it signals the report key
+//! (`DriverInit::report`), when a boot test granted one.
 
 use {
     driver_protocol::report,
     input_client::input_v1::{Bindings, Client, Error, Exception},
     libdevice_driver::{DriverInit, INIT_VA, driver_init},
     libio_channel::{IoRec, NoEvent, Packet},
+    liblog_client::log_println,
     libobject::{CapError, EventCountKey, RawKey},
-    libserial_trace::{Trace, trace},
     vesper_input_event::{
         channel::{EventChannel, data_area},
         descriptor::{DESCRIPTOR_SIZE, Descriptor},
@@ -49,14 +47,8 @@ fn init() -> &'static DriverInit {
 
 fn main(_init_va: u64) -> ! {
     let init = init();
-    let mut trace = Trace::new(init);
-    trace!(trace, "input-trace: starting");
+    log_println!("input-trace: starting");
     let client = Client::new(Bindings::from_imports(init.imports()));
-    let usb =
-        usb_client::usb_v1::Client::new(usb_client::usb_v1::Bindings::from_imports(init.imports()));
-    let usb_area = usb
-        .data_area()
-        .expect("input-trace shares a data area with usb-core");
     let area = client
         .data_area()
         .expect("input-trace shares a data area with the producer");
@@ -97,15 +89,11 @@ fn main(_init_va: u64) -> ! {
                     let mut bytes = [0; DESCRIPTOR_SIZE];
                     assert!(area.read_bytes(0, &mut bytes));
                     let Ok(descriptor) = Descriptor::from_bytes(&bytes) else {
-                        trace!(
-                            trace,
-                            "input-trace: device {subject}: a malformed descriptor"
-                        );
+                        log_println!("input-trace: device {subject}: a malformed descriptor");
                         continue;
                     };
                     known[subject as usize] = true;
-                    trace!(
-                        trace,
+                    log_println!(
                         "input-trace: device {subject}: {} (USB {:04x}:{:04x})",
                         core::str::from_utf8(descriptor.name()).unwrap_or("?"),
                         descriptor.vendor(),
@@ -115,10 +103,7 @@ fn main(_init_va: u64) -> ! {
                     let length = client
                         .snapshot(subject, stage)
                         .unwrap_or_else(|error| panic!("snapshot failed: {error:?}"));
-                    trace!(
-                        trace,
-                        "input-trace: device {subject}: snapshot of {length} bytes"
-                    );
+                    log_println!("input-trace: device {subject}: snapshot of {length} bytes");
                     if !reported {
                         reported = true;
                         // Only a boot test installs the report key; in a
@@ -130,30 +115,6 @@ fn main(_init_va: u64) -> ! {
                 Err(Error::Exception(Exception::NoDevice)) => {}
                 Err(error) => panic!("descriptor failed: {error:?}"),
             }
-        }
-
-        // Print what usb-core and usb-hid traced since the last look; each
-        // backlog holds whole lines and fits its area.
-        let mut print = |area: &libmeddle_runtime::DataArea, length: u32| {
-            let mut bytes = [0_u8; 4096];
-            let length = usize::try_from(length).unwrap_or(0).min(bytes.len());
-            if area.read_bytes(0, &mut bytes[..length]) {
-                for line in bytes[..length].split(|&byte| byte == b'\n') {
-                    if !line.is_empty() {
-                        trace!(trace, "{}", core::str::from_utf8(line).unwrap_or("?"));
-                    }
-                }
-            }
-        };
-        if let Some(text) = usb_area.reference(0, usb_area.len)
-            && let Ok(length) = usb.trace(text)
-        {
-            print(&usb_area, length);
-        }
-        if let Some(text) = area.reference(0, area.len)
-            && let Ok(length) = client.trace(text)
-        {
-            print(&area, length);
         }
 
         match event.await_ge(seen + 1, RECHECK_MS * 1_000_000) {
@@ -179,15 +140,14 @@ fn main(_init_va: u64) -> ! {
             }
             for record in bytes[..length].chunks(EVENT_SIZE) {
                 match Event::from_bytes(record) {
-                    Ok(event) => trace!(
-                        trace,
+                    Ok(event) => log_println!(
                         "input-trace: {:?} device {} code {:#010x} value {}",
                         event.kind,
                         event.subject,
                         event.code,
                         event.value
                     ),
-                    Err(error) => trace!(trace, "input-trace: a bad record: {error:?}"),
+                    Err(error) => log_println!("input-trace: a bad record: {error:?}"),
                 }
             }
             // Post the buffer again.

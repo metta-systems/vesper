@@ -10,9 +10,9 @@ use {
     },
     libdevice_driver::{DriverInit, INIT_VA, driver_init},
     libio_channel::{DataArea, IoRec, NoEvent},
+    liblog_client::{Level, line},
     libmeddle_runtime::PAGE_BYTES,
     libobject::{EventCountKey, RawKey, export::init_return_key, thread::ThreadReturnKey},
-    libserial_trace::note,
     midi_synth::{Handled, Memory, Session, channel_at, supported_rate},
     midi_synth_server::midi_synth_v1::{CHANNEL_PAGES, Exception, MidiSynthV1},
     vesper_synth::{Bank, Rate},
@@ -85,11 +85,12 @@ fn main(_init_va: u64) -> ! {
     match start(init, slot) {
         Ok(session) => {
             SHARED.set(session);
-            note(format_args!("midi-synth: ready"));
+            line(Level::Info, format_args!("midi-synth: ready"));
         }
-        Err(reason) => note(format_args!(
-            "midi-synth: {reason}; every song stays silent"
-        )),
+        Err(reason) => line(
+            Level::Info,
+            format_args!("midi-synth: {reason}; every song stays silent"),
+        ),
     }
     // Say the exports can be served (without a bank they answer `busy`).
     ready
@@ -109,20 +110,24 @@ fn start(init: &DriverInit, slot: u32) -> Result<Session<'static>, &'static str>
     heap::carve(init, slot).map_err(|_error| "carving the heap failed")?;
     let bytes = init.resource(0).ok_or("no SoundFont resource")?;
     let bank = Bank::new(bytes).map_err(|_error| "the SoundFont resource does not parse")?;
-    note(format_args!(
-        "midi-synth: SoundFont of {} bytes, {} presets, {} instruments, {} samples",
-        bytes.len(),
-        bank.font().preset_count(),
-        bank.font().instrument_count(),
-        bank.font().sample_count()
-    ));
+    line(
+        Level::Info,
+        format_args!(
+            "midi-synth: SoundFont of {} bytes, {} presets, {} instruments, {} samples",
+            bytes.len(),
+            bank.font().preset_count(),
+            bank.font().instrument_count(),
+            bank.font().sample_count()
+        ),
+    );
     // The fp-mode component (AUDIO-20) starts on the f64 engine;
     // a client can switch with an engine packet.
     #[cfg(feature = "fp-mode")]
     {
-        note(format_args!(
-            "midi-synth: f64 engine (fp-mode), integer on request"
-        ));
+        line(
+            Level::Info,
+            format_args!("midi-synth: f64 engine (fp-mode), integer on request"),
+        );
         Ok(Session::with_engine(
             bank,
             vesper_synth::Engine::Float,
@@ -215,20 +220,20 @@ fn service_channel(badge: u64) -> Result<u32, Exception> {
             while let Ok(Some(mut packet)) = submitted.get() {
                 match session.handle(&mut packet, data, &mut pages) {
                     Handled::Song(Some(bytes)) => {
-                        note(format_args!("midi-synth: a song of {bytes} bytes plays"));
+                        line(Level::Info, format_args!("midi-synth: a song of {bytes} bytes plays"));
                     }
-                    Handled::BadSong => note(format_args!("midi-synth: a song does not parse")),
+                    Handled::BadSong => line(Level::Info, format_args!("midi-synth: a song does not parse")),
                     Handled::Refused => {
-                        note(format_args!("midi-synth: packet {:#x} refused", packet.value()));
+                        line(Level::Info, format_args!("midi-synth: packet {:#x} refused", packet.value()));
                     }
                     Handled::Song(None) | Handled::Rendered(_) | Handled::Control => {}
                 }
                 if completed.put(&packet).is_err() {
-                    note(format_args!("midi-synth: the completion FIFO is full"));
+                    line(Level::Info, format_args!("midi-synth: the completion FIFO is full"));
                 }
                 handled += 1;
                 if let Some(start) = session.take_start_hash() {
-                    note(format_args!(
+                    line(Level::Info, format_args!(
                         "midi-synth: song of {} bytes (looping {}, volume {}): first 64 periods hash {:#018x}, {} audible",
                         start.song_bytes,
                         start.looping,
@@ -241,7 +246,10 @@ fn service_channel(badge: u64) -> Result<u32, Exception> {
         })
         .ok_or(Exception::Busy)?;
     if completed.signal().is_err() {
-        note(format_args!("midi-synth: signalling completions failed"));
+        line(
+            Level::Info,
+            format_args!("midi-synth: signalling completions failed"),
+        );
     }
     Ok(handled)
 }
@@ -268,11 +276,14 @@ impl MidiSynthV1 for Synthesiser {
             .map_err(|_owner| Exception::Busy)?;
         SHARED.with(|session| session.open(rate));
         let millihertz = rate.millihertz();
-        note(format_args!(
-            "midi-synth: open at {numerator}/{denominator} ({}.{:03}) Hz",
-            millihertz / 1000,
-            millihertz % 1000
-        ));
+        line(
+            Level::Info,
+            format_args!(
+                "midi-synth: open at {numerator}/{denominator} ({}.{:03}) Hz",
+                millihertz / 1000,
+                millihertz % 1000
+            ),
+        );
         Ok(())
     }
 

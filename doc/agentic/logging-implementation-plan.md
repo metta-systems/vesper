@@ -1,11 +1,12 @@
 # Logging implementation plan
 
 Design: [logging-design.md](logging-design.md), with the decisions LOGGING-1 to
-LOGGING-14; open questions are in [logging-decisions.md](logging-decisions.md)
+LOGGING-15; open questions are in [logging-decisions.md](logging-decisions.md)
 (Q-LOGGING-1, the DebugConsole byte transport). This file holds only open work;
 mark an item `- [x]` only after its exit check has passed, and move it to
 [logging-completed.md](logging-completed.md). Done: P-LOGGING-1, P-LOGGING-2,
-P-LOGGING-4 and P-LOGGING-5, each with an open rest below.
+P-LOGGING-4, P-LOGGING-5 and P-LOGGING-7; P-LOGGING-1, P-LOGGING-4 and P-LOGGING-5
+have an open rest below.
 
 ## Dependencies
 
@@ -42,26 +43,6 @@ The rest of P-LOGGING-1.
 - [ ] Measure the PL011's transmit interrupt rate at 1.5 Mbaud while the log is busy
   (design doc, Interactions and limits); raise the FIFO interrupt level if it costs the
   playback Thread time.
-
-## P-LOGGING-7: every component a client, relays removed
-
-The rest of P-LOGGING-2. Depends on P-LOGGING-6's hardware exit only for
-confidence; no open decision.
-
-- [ ] Raise `MAX_AREAS` in `libs/device-driver` (and the init page layout checks) so the
-  log server can serve every component of wood-test (13 or more). With the USB
-  components wood-test's log server has 7 clients of the 8 (the wood-test kernel
-  checks the count against `MAX_AREAS`); the next client needs the raise.
-- [ ] Add the `log_v1` import to mailbox, fb, gpio, cprman, dma and `draw_demo`; add
-  the log server to compositor-test, window-events-test, audio-test, usb-core-test and
-  usb-hid-test (each recipe's serial-file check as in `test-wood`).
-- [ ] Remove `libserial-trace`'s backlog, `drain` and the `trace(octet&)` exports of
-  `input_v1`, `usb_v1` and `usb_hcd_v1`, and the relays in `input_trace` and
-  `usb_core` (no backwards compatibility; the interfaces are prototypes and are edited
-  in place).
-- [ ] Check at image build time that exactly one component has `serial #true`.
-- Exit: each changed image's recipe passes with its UART file holding every client's
-  lines; `just _test-log-host`.
 
 ## P-LOGGING-3: production image and hardware
 
@@ -103,7 +84,7 @@ The rest of P-LOGGING-5 (LOGGING-12).
 | Command | What it checks |
 |---|---|
 | `just _test-log-host` | the log protocol library |
-| `just _test-wood` | the log server in QEMU, its clients' lines on the UART file, Wood's music |
+| `just _test-wood` | the log server in QEMU, its clients' lines on the console, Wood's music |
 | `just _test-log` | a probe's stack overflow and panic reach the UART as `FAULT:` and `PANICKED:` lines |
 | `just _build-wood-test-hw` | the board image builds |
 | `just _clippy-log` | the log crates' lint, allowing the known `libmeddle` breakage |

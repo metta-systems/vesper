@@ -3,15 +3,16 @@
 // `semi::println!` expands to `format_args_nl!` only under `qemu`.
 #![cfg_attr(qemu, feature(format_args_nl))]
 
-//! usb-hid-test: the DWC2 host controller component, the PL011 driver, the USB
-//! core, the USB HID component and the input-trace program, loaded by Kickstart.
+//! usb-hid-test: the DWC2 host controller component, the PL011 driver, the log
+//! server, the USB core, the USB HID component and the input-trace program,
+//! loaded by Kickstart.
 //!
 //! `usb-core` enumerates the hub on the root port and the keyboard behind it
 //! (on raspi3b QEMU attaches both, `just _test-usb-hid`). `usb-hid` claims the
 //! keyboard's boot interface from it, puts the keyboard in boot protocol and
 //! polls its interrupt endpoint through the controller. `input-trace` is a
 //! client of `usb-hid`'s `input_v1`: it asks for the device descriptor and the
-//! state, and traces every event on the PL011's serial channel.
+//! state, and logs every event through the log server.
 //!
 //! The boot Thread grants `input-trace` the report Notification key
 //! (`grant_report`). `input-trace` signals it once it has read the
@@ -71,11 +72,11 @@ pub fn run() -> ! {
         let name = loaded.driver.name();
         let imports = init.imports();
         if name == "usb" {
-            // The controller: registers, one import (the mailbox, to power
-            // its domain), and a client each for usb-core and usb-hid, each
-            // with a data area and a channel.
+            // The controller: registers, two imports (the mailbox, to power
+            // its domain, and `flush` of log_v1), and a client each for
+            // usb-core and usb-hid, each with a data area and a channel.
             assert!(!init.pages().is_empty());
-            assert_eq!(imports.len(), 1, "set_power_state of mailbox_v1");
+            assert_eq!(imports.len(), 2, "set_power_state of mailbox_v1, flush");
             assert_eq!(init.areas().len(), 2, "usb-core and usb-hid");
             assert!(init.areas().iter().all(|area| area.channel_event != 0));
         } else if name == "uart" {
@@ -83,32 +84,42 @@ pub fn run() -> ! {
             assert!(!init.pages().is_empty());
             assert!(imports.is_empty());
         } else if name == "mailbox" {
-            // The mailbox: its registers, and the controller as a client.
+            // The mailbox: its registers, `flush` of log_v1, and the
+            // controller as a client.
             assert!(!init.pages().is_empty());
-            assert!(imports.is_empty());
-        } else if name == "usb_core" {
-            // usb-core: the functions of `usb_hcd_v1` it uses, and usb_v1
-            // served to usb-hid and to input-trace (its trace).
-            assert!(init.pages().is_empty());
-            assert_eq!(imports.len(), 7, "the seven functions of usb_hcd_v1");
+            assert_eq!(imports.len(), 1, "flush of log_v1");
+        } else if name == "log_server" {
+            // The log server: the serial channel, and every component that
+            // logs as its client.
+            assert_ne!(init.serial.transmit_submitted, 0, "a serial channel");
             assert_eq!(
                 init.areas().len(),
-                2,
-                "usb-hid and input-trace are its clients"
+                5,
+                "usb, mailbox, usb-core, usb-hid and input-trace"
             );
+        } else if name == "usb_core" {
+            // usb-core: the functions of `usb_hcd_v1` it uses, `flush` of
+            // log_v1, and usb_v1 served to usb-hid.
+            assert!(init.pages().is_empty());
+            assert_eq!(imports.len(), 7, "the six functions of usb_hcd_v1, flush");
+            assert_eq!(init.areas().len(), 1, "usb-hid is its client");
         } else if name == "usb_hid" {
             // usb-hid: usb_v1 from the core, one function of usb_hcd_v1,
-            // and input-trace as its client.
+            // `flush` of log_v1, and input-trace as its client.
             assert!(init.pages().is_empty());
-            assert_eq!(imports.len(), 4, "three of usb_v1 and one of usb_hcd_v1");
+            assert_eq!(
+                imports.len(),
+                5,
+                "three of usb_v1, one of usb_hcd_v1, flush"
+            );
             assert_eq!(init.areas().len(), 1, "input-trace is its client");
             assert_ne!(init.areas()[0].channel_base, 0);
             assert_ne!(init.areas()[0].channel_event, 0);
         } else if name == "input_trace" {
-            // input-trace: three functions of input_v1, usb_v1's trace and
-            // the serial channel; the report key goes in its table only.
-            assert_ne!(init.serial.transmit_submitted, 0, "a serial channel");
-            assert_eq!(imports.len(), 4, "descriptor, snapshot and two traces");
+            // input-trace: two functions of input_v1, `flush` of log_v1 and
+            // no serial channel; the report key goes in its table only.
+            assert_eq!(init.serial.transmit_submitted, 0, "no serial channel");
+            assert_eq!(imports.len(), 3, "descriptor, snapshot and flush");
             assert_ne!(imports[0].channel_event, 0);
             loaded.grant_report(report_id, 1);
         }

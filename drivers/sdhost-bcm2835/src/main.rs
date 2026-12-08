@@ -1,8 +1,6 @@
 // Host builds only check the interface implementation; the component itself
 // runs on Vesper.
 #![cfg_attr(target_os = "vesper", no_std, no_main)]
-// `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(all(target_os = "vesper", qemu), feature(format_args_nl))]
 
 //! EL0 driver component for the BCM2835 SDHOST controller, the Raspberry Pi's
 //! SD card slot, serving `block_v1` (see `interfaces/block_v1.if`).
@@ -66,13 +64,13 @@ mod component {
             driver_init, map_device_pages,
         },
         libio_channel::{DataArea, IoRec, NoEvent, Packet},
+        liblog_client::{Level, line, log_println},
         libmeddle_runtime::PAGE_BYTES,
         libobject::{
             EventCountKey, KeyTableKey, ObjectType, RawKey, Rights, UntypedKey,
             export::init_return_key, thread::ThreadReturnKey,
         },
         libsd_card::{Bus, Card, CardError, READ_SINGLE_BLOCK, WRITE_BLOCK},
-        libuser::semihosting as semi,
         mailbox_client::mailbox_v1::{Bindings, Client, Clock},
         sdhost_bcm2835::{RegisterBlock, Sdhost},
     };
@@ -144,7 +142,10 @@ mod component {
     fn core_hz(init: &DriverInit) -> u32 {
         let mailbox = Client::new(Bindings::from_imports(init.imports()));
         mailbox.get_clock_rate(Clock::Core).unwrap_or_else(|_| {
-            semi::println!("sdhost: no core clock rate from the firmware, assuming 250 MHz");
+            line(
+                Level::Warn,
+                format_args!("sdhost: no core clock rate from the firmware, assuming 250 MHz"),
+            );
             DEFAULT_CORE_HZ
         })
     }
@@ -164,9 +165,12 @@ mod component {
                 && gpio_v1::PinFunction::from_select_code(setting.function)
                     .is_some_and(|function| gpio.set_function(setting.pin, function).is_ok());
             if !routed {
-                semi::println!(
-                    "sdhost: routing GPIO {} failed, the card may be unreachable",
-                    setting.pin
+                line(
+                    Level::Warn,
+                    format_args!(
+                        "sdhost: routing GPIO {} failed, the card may be unreachable",
+                        setting.pin
+                    ),
                 );
             }
         }
@@ -309,7 +313,7 @@ mod component {
         match &card {
             Ok(card) => {
                 BLOCKS.store(card.blocks, Ordering::Release);
-                semi::println!(
+                log_println!(
                     "sdhost: {:#x} up, core clock {} Hz: card {:#06x}, {} blocks, {} capacity",
                     registers_paddr,
                     core_hz,
@@ -324,11 +328,14 @@ mod component {
             }
             Err(CardError::NoCard) => {
                 FAILURE.store(NO_CARD, Ordering::Release);
-                semi::println!("sdhost: {:#x} up, no card", registers_paddr);
+                log_println!("sdhost: {:#x} up, no card", registers_paddr);
             }
             Err(CardError::Failed { step, .. }) => {
                 FAILURE.store(*step as u32, Ordering::Release);
-                semi::println!("sdhost: card bring-up failed: {:?}", card);
+                line(
+                    Level::Warn,
+                    format_args!("sdhost: card bring-up failed: {card:?}"),
+                );
             }
         }
 

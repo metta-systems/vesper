@@ -104,10 +104,13 @@ pub struct Field {
     pub name: Name,
 }
 
-/// The use of a type: a built-in or defined type name, possibly followed by
-/// `&` (a reference to a value in an xbuf data area).
+/// The use of a type: a built-in or defined type name, or a type of another
+/// interface by its qualified name (`log_v1.level`), possibly followed by `&`
+/// (a reference to a value in an xbuf data area).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TypeReference {
+    /// The interface that defines the type, when it is not this one
+    pub interface: Option<Name>,
     pub name: Name,
     pub reference: bool,
 }

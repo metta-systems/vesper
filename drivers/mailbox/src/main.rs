@@ -1,8 +1,6 @@
 // Host builds only check the interface implementation; the component itself
 // runs on Vesper.
 #![cfg_attr(target_os = "vesper", no_std, no_main)]
-// `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(all(target_os = "vesper", qemu), feature(format_args_nl))]
 
 //! The mailbox component: serves the `VideoCore` property mailbox
 //! (`brcm,bcm2835-mbox`) to other components through `mailbox_v1` (see
@@ -162,12 +160,12 @@ mod component {
             DEVICE_WINDOW_VA, INIT_VA, NO_BUS_ADDRESS, device_address, driver_compatible,
             driver_init, map_device_pages,
         },
+        liblog_client::log_println,
         libmmio::assert_register_offsets,
         libobject::{
             EventCountKey, FrameKey, IrqHandlerKey, KeyTableKey, NotificationKey, ObjectType,
             RawKey, Rights, UntypedKey, export::init_return_key, thread::ThreadReturnKey,
         },
-        libuser::semihosting as semi,
         mailbox::mailbox_v1::__runtime::DataArea,
         mailbox_impl::{BUFFER_BYTES, check_request},
     };
@@ -540,7 +538,7 @@ mod component {
         EventCountKey::from_key(RawKey::from_wire(init.event_count))
             .advance(1)
             .unwrap_or_else(|error| panic!("mailbox: ready advance failed: {:?}", error.code()));
-        semi::println!(
+        log_println!(
             "mailbox: registers at {:#x}, bounce page at bus address {bus:#x}, {} data areas",
             init.regions()[0].start,
             init.areas().len()

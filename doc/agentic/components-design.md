@@ -184,6 +184,10 @@ Provided by the [MEMORY-4](memory-design.md#memory-4-frame-memory-attributes): `
 
 2026-12-01. Paths in a list are relative and never contain `..`: each is looked for in the list's own directory, then in the include directories given to the image build, in order, as with `-I` of `meddler`. The build scripts give the repository root.
 
+#### COMPONENTS-41: a type of another interface, by its qualified name
+
+2026-12-09. An interface may use a type another interface defines by naming both: `set_level(log_v1.level level)`. The checker looks the other interface up in the include directories, as for `installs`. Both interfaces are generated into the same crate pair, as `compositor_v1` and `display_layout_v1` are, so the generated code names the type by its module (`super::log_v1::Level` in the interface crate, `<interface crate>::log_v1::Level` in the client crate) and both interfaces share one Rust type, with no new crate dependency. The other interface's type code goes into the using interface's fingerprint, as an installed interface's does, so a change to the type changes both type codes.
+
 ### The component loader
 
 Components are loaded by `libs/component-loader`, on invocations only, and Kickstart and the test kernels add `libs/kickstart-loader` over it: it links `kernel/nucleus` to carve the boot objects from the boot Untyped's watermark, grant Frames over the retained boot image, copy writable segments through the kernel's direct map, and look up kernel identities (table address, `AddressSpaceId`, TTBR), none of which an EL0 loader can do. Both load a component from the image's archive (`libimage::archive`, [split decision 10](../split.md)): its page-aligned segments and the resources it maps, and the records of its description and image list settings, read in place. The sections below are the maintainer's decisions of 2026-12-07.

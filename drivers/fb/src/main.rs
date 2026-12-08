@@ -112,12 +112,12 @@ mod component {
             DriverInit, INIT_VA, MAX_VIDEO_BLOCKS, NO_BUS_ADDRESS, Turnstile, driver_compatible,
             driver_init, skip_chunks,
         },
+        liblog_client::log_println,
         libmeddle_runtime::IoRec,
         libobject::{
             EventCountKey, FrameAttribute, KeyTableKey, NotificationKey, ObjectType, RawKey,
             Rights, UntypedKey, export::init_return_key, thread::ThreadReturnKey,
         },
-        libserial_trace::{Trace, trace},
         mailbox_client::mailbox_v1::{Bindings, Client, Error, Exception as MailboxException},
     };
 
@@ -234,7 +234,7 @@ mod component {
     pub fn configure(width: u32, height: u32, depth: u32) -> Result<u32, Exception> {
         let init = init();
         let _turn = TURNSTILE.enter(init);
-        configure_holding_turn(&mut Trace::new(init), init, width, height, depth)
+        configure_holding_turn(init, width, height, depth)
     }
 
     /// [`configure`] for a caller holding a turn, or for `main` before the
@@ -242,7 +242,6 @@ mod component {
     /// traced before it is sent, so a request the firmware never answers shows
     /// as the last line.
     fn configure_holding_turn(
-        trace: &mut Trace,
         init: &DriverInit,
         width: u32,
         height: u32,
@@ -250,12 +249,11 @@ mod component {
     ) -> Result<u32, Exception> {
         let mailbox = Client::new(Bindings::from_imports(init.imports()));
 
-        trace!(trace, "fb:   allocating {width}x{height}x{depth}");
+        log_println!("fb:   allocating {width}x{height}x{depth}");
         let answer: [u32; CONFIGURE_WORDS] =
             exchange(&mailbox, &configure_request(width, height, depth))?;
         let allocation = read_allocation(&answer).map_err(firmware_error)?;
-        trace!(
-            trace,
+        log_println!(
             "fb:   allocated {:#x} bytes at bus {:#x}; reading the pixel order and pitch",
             allocation.bytes,
             allocation.bus_address
@@ -266,8 +264,7 @@ mod component {
         // 16-bit pixels whatever depth is asked for, and reports the depth
         // asked for.
         let pixel_bytes = pixel_bytes(width, attributes.pitch);
-        trace!(
-            trace,
+        log_println!(
             "fb:   pixel order {}, pitch {}, firmware depth {}, pixels {}",
             attributes.pixel_order,
             attributes.pitch,
@@ -282,8 +279,7 @@ mod component {
             return Err(firmware_error(attributes.pitch));
         };
         if attributes.depth != pixel_bytes * 8 {
-            trace!(
-                trace,
+            log_println!(
                 "fb:   the firmware reports depth {} for {}-bit pixels: the pitch is trusted",
                 attributes.depth,
                 pixel_bytes * 8
@@ -309,8 +305,7 @@ mod component {
             *slot = (block.base, block.end());
         }
         let video = init.video();
-        trace!(
-            trace,
+        log_println!(
             "fb:   physical {physical:#x} (bus offset {bus_offset:#x}); video memory {} blocks, {:#x}..{:#x}",
             video.len(),
             video.first().map_or(0, |block| block.base),
@@ -344,7 +339,7 @@ mod component {
         if changed {
             GENERATION.fetch_add(1, Ordering::AcqRel);
         }
-        trace!(trace, "fb:   configured");
+        log_println!("fb:   configured");
         Ok(attributes.pitch)
     }
 
@@ -569,7 +564,7 @@ mod component {
             if HANDED_END.load(Ordering::Acquire) != 0 {
                 return Err(DisplayException::AlreadyHandedOut);
             }
-            configure_holding_turn(&mut Trace::new(init), init, mode.width, mode.height, DEPTH)
+            configure_holding_turn(init, mode.width, mode.height, DEPTH)
                 .map_err(|_error| DisplayException::Failed)?;
             current_mode()
         }
@@ -624,34 +619,32 @@ mod component {
 
     /// The display's modes and image size from its EDID base block, or the
     /// one fallback mode of unknown size without a usable block.
-    fn read_modes(trace: &mut Trace, init: &DriverInit) -> (Modes, Option<(u32, u32)>) {
-        trace!(trace, "fb: reading the display's EDID");
+    fn read_modes(init: &DriverInit) -> (Modes, Option<(u32, u32)>) {
+        log_println!("fb: reading the display's EDID");
         let mailbox = Client::new(Bindings::from_imports(init.imports()));
         let answer: Result<[u32; EDID_WORDS], _> = exchange(&mailbox, &edid_request(0));
         let block = match answer.map(|answer| read_edid(&answer)) {
             Ok(Ok(block)) => block,
             Ok(Err(no_edid)) => {
-                trace!(trace, "fb: no EDID: {no_edid:?}");
+                log_println!("fb: no EDID: {no_edid:?}");
                 return (Modes::fallback(FALLBACK_MODE), None);
             }
             Err(error) => {
-                trace!(trace, "fb: no EDID: the mailbox failed: {error:?}");
+                log_println!("fb: no EDID: the mailbox failed: {error:?}");
                 return (Modes::fallback(FALLBACK_MODE), None);
             }
         };
         let edid = match Edid::new(&block) {
             Ok(edid) => edid,
             Err(invalid) => {
-                trace!(
-                    trace,
+                log_println!(
                     "fb: the EDID block is not valid ({invalid:?}); it starts {:02x?}",
                     &block[..8]
                 );
                 return (Modes::fallback(FALLBACK_MODE), None);
             }
         };
-        trace!(
-            trace,
+        log_println!(
             "fb: EDID {:?}; image size {:?} mm by its preferred timing, {:?} mm by its screen size bytes",
             edid.version(),
             edid.timing_size_mm(),
@@ -659,7 +652,7 @@ mod component {
         );
         let modes = edid.modes();
         if modes.as_slice().is_empty() {
-            trace!(trace, "fb: the EDID names no mode");
+            log_println!("fb: the EDID names no mode");
             return (Modes::fallback(FALLBACK_MODE), edid.image_size_mm());
         }
         (modes, edid.image_size_mm())
@@ -667,15 +660,12 @@ mod component {
 
     /// Configure the first of the display's modes the firmware takes, and
     /// return its index.
-    fn configure_first_mode(trace: &mut Trace, init: &DriverInit) -> Option<usize> {
+    fn configure_first_mode(init: &DriverInit) -> Option<usize> {
         modes().as_slice().iter().position(|mode| {
-            trace!(trace, "fb: configuring {}x{}", mode.width, mode.height);
-            let configured = configure_holding_turn(trace, init, mode.width, mode.height, DEPTH);
+            log_println!("fb: configuring {}x{}", mode.width, mode.height);
+            let configured = configure_holding_turn(init, mode.width, mode.height, DEPTH);
             if let Err(error) = configured {
-                trace!(
-                    trace,
-                    "fb: mode {}x{} refused: {error:?}", mode.width, mode.height
-                );
+                log_println!("fb: mode {}x{} refused: {error:?}", mode.width, mode.height);
             }
             configured.is_ok()
         })
@@ -686,7 +676,6 @@ mod component {
     fn main(init_va: u64) -> ! {
         // SAFETY: Kickstart passes the init page's address in x0.
         let init = unsafe { driver_init(init_va) };
-        let mut trace = Trace::new(init);
         let table = KeyTableKey::from_key(RawKey::from_wire(init.table));
         let turns = UntypedKey::from_key(RawKey::from_wire(init.memory))
             .retype(
@@ -702,7 +691,7 @@ mod component {
         NEXT_OWN_SLOT.store(init.first_free_slot + 1, Ordering::Release);
         TURNSTILE.open(turns);
 
-        let (display_modes, size_mm) = read_modes(&mut trace, init);
+        let (display_modes, size_mm) = read_modes(init);
         // SAFETY: no call has entered yet: they wait for the ready advance
         // below, and nothing writes the modes after.
         unsafe {
@@ -711,22 +700,21 @@ mod component {
         let (width_mm, height_mm) = size_mm.unwrap_or((0, 0));
         WIDTH_MM.store(width_mm, Ordering::Release);
         HEIGHT_MM.store(height_mm, Ordering::Release);
-        match configure_first_mode(&mut trace, init) {
-            Some(index) => trace!(
-                trace,
+        match configure_first_mode(init) {
+            Some(index) => log_println!(
                 "fb: {} modes, mode {index} configured: {}x{}, pitch {}, {width_mm}x{height_mm} mm",
                 modes().as_slice().len(),
                 WIDTH.load(Ordering::Acquire),
                 HEIGHT.load(Ordering::Acquire),
                 PITCH.load(Ordering::Acquire)
             ),
-            None => trace!(trace, "fb: no mode could be configured"),
+            None => log_println!("fb: no mode could be configured"),
         }
 
         EventCountKey::from_key(RawKey::from_wire(init.event_count))
             .advance(1)
             .unwrap_or_else(|error| panic!("fb: ready advance failed: {:?}", error.code()));
-        trace!(trace, "fb: ready");
+        log_println!("fb: ready");
         let park = NotificationKey::from_key(RawKey::from_wire(init.notification));
         loop {
             let _bits = park.await_bits(NotificationKey::WAIT_INFINITE);

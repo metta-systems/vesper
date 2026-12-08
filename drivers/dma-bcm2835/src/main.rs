@@ -1,7 +1,5 @@
 // The component runs on Vesper only; see the host stub below.
 #![cfg_attr(target_os = "vesper", no_std, no_main)]
-// `semi::println!` expands to `format_args_nl!` only under `qemu`.
-#![cfg_attr(all(target_os = "vesper", qemu), feature(format_args_nl))]
 
 //! The dma component: the one owner of the BCM2835 DMA controller, behind
 //! `dma_v1` (see `interfaces/dma_v1.if`; AUDIO-1 of
@@ -54,15 +52,18 @@ mod component {
             DEVICE_WINDOW_VA, DriverInit, INIT_VA, MAX_DEVICE_PAGES, NO_BUS_ADDRESS, Turn,
             Turnstile, device_address, driver_compatible, driver_init, map_device_pages,
         },
+        liblog_client::log_println,
         libobject::{
             EventCountKey, FrameAttribute, FrameKey, IrqHandlerKey, KeyTableKey, NotificationKey,
             ObjectType, RawKey, Rights, UntypedKey, export::init_return_key,
             thread::ThreadReturnKey,
         },
-        libuser::semihosting as semi,
     };
 
     libuser::entry!(main);
+
+    // The imports this component records in its ELF (`interfaces/imports.if`).
+    include!(concat!(env!("OUT_DIR"), "/imports.rs"));
 
     driver_compatible!("brcm,bcm2835-dma");
 
@@ -303,16 +304,22 @@ mod component {
                     }
                 }
                 self.states[channel] = Some(state);
-                semi::println!(
-                    "dma: channel {channel} interrupt: INT_STATUS {status:#06x}, END {}, INT {}, ERROR {}, {finished} blocks finished, {}",
-                    control_status.end(),
-                    control_status.interrupt(),
-                    control_status.error(),
-                    if still_running {
-                        "running"
-                    } else {
-                        "chain ended"
-                    }
+                // Only under QEMU, which runs no ring: on the board a ring
+                // interrupts every period and would flood the log.
+                #[cfg(qemu)]
+                liblog_client::line(
+                    liblog_client::Level::Debug,
+                    format_args!(
+                        "dma: channel {channel} interrupt: INT_STATUS {status:#06x}, END {}, INT {}, ERROR {}, {finished} blocks finished, {}",
+                        control_status.end(),
+                        control_status.interrupt(),
+                        control_status.error(),
+                        if still_running {
+                            "running"
+                        } else {
+                            "chain ended"
+                        }
+                    ),
                 );
                 if finished > 0
                     && let Some(area) = init().areas().get(state.client)
@@ -379,7 +386,7 @@ mod component {
                 errors: 0,
             });
             dma.enable_interrupt(interrupt_index(channel));
-            semi::println!(
+            log_println!(
                 "dma: channel {channel} claimed for DREQ {dreq} by client {client}{}",
                 if lite { ", Lite" } else { "" }
             );
@@ -547,10 +554,9 @@ mod component {
 
     /// Trace what the component was handed: the channels, the interrupts and
     /// the channels on each, and where the control blocks live.
-    #[cfg(qemu)]
     fn trace_setup(init: &DriverInit, channels: Channels, slots_bus: u32) {
         let interrupts = init.interrupts();
-        semi::println!(
+        log_println!(
             "dma: channels {:#06x} granted, {} interrupts{}, control blocks at bus {slots_bus:#010x}",
             channels.granted(),
             interrupts.len(),
@@ -561,7 +567,7 @@ mod component {
             }
         );
         for (index, interrupt) in interrupts.iter().enumerate() {
-            semi::println!(
+            log_println!(
                 "dma: interrupt {index}: line {} for channels {:#06x}",
                 interrupt.line,
                 dma_bcm2835::channels_of_interrupt(index)
@@ -581,7 +587,6 @@ mod component {
             device_address(init, init.regions()[0].start).expect("dma: registers mapped");
         let (slots, slots_bus) = slots_page(init, next_slot);
         let channels = Channels::new(u32::try_from(init.dma_channel_mask).unwrap_or(0));
-        #[cfg(qemu)]
         trace_setup(init, channels, slots_bus);
         let turns = UntypedKey::from_key(RawKey::from_wire(init.memory))
             .retype(

@@ -153,14 +153,14 @@ pub fn run() -> ! {
             assert_ne!(area.channel_event, 0, "audio_v1 has an io-channel");
         } else if name == "log_server" {
             // The log server: the serial channel, and the player, the
-            // synthesiser and the audio driver as its clients, each on an
-            // io-channel (of the eight it serves).
+            // synthesiser, the audio driver, the DMA controller, the clock
+            // manager and the mailbox as its clients, each on an io-channel.
             assert_ne!(init.serial.transmit_submitted, 0, "a serial channel");
             assert!(imports.is_empty());
             assert_eq!(
                 init.areas().len(),
-                3,
-                "the player, the synthesiser and the audio driver"
+                6,
+                "the player, the synthesiser, audio, dma, cprman and mailbox"
             );
             assert!(init.areas().iter().all(|area| area.channel_event != 0));
         }

@@ -2,4 +2,6 @@
 # SPDX-License-Identifier: BlueOak-1.0.0
 # Copyright (c) Berkus Decker <berkus+vesper@metta.systems>
 #
-# Functions of other components the mailbox component calls: none.
+# In an image with the log server, the component's start line goes to it on
+# the interface's io-channel; elsewhere the import stays unlinked.
+uses log_v1 via component log_server { flush }

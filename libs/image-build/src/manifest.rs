@@ -147,7 +147,36 @@ impl Manifest {
         }
         manifest.append(list, &document);
         manifest.check_unique_names(path);
+        manifest.check_one_serial_holder(path);
         manifest
+    }
+
+    /// Panic if more than one driver or program of the merged list at `path`
+    /// asks for the serial channel: Kickstart attaches only the first.
+    fn check_one_serial_holder(&self, path: &Path) {
+        let holders: Vec<&str> = self
+            .components
+            .iter()
+            .filter(|entry| {
+                entry
+                    .program
+                    .as_ref()
+                    .is_some_and(|settings| settings.serial)
+            })
+            .chain(
+                self.drivers
+                    .iter()
+                    .filter(|driver| driver.settings.serial)
+                    .map(|driver| &driver.component),
+            )
+            .map(|entry| entry.name.as_str())
+            .collect();
+        if let [first, second, ..] = holders[..] {
+            panic!(
+                "{}: `{first}` and `{second}` both say `serial #true`; one serial channel per image",
+                path.display()
+            );
+        }
     }
 
     /// Append what `document`, the `list`, declares itself.
@@ -652,6 +681,18 @@ mod tests {
     #[should_panic(expected = "`seriall` is not allowed here")]
     fn reading_a_list_checks_the_schema() {
         manifest("unknown", r#"program "a" { binary "a"; seriall #true }"#);
+    }
+
+    #[test]
+    #[should_panic(expected = "`a` and `b` both say `serial #true`")]
+    fn one_serial_holder_per_image() {
+        manifest(
+            "serial",
+            r#"
+            program "a" { binary "a"; serial #true }
+            driver "b" { binary "b"; serial #true }
+            "#,
+        );
     }
 
     #[test]

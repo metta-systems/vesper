@@ -21,6 +21,8 @@ host-tests = []
 
 [dependencies]
 libio-channel = { workspace = true }
+# `log_v1.level`, the type lines carry.
+log-interface = { workspace = true }
 
 [lib]
 name = "liblog_protocol"

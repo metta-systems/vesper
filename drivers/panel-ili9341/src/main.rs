@@ -56,12 +56,12 @@ mod component {
             DeviceTree, INDEX_BUFFER_BYTES, PropReader, gpio_specifier, linked_phandle,
             node_by_phandle, property,
         },
+        liblog_client::log_println,
         libmeddle_runtime::{DataArea, IoRec},
         libobject::{
             EventCountKey, KeyTableKey, NotificationKey, ObjectType, RawKey, Rights, UntypedKey,
             export::init_return_key, thread::ThreadReturnKey,
         },
-        libserial_trace::{Trace, trace},
         mipidsi::{
             Builder, Display, NoResetPin,
             interface::{SpiError, SpiInterface},
@@ -635,10 +635,8 @@ mod component {
     fn main(init_va: u64) -> ! {
         // SAFETY: Kickstart passes the init page's address in x0.
         let init = unsafe { driver_init(init_va) };
-        let mut trace = Trace::new(init);
         let node = read_node(init);
-        trace!(
-            trace,
+        log_println!(
             "panel: {}x{} ({}x{} mm) on chip select {} at up to {} Hz; D/C GPIO {}, reset {:?}, backlight {:?}",
             node.width,
             node.height,
@@ -675,17 +673,16 @@ mod component {
                 .reset_pin(Pin::output(reset))
                 .init(&mut Delay)
                 .map(Controller::WithReset)
-                .map_err(|error| trace!(trace, "panel: initialization FAILED: {error:?}")),
+                .map_err(|error| log_println!("panel: initialization FAILED: {error:?}")),
             None => builder
                 .init(&mut Delay)
                 .map(Controller::WithoutReset)
-                .map_err(|error| trace!(trace, "panel: initialization FAILED: {error:?}")),
+                .map_err(|error| log_println!("panel: initialization FAILED: {error:?}")),
         };
         // A panel that failed to initialize is not served: every call raises
         // `not_present`.
         let panel = initialized.ok().map(|mut controller| {
-            trace!(
-                trace,
+            log_println!(
                 "panel: initialized in {} ms, commands at {} Hz",
                 (libuser::clock::now_ns() - started) / 1_000_000,
                 LAST_HZ.load(Ordering::Relaxed)
@@ -693,10 +690,10 @@ mod component {
             // From here on pixel data goes at the node's rate; commands stay
             // at the rated one.
             WRITE_HZ.store(node.max_hz, Ordering::Relaxed);
-            clear(&mut trace, &mut controller, &node);
+            clear(&mut controller, &node);
             if let Some(mut backlight) = backlight {
                 let lit = backlight.set_high().is_ok();
-                trace!(trace, "panel: backlight on: {lit}");
+                log_println!("panel: backlight on: {lit}");
             }
             Panel {
                 controller,
@@ -732,9 +729,9 @@ mod component {
             .advance(1)
             .unwrap_or_else(|error| panic!("panel: ready advance failed: {:?}", error.code()));
         if serving {
-            trace!(trace, "panel: serving display_v1");
+            log_println!("panel: serving display_v1");
         } else {
-            trace!(trace, "panel: no panel: display_v1 calls raise not_present");
+            log_println!("panel: no panel: display_v1 calls raise not_present");
         }
         let park = NotificationKey::from_key(RawKey::from_wire(init.notification));
         loop {
@@ -744,7 +741,7 @@ mod component {
 
     /// Fill the screen with black, so nothing the controller held before
     /// shows when the backlight comes on, logging how long a full screen took.
-    fn clear(trace: &mut Trace, controller: &mut Controller, node: &Node) {
+    fn clear(controller: &mut Controller, node: &Node) {
         let started = libuser::clock::now_ns();
         let pixels = usize::from(node.width) * usize::from(node.height);
         match controller.set_pixels(
@@ -755,14 +752,13 @@ mod component {
             Ok(()) => {
                 let us = (libuser::clock::now_ns() - started) / 1000;
                 let bytes = u64::from(node.width) * u64::from(node.height) * 2;
-                trace!(
-                    trace,
+                log_println!(
                     "panel: cleared ({bytes} bytes) in {us} us, {} KiB/s, pixels at {} Hz",
                     bytes * 1_000_000 / us.max(1) / 1024,
                     LAST_HZ.load(Ordering::Relaxed)
                 );
             }
-            Err(error) => trace!(trace, "panel: clearing FAILED: {error:?}"),
+            Err(error) => log_println!("panel: clearing FAILED: {error:?}"),
         }
     }
 }

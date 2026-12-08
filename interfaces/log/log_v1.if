@@ -2,16 +2,16 @@
 # SPDX-License-Identifier: BlueOak-1.0.0
 # Copyright (c) Berkus Decker <berkus+vesper@metta.systems>
 #
-## Log lines to the serial output, served by the log server component, the one
-## holder of the PL011's serial channel (`doc/agentic/logging-design.md`).
+## Log lines, served by the log server component, which chooses where they go:
+## the PL011's serial channel on the board, the semihosting console under QEMU.
 ##
 ## The lines travel on the interface's io-channel in transmit mode: the client
 ## owns the channel's data pages as 256-byte buffers, writes one line into a
 ## free buffer (without its line end) and puts a packet of one record naming
 ## it. The packet's value word is the line's header: its level, its timestamp,
 ## whether it was cut and how many lines the client dropped before it (the
-## `liblog-protocol` crate encodes it). The server writes each line to the UART with
-## a timestamp and level prefix, in the order the client put them, and hands
+## `liblog-protocol` crate encodes it). The server writes each line out with a
+## timestamp and level prefix, in the order the client put them, and hands
 ## the packet back: a packet back is a buffer free to reuse. Nobody waits on
 ## the channel's `EventCount`: the client takes packets back when it next logs.
 ## A packet with a record outside the data pages comes back unwritten.
@@ -26,6 +26,12 @@ local interface log_v1
 
     ## Every function receives the badge of the key it was called through.
     badged;
+
+    ## A line's level, most severe first. The header carries it
+    ## (`liblog-protocol`), and `log_server_v1.set_level` filters by it.
+    enum level {
+        error, warn, info, debug, trace
+    }
 
     ## Tell the server lines were put: it looks at every client's channel
     ## soon after. Never waits; the server also looks on its own every few

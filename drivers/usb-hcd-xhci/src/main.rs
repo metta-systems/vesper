@@ -82,16 +82,6 @@
 //! transfer's `transfer_failed` status is the xHCI completion code.
 //! `SuperSpeed` ports are not served.
 
-/// `note!("text {value}")`: one trace line, on the semihosting console and on
-/// the log channel when the image has a log server, else in the backlog
-/// `usb_hcd_v1.trace` drains.
-#[cfg(target_os = "vesper")]
-macro_rules! note {
-    ($($argument:tt)*) => {
-        libserial_trace::note(format_args!($($argument)*))
-    };
-}
-
 #[cfg(target_os = "vesper")]
 mod component {
     use {
@@ -105,6 +95,7 @@ mod component {
             Turnstile, device_page_va, driver_init,
         },
         libio_channel::{Cursor, NoEvent, Packet},
+        liblog_client::log_println,
         libobject::{
             AddressSpaceKey, CapError, EventCountKey, FrameAttribute, FrameKey, KeySlot,
             KeyTableKey, NotificationKey, ObjectType, RawKey, Rights, StackPoolHandle, UntypedKey,
@@ -776,7 +767,7 @@ mod component {
             if missed > 0 {
                 let (count, traced) = counted(&MISSED_INTERRUPTS);
                 if traced {
-                    note!(
+                    log_println!(
                         "xhci: watchdog: {missed} events in the ring without an MSI ({count} times so far)"
                     );
                 }
@@ -859,7 +850,7 @@ mod component {
                     .is_some_and(|interrupt| interrupt.in_flight == Some(event.parameter))
             });
             let Some((handle, pipe)) = found else {
-                note!(
+                log_println!(
                     "xhci: transfer event for no pipe: slot {} endpoint {}, code {}",
                     event.slot(),
                     event.endpoint(),
@@ -887,7 +878,7 @@ mod component {
                 }
                 code::STALL => {
                     interrupt.halted = true;
-                    note!(
+                    log_println!(
                         "xhci: pipe {handle}: endpoint {} of device {} stalled; polls stop until clear_halt",
                         pipe.context_index,
                         pipe.device_address
@@ -896,7 +887,7 @@ mod component {
                 failure => {
                     let (count, traced) = counted(&POLL_FAILURES);
                     if traced {
-                        note!(
+                        log_println!(
                             "xhci: pipe {handle}: poll of endpoint {} of device {} failed with code {failure} ({count} so far)",
                             pipe.context_index,
                             pipe.device_address
@@ -929,13 +920,15 @@ mod component {
                 return;
             };
             if let Err(failure) = self.command(Trb::reset_endpoint(slot, pipe.context_index)) {
-                note!("xhci: pipe {handle}: Reset Endpoint failed with code {failure}");
+                log_println!("xhci: pipe {handle}: Reset Endpoint failed with code {failure}");
             }
             let (dequeue, cycle) = interrupt.ring.enqueue_pointer();
             if let Err(failure) =
                 self.command(Trb::set_dequeue(dequeue, cycle, slot, pipe.context_index))
             {
-                note!("xhci: pipe {handle}: Set TR Dequeue Pointer failed with code {failure}");
+                log_println!(
+                    "xhci: pipe {handle}: Set TR Dequeue Pointer failed with code {failure}"
+                );
             }
             if let Ok(open) = self.pipes.get_mut(handle)
                 && let Some(open) = open.interrupt.as_mut()
@@ -970,7 +963,7 @@ mod component {
         /// connected.
         fn power_ports(&mut self) {
             let Some(usb2) = self.usb2 else {
-                note!("xhci: no USB 2 root ports");
+                log_println!("xhci: no USB 2 root ports");
                 return;
             };
             let switched = self
@@ -1004,7 +997,7 @@ mod component {
                     break;
                 };
                 let status = self.registers.port(port_id).read_status_control();
-                note!(
+                log_println!(
                     "xhci: USB 2 port {index} (port ID {port_id}): {} (PORTSC {:#010x})",
                     if status.connected() {
                         "connected"
@@ -1015,12 +1008,12 @@ mod component {
                 );
             }
             if connected {
-                note!(
+                log_println!(
                     "xhci: a device connected {} ms after power-up",
                     (now_us() - started) / 1000
                 );
             } else {
-                note!("xhci: nothing connected within {CONNECT_MS} ms");
+                log_println!("xhci: nothing connected within {CONNECT_MS} ms");
             }
         }
 
@@ -1035,7 +1028,7 @@ mod component {
             let mut port = self.registers.port(port_id);
             let status = port.read_status_control();
             if !status.connected() {
-                note!(
+                log_println!(
                     "xhci: port {index} reset: no device connected (PORTSC {:#010x})",
                     status.raw_value()
                 );
@@ -1043,7 +1036,7 @@ mod component {
             }
             port.write_status_control(neutral(status).with_reset(true));
             if !wait_until(500, || port.read_status_control().reset_changed()) {
-                note!(
+                log_println!(
                     "xhci: port {index} reset did not finish within 500 ms (PORTSC {:#010x})",
                     port.read_status_control().raw_value()
                 );
@@ -1053,11 +1046,11 @@ mod component {
             port.write_status_control(neutral(after).with_reset_changed(true));
             let found = port_speed(after).filter(|_| after.enabled());
             match found {
-                Some(speed) => note!(
+                Some(speed) => log_println!(
                     "xhci: port {index} reset: enabled, {speed:?} speed (PORTSC {:#010x})",
                     after.raw_value()
                 ),
-                None => note!(
+                None => log_println!(
                     "xhci: port {index} reset: not enabled at a USB 2 speed (PORTSC {:#010x})",
                     after.raw_value()
                 ),
@@ -1168,7 +1161,7 @@ mod component {
             let slot = match self.command(Trb::enable_slot()) {
                 Ok(event) => event.slot(),
                 Err(failure) => {
-                    note!("xhci: Enable Slot failed with code {failure}");
+                    log_println!("xhci: Enable Slot failed with code {failure}");
                     return Err(Exception::Busy);
                 }
             };
@@ -1189,7 +1182,7 @@ mod component {
                 Some((ENDPOINT0, endpoint0_context(max_packet0, ring.base()))),
             );
             if let Err(failure) = self.command(Trb::address_device(input, slot)) {
-                note!(
+                log_println!(
                     "xhci: Address Device of the {speed:?} speed device at root port ID {} route {:#x} failed with code {failure}",
                     position.root_port,
                     position.route
@@ -1202,7 +1195,7 @@ mod component {
             let pages = self.pages[index].as_ref().expect("the device's pages");
             pages.output.invalidate();
             let address = Slot3::new_with_raw_value(pages.output.read(12)).address();
-            note!(
+            log_println!(
                 "xhci: slot {slot}: {speed:?} speed device at root port ID {} route {:#x}{} took address {address}",
                 position.root_port,
                 position.route,
@@ -1228,7 +1221,7 @@ mod component {
         /// Disable `slot` and clear its context pointer; a failure is traced.
         fn disable_slot(&mut self, slot: u8) {
             if let Err(failure) = self.command(Trb::disable_slot(slot)) {
-                note!("xhci: Disable Slot {slot} failed with code {failure}");
+                log_println!("xhci: Disable Slot {slot} failed with code {failure}");
             }
             self.set_context_pointer(slot, 0);
         }
@@ -1239,7 +1232,7 @@ mod component {
             let device = self.devices[index].take().expect("the device");
             self.disable_slot(device.slot);
             self.pipes.close_device(address);
-            note!("xhci: slot {}: address {address} released", device.slot);
+            log_println!("xhci: slot {}: address {address} released", device.slot);
             Ok(())
         }
 
@@ -1260,12 +1253,12 @@ mod component {
                 None,
             );
             if let Err(failure) = self.command(Trb::configure_endpoint(input, slot)) {
-                note!(
+                log_println!(
                     "xhci: slot {slot}: Configure Endpoint for the hub failed with code {failure}"
                 );
                 return Err(Exception::NotPermitted);
             }
-            note!(
+            log_println!(
                 "xhci: slot {slot}: address {address} is a hub with {} ports, think time {} FS bits",
                 hub.ports,
                 hub.think_time
@@ -1296,7 +1289,7 @@ mod component {
                 Some((ENDPOINT0, endpoint0_context(max_packet, ring))),
             );
             if let Err(failure) = self.command(Trb::evaluate_context(input, slot)) {
-                note!(
+                log_println!(
                     "xhci: slot {slot}: Evaluate Context for {max_packet}-byte packets failed with code {failure}"
                 );
                 return Err(PipeException::Busy);
@@ -1363,7 +1356,7 @@ mod component {
                 )),
             );
             if let Err(failure) = self.command(Trb::configure_endpoint(input, slot)) {
-                note!(
+                log_println!(
                     "xhci: pipe {handle}: Configure Endpoint for endpoint {} of device {} failed with code {failure}",
                     pipe.context_index,
                     pipe.device_address
@@ -1384,7 +1377,7 @@ mod component {
                     halted: false,
                 });
             }
-            note!(
+            log_println!(
                 "xhci: pipe {handle}: polling endpoint {} of device {} ({speed:?} speed) every {interval_ms} ms, {max_packet} bytes",
                 pipe.context_index,
                 pipe.device_address
@@ -1423,7 +1416,9 @@ mod component {
                 None,
             );
             if let Err(failure) = self.command(Trb::configure_endpoint(input, slot)) {
-                note!("xhci: pipe {handle}: dropping its endpoint failed with code {failure}");
+                log_println!(
+                    "xhci: pipe {handle}: dropping its endpoint failed with code {failure}"
+                );
             }
         }
 
@@ -1525,7 +1520,7 @@ mod component {
                     if failure == code::STALL {
                         Err(PipeException::Stalled)
                     } else {
-                        note!(
+                        log_println!(
                             "xhci: slot {slot}: control {packet:02x?} failed with code {failure}"
                         );
                         Err(PipeException::TransferFailed {
@@ -1534,7 +1529,7 @@ mod component {
                     }
                 }
                 None => {
-                    note!(
+                    log_println!(
                         "xhci: slot {slot}: control {packet:02x?} did not complete within {TRANSFER_MS} ms"
                     );
                     self.recover_endpoint0(index, false);
@@ -1560,10 +1555,10 @@ mod component {
                 Trb::stop_endpoint(slot, ENDPOINT0)
             };
             if let Err(failure) = self.command(stop) {
-                note!("xhci: slot {slot}: endpoint 0 did not stop or reset: code {failure}");
+                log_println!("xhci: slot {slot}: endpoint 0 did not stop or reset: code {failure}");
             }
             if let Err(failure) = self.command(Trb::set_dequeue(dequeue, cycle, slot, ENDPOINT0)) {
-                note!(
+                log_println!(
                     "xhci: slot {slot}: endpoint 0's dequeue pointer did not move: code {failure}"
                 );
             }
@@ -1587,6 +1582,7 @@ mod component {
                 fmt,
                 sync::atomic::{AtomicU32, AtomicU64, Ordering},
             },
+            liblog_client::log_println,
             usb_hcd_xhci::trb::{Trb, kind},
         };
 
@@ -1696,7 +1692,7 @@ mod component {
                 return;
             }
             LAST_SUMMARY_US.store(now, Ordering::Relaxed);
-            note!(
+            log_println!(
                 "xhci: debug: {} MSI wakes ({} events), {} transfer events in command waits, {} watchdog runs, {} reports ({} all zeros); IMAN {:#x}, ERDP low {:#x}",
                 MSI_WAKES.swap(0, Ordering::Relaxed),
                 MSI_EVENTS.swap(0, Ordering::Relaxed),
@@ -1711,12 +1707,12 @@ mod component {
                 let key = stored.swap(0, Ordering::Relaxed);
                 let count = count.swap(0, Ordering::Relaxed);
                 if key != 0 {
-                    note!("xhci: debug:   {}: {count}", Class(key));
+                    log_println!("xhci: debug:   {}: {count}", Class(key));
                 }
             }
             let unclassed = UNCLASSED.swap(0, Ordering::Relaxed);
             if unclassed != 0 {
-                note!("xhci: debug:   other events: {unclassed}");
+                log_println!("xhci: debug:   other events: {unclassed}");
             }
         }
     }
@@ -1768,7 +1764,7 @@ mod component {
         if let Err(error) =
             NotificationKey::from_key(RawKey::from_wire(init().notification)).signal(WAKE_BIT)
         {
-            note!("xhci: waking the service Thread failed: {:?}", error.code());
+            log_println!("xhci: waking the service Thread failed: {:?}", error.code());
         }
     }
 
@@ -1924,11 +1920,11 @@ mod component {
             return Err(BringUp::FirmwareLoad);
         }
         mailbox.property(reference).map_err(|error| {
-            note!("xhci: firmware notify for {address:#x} failed: {error:?}");
+            log_println!("xhci: firmware notify for {address:#x} failed: {error:?}");
             BringUp::FirmwareLoad
         })?;
         delay_ms(1);
-        note!("xhci: firmware told the controller at {address:#x} was reset");
+        log_println!("xhci: firmware told the controller at {address:#x} was reset");
         Ok(())
     }
 
@@ -1947,7 +1943,7 @@ mod component {
             .and_then(|area| area.reference(0, claimed::BYTES))
             .ok_or(BringUp::Claim)?;
         let installed = pci.claim(frames, found, 0).map_err(|error| {
-            note!("xhci: claim failed: {error:?}");
+            log_println!("xhci: claim failed: {error:?}");
             BringUp::Claim
         })?;
         let area = pci.data_area().ok_or(BringUp::Claim)?;
@@ -1965,18 +1961,18 @@ mod component {
                 return Err(BringUp::Claim);
             }
             let [number, bus, cpu, size] = bar;
-            note!("xhci: BAR{number} {bus:#x}+{size:#x}, CPU {cpu:#x}");
+            log_println!("xhci: BAR{number} {bus:#x}+{size:#x}, CPU {cpu:#x}");
             if number == 0 {
                 bar0 = Some((cpu, size));
             }
         }
         let (bar0, bar0_size) = bar0.ok_or_else(|| {
-            note!("xhci: the function has no BAR0");
+            log_println!("xhci: the function has no BAR0");
             BringUp::Claim
         })?;
         let vendor = u16::try_from(identity & 0xffff).unwrap_or(0);
         let device = u16::try_from(identity >> 16 & 0xffff).unwrap_or(0);
-        note!(
+        log_println!(
             "xhci: claimed {vendor:04x}:{device:04x} class {class:#08x}, {installed} Frames, MSI bits {msi_bits:#x}"
         );
         Ok(Claimed {
@@ -2007,12 +2003,12 @@ mod component {
                         Rights(Rights::READ | Rights::WRITE | Rights::GRANT),
                     )
                     .map_err(|error| {
-                        note!("xhci: BAR Frame copy failed: {:?}", error.code());
+                        log_println!("xhci: BAR Frame copy failed: {:?}", error.code());
                         BringUp::Claim
                     })?,
             );
             let (paddr, size) = frame.get_extent().map_err(|error| {
-                note!("xhci: BAR Frame GetExtent failed: {:?}", error.code());
+                log_println!("xhci: BAR Frame GetExtent failed: {:?}", error.code());
                 BringUp::Claim
             })?;
             let Some(offset) = paddr
@@ -2023,7 +2019,7 @@ mod component {
             };
             let page = usize::try_from(offset / PAGE).map_err(|_overflow| BringUp::Claim)?;
             if page + usize::try_from(size / PAGE).unwrap_or(usize::MAX) > MAX_DEVICE_PAGES {
-                note!("xhci: BAR0 is larger than the device window");
+                log_println!("xhci: BAR0 is larger than the device window");
                 return Err(BringUp::Claim);
             }
             frame
@@ -2034,7 +2030,7 @@ mod component {
                     FrameAttribute::DeviceStrict,
                 )
                 .map_err(|error| {
-                    note!("xhci: BAR Frame Map failed: {:?}", error.code());
+                    log_println!("xhci: BAR Frame Map failed: {:?}", error.code());
                     BringUp::Claim
                 })?;
         }
@@ -2051,7 +2047,7 @@ mod component {
         let structural2 = capabilities.read_structural2();
         let capability1 = capabilities.read_capability1();
         let mut operational = registers.operational();
-        note!(
+        log_println!(
             "xhci: version {:x}.{:02x}, {} slots, {} ports, {} interrupters, {} scratchpads, {}-bit addresses, {}-byte contexts",
             version.version() >> 8,
             version.version() & 0xff,
@@ -2089,7 +2085,7 @@ mod component {
         }
         let scratchpad_count = structural2.scratchpad_buffers();
         if scratchpad_count > MAX_SCRATCHPADS {
-            note!(
+            log_println!(
                 "xhci: {scratchpad_count} scratchpad buffers asked for, {MAX_SCRATCHPADS} at most"
             );
             return Err(BringUp::Scratchpads);
@@ -2101,7 +2097,7 @@ mod component {
             2,
         );
         if let Some(ports) = usb2 {
-            note!(
+            log_println!(
                 "xhci: USB 2 ports are port IDs {} to {}",
                 ports.first,
                 u32::from(ports.first) + u32::from(ports.count).saturating_sub(1)
@@ -2164,7 +2160,7 @@ mod component {
         // Whatever the firmware left there is replaced.
         let found = interrupter.read_moderation();
         interrupter.write_moderation(Moderation::ZERO.with_interval(MODERATION_INTERVAL));
-        note!(
+        log_println!(
             "xhci: interrupt moderation every {} x 250 ns (IMOD was {:#x})",
             MODERATION_INTERVAL,
             found.raw_value()
@@ -2179,7 +2175,7 @@ mod component {
         if !wait_until(100, || !operational.read_status().halted()) {
             return Err(BringUp::Run);
         }
-        note!("xhci: running, context array at bus {:#x}", context.bus);
+        log_println!("xhci: running, context array at bus {:#x}", context.bus);
         let events = EventRing {
             page: events,
             consumer,
@@ -2220,18 +2216,18 @@ mod component {
     /// Trace an event the service loop does not act on.
     fn trace_event(registers: &Registers, trb: Trb) {
         match trb.kind() {
-            kind::PORT_STATUS_CHANGE => note!(
+            kind::PORT_STATUS_CHANGE => log_println!(
                 "xhci: port ID {} changed (PORTSC {:#010x})",
                 trb.port(),
                 registers.port(trb.port()).read_status_control().raw_value()
             ),
             kind::HOST_CONTROLLER => {
-                note!(
+                log_println!(
                     "xhci: host controller event, code {}",
                     trb.completion_code()
                 );
             }
-            other => note!(
+            other => log_println!(
                 "xhci: event type {other}, code {}, parameter {:#x}",
                 trb.completion_code(),
                 trb.parameter
@@ -2261,16 +2257,16 @@ mod component {
             })
         });
         match (done, completion) {
-            (true, Some(event)) if event.completion_code() == SUCCESS => note!(
+            (true, Some(event)) if event.completion_code() == SUCCESS => log_println!(
                 "xhci: No Op completed in {took} us, {}",
                 if on_msi { "on MSI" } else { "without MSI" }
             ),
-            (true, Some(event)) => note!(
+            (true, Some(event)) => log_println!(
                 "xhci: No Op completed with code {}, {}",
                 event.completion_code(),
                 if on_msi { "on MSI" } else { "without MSI" }
             ),
-            _ => note!(
+            _ => log_println!(
                 "xhci: No Op did not complete within {COMMAND_MS} ms ({}, USBSTS {:#010x}, CRCR {:#010x})",
                 if on_msi { "an MSI arrived" } else { "no MSI" },
                 controller.registers.operational().read_status().raw_value(),
@@ -2287,7 +2283,7 @@ mod component {
     fn bring_up(init: &DriverInit, notification: &NotificationKey) -> Result<Controller, BringUp> {
         let pci = Pci::new(PciBindings::from_imports(init.imports()));
         let routing = pci.address().map_err(|error| {
-            note!("xhci: no function behind the bridge: {error:?}");
+            log_println!("xhci: no function behind the bridge: {error:?}");
             BringUp::NoFunction
         })?;
         load_firmware(init, routing)?;
@@ -2311,7 +2307,7 @@ mod component {
         let bar0_size = usize::try_from(claimed.bar0_size).unwrap_or(usize::MAX);
         let mut controller = start(init, base, bar0_size)?;
         if claimed.msi_bits == 0 {
-            note!("xhci: the function has no MSI: events are not serviced");
+            log_println!("xhci: the function has no MSI: events are not serviced");
         }
         no_op(&mut controller, notification, claimed.msi_bits);
         controller.power_ports();
@@ -2415,31 +2411,6 @@ mod component {
                     multi_tt,
                 },
             )
-        }
-
-        fn trace(badge: u64, text: IoRec) -> Result<u32, Exception> {
-            let (_client, data) = caller(badge).ok_or(Exception::NotPermitted)?;
-            if !data.contains(&text) {
-                return Err(Exception::NotPermitted);
-            }
-            let capacity =
-                usize::try_from(text.len).map_err(|_overflow| Exception::NotPermitted)?;
-            // The turn makes this the backlog's one reader.
-            let _turn = TURNSTILE.enter(init());
-            let mut written = 0;
-            let mut chunk = [0; 256];
-            while written < capacity {
-                let count = libserial_trace::drain(&mut chunk[..(capacity - written).min(256)]);
-                if count == 0 {
-                    break;
-                }
-                let offset = text.base - data.base + written as u64;
-                if !data.write_bytes(offset, &chunk[..count]) {
-                    return Err(Exception::NotPermitted);
-                }
-                written += count;
-            }
-            Ok(u32::try_from(written).unwrap_or(u32::MAX))
         }
 
         fn open_pipe(
@@ -2641,7 +2612,7 @@ mod component {
         let (controller, failed) = match bring_up(init, &notification) {
             Ok(controller) => (Some(controller), None),
             Err(step) => {
-                note!(
+                log_println!(
                     "xhci: bring-up failed at {step:?} (step {}): every call raises controller_failed",
                     step as u32
                 );
@@ -2674,7 +2645,7 @@ mod component {
             .unwrap_or_else(|error| {
                 panic!("usb-hcd-xhci: ready advance failed: {:?}", error.code())
             });
-        note!(
+        log_println!(
             "xhci: serving usb_hcd_v1: {} data areas",
             init.areas().len()
         );

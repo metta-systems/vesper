@@ -83,8 +83,19 @@ port exists). Work on the physical split starts after the boundaries hold inside
    - It is a cfg (`--cfg qemu`) set for the whole QEMU variant, as `debug_kernel` is, and not a
      cargo feature.
    - Semihosting carries only debug output of QEMU builds. A component's operational output
-     goes through `log_v1`; what components print over semihosting today is to be reviewed
-     against this.
+     goes only through `log_v1`; the component never chooses where a line ends up, and no
+     library copies it to semihosting.
+   - The log server chooses: on hardware it writes to the PL011, under `qemu` to semihosting
+     (later also to log files). QEMU images still load the PL011 driver, from the same image
+     descriptions as hardware, but only the shell's interactive console and the PL011
+     tests use it; the tests exercise the port directly, not through `log_v1`.
+   - An image that wants component output bundles the log server; without it a component's
+     lines go nowhere.
+   - Under `qemu` the log server runs at a higher priority than the components, so their lines
+     reach semihosting before a test exits.
+   - What stays on semihosting: debug output of drivers below the log server (uart-pl011),
+     QEMU-only test checks inside components (the compositor's frame read-back, the shell's
+     lamp), panic and exit, the kernel's early console copy, and the test kernels' own output.
 12. **`debug_kernel` is a build variant of its own, as QEMU is.**
    - It is a cfg (`--cfg debug_kernel`) set for the whole debug build, and not a cargo feature.
    - It enables creating the `DebugConsole` capability and handing it to components, for
@@ -139,7 +150,7 @@ into the boot archive or stored on the volume.
 |---|---|---|
 | `vesper-build` | `alruna` (builds, fetches, checks and packs), build profiles, target specs, toolchain and `build-std` settings, lint settings, shared CI recipes, the component metadata format (a small `no_std` crate) | — |
 | `vesper-sdk` | object and syscall ABI, device-driver, userspace runtime and `user.ld`, Meddle (library, `meddler`, runtime), io-channel, print, heap, mmio, device tree, component-loader | build (the metadata format) |
-| `vesper-interfaces` | every shared `.if` with its generated client and server crates (block, usb, usb_hcd, pipe, display, fb, gpio, spi, clock, dma, audio, pci, power, mailbox, input, log, compositor, midi_synth), and the protocol crates that go with them (block-channel, serial-channel, input-event, USB protocol, log-client), and serial-trace, which sends through log-client and serial-channel for drivers of both driver repos | sdk |
+| `vesper-interfaces` | every shared `.if` with its generated client and server crates (block, usb, usb_hcd, pipe, display, fb, gpio, spi, clock, dma, audio, pci, power, mailbox, input, log, compositor, midi_synth), and the protocol crates that go with them (block-channel, serial-channel, input-event, USB protocol, log-client) | sdk |
 | `vesper-nucleus` | nucleus, kickstart, kernel-side libs, the `irqchip` and `cpu-start` ABIs, kickstart-loader and component wiring, kicktest, kernel tests | sdk |
 | `vesper-drivers` | generic drivers: `uart-pl011`, `sdhci`, USB core, HID, DWC2, xHCI, panels, `irqchip-gicv2`, `cpu-start-psci` | sdk, interfaces; nucleus for the privileged ABIs |
 | `vesper-bsp-bcm` | Raspberry Pi: mailbox, power, fb, cprman, dma, gpio, spi, audio-pwm, pcie-brcmstb, sdhost, `irqchip-bcm2836`, `cpu-start-spin-table`, device trees, firmware, board settings, chips and their baseline flags (CPU and features) | as `vesper-drivers` |
@@ -210,7 +221,7 @@ untrusted input.
 | Axis today | Plan |
 |---|---|
 | `target-cpu` per board set | stays: set by whoever starts the build, from the BSP's baseline; recorded in the ELF, checked at assembly ([Build configuration](#build-configuration)) |
-| `qemu` (semihosting output, `brcm,bcm2835-sdhci` matching) | stays a variant of the whole build (decision 11; done: `--cfg qemu`, no longer a cargo feature); operational output moves to `log_v1` |
+| `qemu` (semihosting output, `brcm,bcm2835-sdhci` matching) | stays a variant of the whole build (decision 11; done: `--cfg qemu`, no longer a cargo feature); operational output goes only through `log_v1`, which the log server writes to semihosting |
 | `debug_kernel` cfg and features | a variant of the whole build, `--cfg debug_kernel` only (decision 12); `DebugConsole` absent from production builds, components included |
 | `test_image` cfg | a variant of the whole build of every test kernel, `--cfg test_image` (decision 13); the report key absent from production builds |
 | soft or hard float | a property of the component, in its own metadata (done: `[package.metadata.vesper] hard-float`) |
@@ -332,8 +343,6 @@ platform "raspberry-pi" {
 1. **Upward dependencies:** none left. `libs/component-loader` loads on invocations only and
    goes to `vesper-sdk`; Kickstart's bootstrap layer over it, `libs/kickstart-loader`, links
    the nucleus and stays with it ([COMPONENTS-38 to COMPONENTS-40](agentic/components-design.md#the-component-loader)).
-   `libs/serial-trace` on `userspace/runtime` is not one: it goes to `vesper-interfaces` with
-   log-client and serial-channel, above the SDK.
 2. **Kickstart's Broadcom knowledge:** `WITHHELD` and `SHARES_KERNEL_PAGES` (`privileged.rs`), the
    sdhci list, `brcm_pins`, the DMA channel mask and the MSI offset (`drivers.rs`). They move into
    component metadata or the platform list.

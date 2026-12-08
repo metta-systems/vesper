@@ -14,7 +14,7 @@
 //! - [`report::FaultReport`], the `FAULT:` line a client's fault handler
 //!   logs.
 
-pub mod report;
+pub mod fault_report;
 
 use core::fmt;
 
@@ -57,39 +57,41 @@ pub unsafe fn channel_at<'page>(address: u64) -> &'page LogChannel {
     unsafe { &*core::ptr::with_exposed_provenance::<LogChannel>(address) }
 }
 
-/// A line's level, numbered as the `log` crate's (`Error` is 1).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub enum Level {
-    Error = 1,
-    Warn = 2,
-    Info = 3,
-    Debug = 4,
-    Trace = 5,
+/// A line's level, `log_v1.level`.
+pub use log_interface::log_v1::Level;
+
+/// The number the header carries for `level`, as the `log` crate numbers it
+/// (`Error` is 1; 0 is a line without a level).
+pub const fn level_number(level: Level) -> u64 {
+    match level {
+        Level::Error => 1,
+        Level::Warn => 2,
+        Level::Info => 3,
+        Level::Debug => 4,
+        Level::Trace => 5,
+    }
 }
 
-impl Level {
-    /// The level numbered `value`, if any.
-    pub const fn from_number(value: u64) -> Option<Self> {
-        match value {
-            1 => Some(Self::Error),
-            2 => Some(Self::Warn),
-            3 => Some(Self::Info),
-            4 => Some(Self::Debug),
-            5 => Some(Self::Trace),
-            _ => None,
-        }
+/// The level numbered `value` ([`level_number`]), if any.
+pub const fn level_from_number(value: u64) -> Option<Level> {
+    match value {
+        1 => Some(Level::Error),
+        2 => Some(Level::Warn),
+        3 => Some(Level::Info),
+        4 => Some(Level::Debug),
+        5 => Some(Level::Trace),
+        _ => None,
     }
+}
 
-    /// The letter the server writes for it.
-    pub const fn letter(self) -> u8 {
-        match self {
-            Self::Error => b'E',
-            Self::Warn => b'W',
-            Self::Info => b'I',
-            Self::Debug => b'D',
-            Self::Trace => b'T',
-        }
+/// The letter the server writes for `level`.
+pub const fn level_letter(level: Level) -> u8 {
+    match level {
+        Level::Error => b'E',
+        Level::Warn => b'W',
+        Level::Info => b'I',
+        Level::Debug => b'D',
+        Level::Trace => b'T',
     }
 }
 
@@ -125,7 +127,7 @@ impl Header {
     /// The value word.
     pub const fn encode(self) -> u64 {
         let level = match self.level {
-            Some(level) => level as u64,
+            Some(level) => level_number(level),
             None => 0,
         };
         let cut = if self.cut { CUT_BIT } else { 0 };
@@ -140,7 +142,7 @@ impl Header {
     /// The header in `value`; an unknown level reads as none.
     pub const fn decode(value: u64) -> Self {
         Self {
-            level: Level::from_number(value & LEVEL_MASK),
+            level: level_from_number(value & LEVEL_MASK),
             cut: value & CUT_BIT != 0,
             last: value & LAST_BIT != 0,
             dropped: ((value >> DROPPED_SHIFT) & 0xffff) as u16,
@@ -274,7 +276,9 @@ pub const OUTPUT_LINE_BYTES: usize = LINE_LEN + PREFIX_BYTES;
 pub fn format_line(header: Header, text: &[u8], out: &mut [u8]) -> usize {
     use fmt::Write;
     let mut writer = LineWriter::new(out);
-    let letter = header.level.map_or('-', |level| char::from(level.letter()));
+    let letter = header
+        .level
+        .map_or('-', |level| char::from(level_letter(level)));
     // Writing to a `LineWriter` cannot fail.
     let _prefix = write!(
         writer,

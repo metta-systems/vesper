@@ -1,7 +1,7 @@
 [package]
 name = "vesper-log-client"
 
-description = "Log lines to the log server over a log_v1 io-channel, never waiting: a log::Log implementation, a println-style macro and the call libserial-trace sends through."
+description = "Log lines to the log server over a log_v1 io-channel, never waiting: a log::Log implementation and a println-style macro."
 
 authors = { workspace = true }
 categories = { workspace = true }
