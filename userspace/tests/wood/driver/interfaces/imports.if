@@ -1,0 +1,9 @@
+#
+# SPDX-License-Identifier: BlueOak-1.0.0
+# Copyright (c) Berkus Decker <berkus+vesper@metta.systems>
+#
+# The driver finds the lava lamp's and Wood's windows by their titles and
+# activates Wood's: any window, through the compositor's window_activation_v1.
+uses window_activation_v1 via component compositor { window_by_title, activate }
+# Its lines go to the log server.
+uses log_v1 via component log_server { flush }

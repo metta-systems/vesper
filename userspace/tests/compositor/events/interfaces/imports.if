@@ -4,5 +4,7 @@
 #
 # The program makes two windows of the compositor, places them, and reads the
 # events the compositor routes to them on the interface's io-channel, feeding
-# them to the Alt-drag mover, which moves a window from its `position`.
-uses compositor_v1 via component compositor { pixel_order, create_window, move_window, position }
+# them to the Alt-drag mover, which moves a window from its `position`
+# (`window_placement_v1`).
+uses compositor_v1 via component compositor { pixel_order, create_window }
+uses window_placement_v1 via component compositor { move_window, position }

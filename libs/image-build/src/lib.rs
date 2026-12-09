@@ -36,7 +36,7 @@ const RESOURCE_BASE: u64 = 0x3c00_0000;
 /// Bytes reserved for an export's name in a `.exports` record; the record is
 /// the NUL-padded name followed by the little-endian `u64` entry address.
 /// `libobject::ppc_export!` emits this layout.
-pub const EXPORT_NAME_BYTES: usize = 32;
+pub const EXPORT_NAME_BYTES: usize = 64;
 const EXPORT_RECORD_BYTES: usize = EXPORT_NAME_BYTES + 8;
 
 /// One extracted section.

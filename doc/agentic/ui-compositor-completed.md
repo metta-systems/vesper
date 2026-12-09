@@ -30,3 +30,7 @@ the design and its decisions are in [ui-compositor-design.md](ui-compositor-desi
 ## P-UI-COMPOSITOR-5: real input
 
 - [x] The production image carries the USB stack, and the compositor takes the pointer and the keyboard from it.
+
+## UI-COMPOSITOR-13 and UI-COMPOSITOR-14: activation and placement interfaces
+
+- [x] `window_activation_v1` (`window_by_title`, `raise`, `focus`, `activate`) and `window_placement_v1` (`move_window`, `position`; `set_size` and `set_fullscreen` raise `not_implemented`) in `interfaces/compositor/`, exported by the compositor (`userspace/gui/compositor/src/windows.rs`); `move_window`, `position` and `raise` left `compositor_v1`; the shell, draw-demo, Wood and window-events move windows through `window_placement_v1`; the lamp's window is titled `lamp` and Wood's `wood`; wood-test's driver (`userspace/tests/wood/driver`) waits for both and activates Wood's. Checked: `raising_and_focusing_are_separate` (`just _test-compositor-host`), `_test-wood` (4 runs), `_test-window-events`, `_test-shell`, `_test-compositor`, `just test`, `just lint`.

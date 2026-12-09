@@ -80,6 +80,28 @@ were answered before the routing was built.
 
 2026-10-27. A new window gets the focus; a click still moves it.
 
+## UI-COMPOSITOR-13: window activation is an interface of its own
+
+2026-12-09. `window_activation_v1`, exported by the compositor, acts on any
+window, not only the caller's: `raise` puts a window on top and leaves the focus
+where it is, `focus` gives it the keyboard focus and leaves the stacking order
+as it is, `activate` does both. A caller finds a window with
+`window_by_title(title)` (the title its client set with
+`compositor_v1.set_title`); other ways to find one may come later. Function names
+are not cut to fit: export names may take up to 64 bytes. Any component whose image imports the
+interface may call it: images are arranged statically, so who can is decided when
+the image is put together. `compositor_v1.raise` moves here.
+
+## UI-COMPOSITOR-14: window placement is an interface of its own
+
+2026-12-09. `window_placement_v1`, exported by the compositor, places any window:
+`move_window`, `position`, `set_size` and `set_fullscreen`. `compositor_v1.move_window` and
+`compositor_v1.position` move here; a client that moves its own window (the
+Alt-drag) imports it. Decorations stay with the client (UI-COMPOSITOR-5), so the
+interface has no control for them. Size and fullscreen raise `not_implemented`
+until the compositor supports them. Both new interfaces and the changed
+`compositor_v1` are edited in place, as prototypes.
+
 ## Prior art
 
 - **ToaruOS Yutani** (`apps/yutani.c` and `base/usr/include/toaru/yutani-server.h`
@@ -124,9 +146,10 @@ flowchart LR
   `local` interface `compositor_v1.if`. The framebuffer mapping code currently in
   `display.rs` (`map_framebuffer`) moves into a shared library that the compositor
   uses. Interfaces are prototypes and are edited in place.
-- **Client to server: synchronous PPC.** Operations such as `connect`,
-  `create_window`, `commit`, `move`, `resize`, `raise` and `destroy` are
-  `compositor_v1` functions. The client Thread migrates into the compositor, so a
+- **Client to server: synchronous PPC.** Operations such as `create_window`,
+  `commit` and `destroy` are `compositor_v1` functions; raising, focusing and
+  placing any window are `window_activation_v1` and `window_placement_v1`
+  (UI-COMPOSITOR-13, UI-COMPOSITOR-14). The client Thread migrates into the compositor, so a
   commit needs no queue of its own. Compositor state is protected by one lock,
   because more than one compositor Thread may run.
 - **Server to client: io-channel in receive mode.** `compositor_v1` declares

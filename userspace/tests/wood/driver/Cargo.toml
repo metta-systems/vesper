@@ -1,0 +1,37 @@
+[package]
+name = "wood-test-driver"
+
+description = "wood-test program: waits for the lava lamp's and Wood's windows, then activates Wood's, so the keys the test presses reach Wood."
+
+authors = { workspace = true }
+categories = { workspace = true }
+documentation = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+publish = { workspace = true }
+readme = { workspace = true }
+repository = { workspace = true }
+version = { workspace = true }
+
+[features]
+default = []
+
+[dependencies]
+# Finds and activates the windows (`window_activation_v1`).
+compositor-client = { workspace = true }
+libdevice-driver = { workspace = true }
+# The driver's lines go to the log server.
+liblog-client = { workspace = true }
+libobject = { workspace = true }
+libuser = { workspace = true }
+
+[[bin]]
+name = "wood-test-driver"
+test = false
+
+[build-dependencies]
+# Records the imports in the ELF (build.rs).
+libmeddle = { workspace = true }
+
+[lints]
+workspace = true

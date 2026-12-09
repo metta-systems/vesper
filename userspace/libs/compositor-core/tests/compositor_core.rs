@@ -977,6 +977,37 @@ mod client_events {
         assert_eq!(kinds(&sent, 1)[0], (Kind::Focus, 0, 1));
     }
 
+    /// `window_activation_v1`'s `raise` and `focus` each change one thing
+    /// (UI-COMPOSITOR-13): raising leaves the focus, focusing leaves the
+    /// order; `activate` does both.
+    #[test]
+    fn raising_and_focusing_are_separate() {
+        let mut router = router();
+        let order = |router: &Router| -> Vec<u32> {
+            router
+                .windows()
+                .bottom_up()
+                .map(|window| window.id)
+                .collect()
+        };
+        let mut out = Output::new();
+        router.focus_window(2, 7, &mut out);
+        assert_eq!(order(&router), [1, 2]);
+        // Focusing the lower window keeps it below.
+        router.focus_window(1, 8, &mut out);
+        assert_eq!(router.focus(), Some(1));
+        assert_eq!(order(&router), [1, 2]);
+        // Raising the other one keeps the focus where it is.
+        out.clear();
+        assert!(router.windows_mut().raise(2));
+        assert_eq!(router.focus(), Some(1));
+        assert_eq!(order(&router), [1, 2]);
+        assert!(router.windows_mut().raise(1));
+        assert_eq!(order(&router), [2, 1]);
+        assert_eq!(router.focus(), Some(1));
+        assert!(out.items().is_empty(), "raising sends nothing");
+    }
+
     #[test]
     fn a_snapshot_rebuilds_focus_keys_and_pointer_for_one_client() {
         let mut router = router();

@@ -196,6 +196,7 @@ members = [
   "userspace/tests/audio/tone",
   "userspace/tests/audio/midi-player",
   "userspace/tests/log/probe",
+  "userspace/tests/wood/driver",
   "userspace/tests/input/trace",
   "userspace/tests/compositor/events",
   "userspace/gui/compositor",

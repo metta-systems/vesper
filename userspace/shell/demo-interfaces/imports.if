@@ -3,7 +3,8 @@
 # Copyright (c) Berkus Decker <berkus+vesper@metta.systems>
 #
 # `draw-demo`: the functions of the compositor the shell's `draw` calls. The
-# lava lamp follows the window's focus on the interface's io-channel, and asks
-# `snapshot` for it when it starts and after records were dropped. An Alt-drag
-# moves the window: `position` says where it starts, `move_window` moves it.
-uses compositor_v1 via component compositor { pixel_order, create_window, commit, move_window, position, raise, destroy, snapshot }
+# window's events arrive on the interface's io-channel, and an Alt-drag moves
+# the window: `window_placement_v1.position` says where it starts,
+# `move_window` moves it.
+uses compositor_v1 via component compositor { pixel_order, create_window, commit, set_title, destroy }
+uses window_placement_v1 via component compositor { move_window, position }

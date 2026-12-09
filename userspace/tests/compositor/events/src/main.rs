@@ -24,7 +24,10 @@
 //! arrived, and 1 on a wrong record or after `TIMEOUT_NS`.
 
 use {
-    compositor_client::compositor_v1::{Bindings, Client},
+    compositor_client::{
+        compositor_v1::{Bindings, Client},
+        window_placement_v1::{Bindings as PlacementBindings, Client as PlacementClient},
+    },
     libcompositor_core::{
         drag::{Fed, Mover},
         events::{EventChannel, Receiver, data_area},
@@ -131,6 +134,7 @@ fn main(init_va: u64) -> ! {
     // SAFETY: Kickstart passes the init page's address in x0.
     let init = unsafe { driver_init(init_va) };
     let compositor = Client::new(Bindings::from_imports(init.imports()));
+    let placement = PlacementClient::new(PlacementBindings::from_imports(init.imports()));
     // The component's own EventCount, which nothing advances: a timer.
     let timer = EventCountKey::from_key(RawKey::from_wire(init.event_count));
     let started_ns = libuser::clock::now_ns();
@@ -172,14 +176,14 @@ fn main(init_va: u64) -> ! {
         let id = compositor
             .create_window(&table, width, height, first_slot)
             .unwrap_or_else(|error| fail(format_args!("create_window: {error:?}")));
-        if let Err(error) = compositor.move_window(id, x, y) {
+        if let Err(error) = placement.move_window(id, x, y) {
             fail(format_args!("move_window: {error:?}"));
         }
         id
     };
     let a = window(0, A_SIZE, A_PLACE);
     let b = window(1, B_SIZE, B_PLACE);
-    let mover = |id: u32, place: (i32, i32)| match compositor.position(id) {
+    let mover = |id: u32, place: (i32, i32)| match placement.position(id) {
         Ok(position) if position == place => Mover::new(position),
         other => fail(format_args!(
             "position of window {id}: {other:?}, placed at {place:?}"

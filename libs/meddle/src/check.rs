@@ -42,7 +42,7 @@ pub const MAX_CHANNEL_PAGES: u64 = 16;
 pub const PAGE_BYTES: u64 = 4096;
 
 /// Longest export name the image builder records.
-pub const EXPORT_NAME_BYTES: usize = 32;
+pub const EXPORT_NAME_BYTES: usize = 64;
 
 /// Names the emitter defines in every interface module.
 const GENERATED_NAMES: [&str; 5] = ["Exception", "Error", "Client", "Bindings", "TYPE_CODE"];

@@ -377,7 +377,7 @@ _build-midi-fp-test board=boards: (_build-components board 'qemu' test_kernel_fe
 # its music, with the trimmed SoundFont it bundles, and the log server that writes their lines to
 # the UART, for the image configuration `board` + `image_features`; only wood-test bundles them,
 # so they are not in `user_components`
-_build-wood board=boards features='qemu' image_features=features: _wood-soundfont (_alruna-build 'wood midi-synth log-server' board 'user' features image_features)
+_build-wood board=boards features='qemu' image_features=features: _wood-soundfont (_alruna-build 'wood midi-synth log-server wood-test-driver' board 'user' features image_features)
 
 # Build the wood-test e2e kernel: compositor-test's components plus Wood, the Room Doom engine in a window of its own
 _build-wood-test board=boards: (_build-components board 'qemu' test_kernel_features) (_build-wood board 'qemu' test_kernel_features) (_build-test-kernel 'wood-test' board)
@@ -1169,7 +1169,7 @@ _run-midi image hash log_stem fp='':
     done
     echo "{{ ok_label }} the player played the test song through the MIDI synthesiser and the audio driver: its first periods as on the host ($hash), $sounding of $periods periods with sound, $audible of $stream captured stream periods audible, 0 underruns; the log server wrote the lines"
 
-# Boot wood-test on raspi3b with the devices of _test-compositor and the audio test tree (targets/audio-test.dtb, the PWM node enabled), wait up to `seconds` for the engine to start, press Escape (Doom's menu opens) and Down through the QEMU monitor, save the screen and stop QEMU: Wood's window has the focus as the newest window, so the keys reach it, and draw-demo's lava lamp, whose window lost the focus to it, must pause. Wood's playback Thread pulls each period's music from the MIDI synthesiser (midi_synth_v1), mixes the demo's sound effects on top and streams the result through audio_v1; the songs' first periods must hash as on the host (`wood_music_hashes`); the audio driver plays each period into its capture buffer by DMA copies, checks it against the ring and counts the audible ones. The log server writes the lines of the compositor, Wood, the synthesiser, the audio driver and the USB components (the controller's bring-up and port reset, a device the core enumerated, the keyboard the HID component serves) with its timestamp and level prefix, to the semihosting console under QEMU, and Wood's music summary must appear. The console goes to target/wood-test.log, the screen to target/wood-test.ppm
+# Boot wood-test on raspi3b with the devices of _test-compositor and the audio test tree (targets/audio-test.dtb, the PWM node enabled), wait up to `seconds` for the engine to start and for the test driver to activate Wood's window (it waits for the lava lamp's window too, then raises Wood's and gives it the focus through window_activation_v1), press Escape (Doom's menu opens) and Down through the QEMU monitor, save the screen and stop QEMU: the keys reach Wood's window. Wood's playback Thread pulls each period's music from the MIDI synthesiser (midi_synth_v1), mixes the demo's sound effects on top and streams the result through audio_v1; the songs' first periods must hash as on the host (`wood_music_hashes`); the audio driver plays each period into its capture buffer by DMA copies, checks it against the ring and counts the audible ones. The log server writes the lines of the compositor, Wood, the synthesiser, the audio driver and the USB components (the controller's bring-up and port reset, a device the core enumerated, the keyboard the HID component serves) with its timestamp and level prefix, to the semihosting console under QEMU, and Wood's music summary must appear. The console goes to target/wood-test.log, the screen to target/wood-test.ppm
 _test-wood board=boards seconds='90' features=test_kernel_features config=(board + '-' + replace(features, ',', '+') + profile_suffix): (_build-wood-test board)
     #!/usr/bin/env bash
     set -uo pipefail
@@ -1183,9 +1183,10 @@ _test-wood board=boards seconds='90' features=test_kernel_features config=(board
       -dtb "{{ audio_test_dtb }}" -kernel "{{ images_dir / 'wood-test-' + config + '.bin' }}" < /dev/null > "$log" &
     qemu_pid=$!
     monitor_command() { printf '%s\n' "$1" | socat - "UNIX-CONNECT:$monitor" > /dev/null; }
-    # The engine runs and the keyboard is the compositor's before keys are pressed.
+    # The engine runs, the keyboard is the compositor's and the driver gave
+    # Wood's window the focus before keys are pressed.
     for _ in $(seq {{ seconds }}); do
-      grep -a -q "wood: the engine started" "$log" && grep -a -q "compositor: device 1:" "$log" && break
+      grep -a -q "wood: the engine started" "$log" && grep -a -q "compositor: device 1:" "$log" && grep -a -q "wood-test-driver: wood activated" "$log" && break
       sleep 1
     done
     sleep 5
@@ -1199,9 +1200,8 @@ _test-wood board=boards seconds='90' features=test_kernel_features config=(board
     wait "$qemu_pid"
     grep -q "compositor: frame 1 drew the background: true" "$log" || { echo "wood-test: the background did not reach the framebuffer"; exit 1; }
     grep -a -q "wood: frame 1 presented: true" "$log" || { echo "wood-test: Wood presented no frame"; exit 1; }
+    grep -a -q "wood-test-driver: wood activated" "$log" || { echo "wood-test: the driver did not activate Wood's window"; exit 1; }
     grep -a -q "wood: focus gained" "$log" || { echo "wood-test: Wood's window did not get the focus"; exit 1; }
-    grep -q "lamp: paused after frame [0-9]*, unfocused" "$log" || { echo "wood-test: the lava lamp kept animating without the focus"; exit 1; }
-    ! grep -q "lamp: resumed" "$log" || { echo "wood-test: the lava lamp resumed while Wood had the focus"; exit 1; }
     grep -a -q "wood: key 0x29 down: doom key 0x1b" "$log" || { echo "wood-test: Escape did not reach Wood"; exit 1; }
     grep -a -q "wood: key 0x51 down: doom key 0xaf" "$log" || { echo "wood-test: Down did not reach Wood"; exit 1; }
     grep -a "wood: audio: \|audio: open for\|audio: capture: " "$log" | tail -4

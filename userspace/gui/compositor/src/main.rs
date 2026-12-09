@@ -27,6 +27,7 @@ mod export;
 mod frame;
 mod input;
 mod shared;
+mod windows;
 
 use {
     display::display_v1::Format as DisplayFormat,

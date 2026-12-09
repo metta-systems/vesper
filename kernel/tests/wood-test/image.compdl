@@ -38,14 +38,19 @@ program "log_server" {
 
 // The shell's `draw` started by itself: a window of the compositor with the
 // shell's scene and the lava lamp, so the board shows a window to move the
-// cursor over. The lamp animates only while its window has the focus: Wood's
-// window, made later, takes it, so the lamp stays paused until a click gives
-// it back. `memory` leaves room for the table the window's Frames are lent
-// into.
+// cursor over. The lamp animates whether or not its window has the focus.
+// `memory` leaves room for the table the window's Frames are lent into.
 program "draw_demo" {
     binary "draw-demo"
     memory 131072
     resources "font"
+}
+
+// The test driver: once the lamp's window and Wood's exist, it activates
+// Wood's (window_activation_v1), so the keys reach Wood whichever window was
+// made last.
+program "wood_test_driver" {
+    binary "wood-test-driver"
 }
 
 // The 8x8 console font the scene's text is drawn with (see

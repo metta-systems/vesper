@@ -172,7 +172,7 @@ macro_rules! ppc_export {
 }
 
 /// Bytes of an export's name in an [`ExportRecord`] (NUL-padded).
-pub const EXPORT_NAME_BYTES: usize = 32;
+pub const EXPORT_NAME_BYTES: usize = 64;
 
 /// One entry of an image's `.exports` section: a NUL-padded name and the
 /// entry address. `vesper-image-build` parses this exact layout.

@@ -222,38 +222,6 @@ impl CompositorV1 for Compositor {
         Ok(())
     }
 
-    fn move_window(badge: u64, window: u32, x: i32, y: i32) -> Result<(), Exception> {
-        let client = client_of(badge).ok_or(Exception::NoWindow)?;
-        let mut turn = shared::enter();
-        let state = shared::state(&mut turn);
-        owned(state, client, window)?;
-        state.damage_window(window);
-        state.router.windows_mut().move_to(window, x, y);
-        state.damage_window(window);
-        shared::wake();
-        Ok(())
-    }
-
-    fn position(badge: u64, window: u32) -> Result<(i32, i32), Exception> {
-        let client = client_of(badge).ok_or(Exception::NoWindow)?;
-        let mut turn = shared::enter();
-        let state = shared::state(&mut turn);
-        owned(state, client, window)?;
-        let rect = state.rect_of(window).ok_or(Exception::NoWindow)?;
-        Ok((rect.x, rect.y))
-    }
-
-    fn raise(badge: u64, window: u32) -> Result<(), Exception> {
-        let client = client_of(badge).ok_or(Exception::NoWindow)?;
-        let mut turn = shared::enter();
-        let state = shared::state(&mut turn);
-        owned(state, client, window)?;
-        state.router.windows_mut().raise(window);
-        state.damage_window(window);
-        shared::wake();
-        Ok(())
-    }
-
     fn destroy(badge: u64, window: u32) -> Result<(), Exception> {
         let client = client_of(badge).ok_or(Exception::NoWindow)?;
         let mut turn = shared::enter();

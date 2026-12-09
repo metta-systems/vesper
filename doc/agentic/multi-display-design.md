@@ -378,7 +378,8 @@ exceptions there take precedence over this sketch.
   yet. A client moves its own window with an Alt + left drag, using
   `compositor_core::drag::Mover`. The client feeds the Mover its window's
   events, and the Mover answers with places to `move_window` to. It starts
-  from the new `compositor_v1.position`. Supporting changes:
+  from the window's `position` (both now in `window_placement_v1`,
+  UI-COMPOSITOR-14). Supporting changes:
   - The router now sends a window that gains the focus a `Key` down for every
     key already held, so a click made with Alt held starts a move.
   - draw-demo and the shell use the Mover.

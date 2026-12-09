@@ -6752,6 +6752,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "wood-test-driver"
+version = "0.0.1"
+dependencies = [
+ "compositor-client",
+ "metta-meddle",
+ "vesper-device-driver",
+ "vesper-log-client",
+ "vesper-objects",
+ "vesper-user-runtime",
+]
+
+[[package]]
 name = "x11-dl"
 version = "2.21.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

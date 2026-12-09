@@ -346,9 +346,12 @@ mod tests {
 
     #[test]
     fn export_names_fit_the_image_record() {
+        // 36 bytes: `window_activation_v1_window_by_title` fits.
+        assert!(check_messages("interface window_activation_v1 { window_by_title(); }").is_empty());
         assert_reports(
-            "interface a_rather_long_name_v1 { a_rather_long_function(); }",
-            "at most 32 are recorded",
+            // 66 bytes.
+            "interface a_rather_long_interface_name_v1 { a_rather_long_function_name_indeed(); }",
+            "at most 64 are recorded",
         );
     }
 

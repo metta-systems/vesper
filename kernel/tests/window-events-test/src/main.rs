@@ -65,10 +65,21 @@ pub fn run() -> ! {
             assert_ne!(init.areas()[0].channel_event, 0, "an event channel");
             loaded.grant_report(report_id, 1);
         } else if name == "window_events" {
-            // window-events: four functions of compositor_v1 and its
-            // event channel.
-            assert_eq!(imports.len(), 4, "four functions of compositor_v1");
-            assert!(imports.iter().all(|record| record.channel_event != 0));
+            // window-events: two functions of compositor_v1 with its event
+            // channel, and two of window_placement_v1, which has none.
+            assert_eq!(
+                imports.len(),
+                4,
+                "two of compositor_v1, two of window_placement_v1"
+            );
+            assert_eq!(
+                imports
+                    .iter()
+                    .filter(|record| record.channel_event != 0)
+                    .count(),
+                2,
+                "compositor_v1's event channel"
+            );
         }
         semi::println!(
             "window-events-test: {name} on {}: {} pages, {} interrupts, {} imports",

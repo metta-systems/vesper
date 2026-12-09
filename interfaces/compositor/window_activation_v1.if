@@ -1,0 +1,42 @@
+#
+# SPDX-License-Identifier: BlueOak-1.0.0
+# Copyright (c) Berkus Decker <berkus+vesper@metta.systems>
+#
+## Raise and focus any window of the compositor, not only the caller's
+## (UI-COMPOSITOR-13). Any component whose image imports the interface may: the
+## image decides who can. Prototype: edited in place.
+local interface window_activation_v1
+{
+    ## The area a caller writes a title to look up in.
+    data 4096;
+
+    ## Every function receives the badge of the key it was called through.
+    badged;
+
+    ## There is no such window, or none with that title.
+    exception no_window {}
+
+    ## The call did not come through a key the compositor gave a client, or the
+    ## title is not inside the caller's area or longer than 64 bytes.
+    exception not_permitted {}
+
+    ## The window whose title (`compositor_v1.set_title`) is the bytes of
+    ## `title`: the newest one, if several have it.
+    window_by_title(octet& title)
+        returns (card32 window)
+        raises (no_window, not_permitted);
+
+    ## Put the window on top of the others; the keyboard focus stays where it
+    ## is.
+    raise(card32 window)
+        raises (no_window);
+
+    ## Give the window the keyboard focus; the order of the windows stays as it
+    ## is.
+    focus(card32 window)
+        raises (no_window);
+
+    ## Put the window on top of the others and give it the keyboard focus.
+    activate(card32 window)
+        raises (no_window);
+}

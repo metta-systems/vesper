@@ -8,7 +8,7 @@ are in `multi-display-implementation-plan.md`.
 ## Dependencies
 
 - No compositor decision is open (`ui-compositor-design.md`, UI-COMPOSITOR-1 to
-  UI-COMPOSITOR-12).
+  UI-COMPOSITOR-14).
 - Input decisions still open (`input-decisions.md`): Q-INPUT-1 (the input
   channel's overflow policy), Q-INPUT-2 (repeat and keymap placement) and
   Q-INPUT-3 (touch).

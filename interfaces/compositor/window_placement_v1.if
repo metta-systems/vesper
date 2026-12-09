@@ -1,0 +1,36 @@
+#
+# SPDX-License-Identifier: BlueOak-1.0.0
+# Copyright (c) Berkus Decker <berkus+vesper@metta.systems>
+#
+## Place any window of the compositor, not only the caller's
+## (UI-COMPOSITOR-14): where it is, how large, and whether it fills the screen.
+## Decorations are the client's (UI-COMPOSITOR-5). Any component whose image
+## imports the interface may. Prototype: edited in place.
+local interface window_placement_v1
+{
+    ## There is no such window.
+    exception no_window {}
+
+    ## The compositor does not do this yet.
+    exception not_implemented {}
+
+    ## Put the window's top left corner at (`x`, `y`) on the screen.
+    move_window(card32 window, int32 x, int32 y)
+        raises (no_window);
+
+    ## Where the window's top left corner is on the screen: the place the
+    ## compositor chose for it, or the last `move_window`. A client that moves
+    ## its window by an Alt-drag (`compositor_core::drag`) starts from it.
+    position(card32 window)
+        returns (int32 x, int32 y)
+        raises (no_window);
+
+    ## Make the window `width` by `height` pixels. Not implemented yet.
+    set_size(card32 window, card32 width, card32 height)
+        raises (no_window, not_implemented);
+
+    ## Make the window fill its display, or give it back its place and size.
+    ## Not implemented yet.
+    set_fullscreen(card32 window, boolean fullscreen)
+        raises (no_window, not_implemented);
+}

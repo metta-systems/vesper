@@ -10,16 +10,20 @@
 //! changed. After the first, it releases the extra Thread (`driver_threads!`),
 //! which waits on the component's `EventCount` and then draws the lava lamp
 //! continuously, a frame every few tens of milliseconds, while the prompt stays
-//! available. The lamp animates only while the window has the keyboard focus:
-//! it follows the compositor's events on the client's event channel, and while
-//! another window has the focus it sleeps on that channel and draws nothing.
-//! Dragging the window with Alt held moves it (`compositor_core::drag`), from
-//! the place the compositor gave it (`compositor_v1.position`).
+//! available, whether or not the window has the keyboard focus. Between
+//! frames it follows the compositor's events on the client's event channel:
+//! dragging the window with Alt held moves it (`compositor_core::drag`), from
+//! the place the compositor gave it (`window_placement_v1.position`). The
+//! window's title is `lamp`, which a test driver looks it up by
+//! (`window_activation_v1.window_by_title`).
 
 use {
-    compositor_client::compositor_v1::{
-        Bindings as CompositorBindings, Client as CompositorClient, Error as CompositorError,
-        PixelOrder as WireOrder,
+    compositor_client::{
+        compositor_v1::{
+            Bindings as CompositorBindings, Client as CompositorClient, Error as CompositorError,
+            PixelOrder as WireOrder,
+        },
+        window_placement_v1::{Bindings as PlacementBindings, Client as PlacementClient},
     },
     core::sync::atomic::{AtomicU64, Ordering},
     libcompositor_core::{
@@ -34,7 +38,7 @@ use {
         RawKey, Rights, UntypedKey,
     },
     shell::Failure,
-    vesper_input_event::record::{EVENT_SIZE, Event, Kind},
+    vesper_input_event::record::Event,
 };
 
 /// The size of the window `draw` asks for. A surface is whole 2 MiB Frames and
@@ -43,7 +47,7 @@ const WIDTH: u32 = 1000;
 const HEIGHT: u32 = 500;
 
 /// The window's title.
-const TITLE: &str = "shell";
+const TITLE: &str = "lamp";
 
 /// Size exponent of the table the Frames are lent into, and its guard.
 const FRAME_TABLE_BITS: u8 = 4;
@@ -302,25 +306,21 @@ fn paint(screen: &mut Screen, order: PixelOrder, font: &Font<'_>) {
         .and_then(|()| painter.text(170, 70, "BLUE", font, Color::blue()));
 }
 
-/// Whether the window has the keyboard focus, followed from the events the
-/// compositor sends on the client's event channel (`compositor_v1`'s
-/// io-channel): the lamp animates only while it has. The same events drive the
-/// window's Alt-drag.
-struct Focus {
+/// The events the compositor sends on the client's event channel
+/// (`compositor_v1`'s io-channel), followed for the window's Alt-drag.
+struct WindowEvents {
     /// The client end of the event channel, if the compositor gave one
     receiver: Option<Receiver<'static, EventCountKey>>,
-    focused: bool,
+    /// Where the window is moved (`window_placement_v1`)
+    placement: PlacementClient,
     /// Moves the window on an Alt-drag; none if the compositor would not say
     /// where the window is.
     mover: Option<Mover>,
 }
 
-impl Focus {
-    /// Post the event channel's buffers, then ask the compositor's
-    /// `snapshot` whether the window has the focus now: the focus it got when
-    /// it was made came before any buffer was posted. Without a channel the
-    /// window counts as focused, and the lamp never pauses.
-    fn open(compositor: &CompositorClient) -> Self {
+impl WindowEvents {
+    /// Post the event channel's buffers.
+    fn open(compositor: &CompositorClient, placement: PlacementClient) -> Self {
         let receiver = compositor
             .channel()
             .filter(|area| area.event != 0)
@@ -332,110 +332,51 @@ impl Focus {
                 // SAFETY: as above, the data page stays mapped.
                 unsafe { Receiver::new(channel, data_area(area.control), completed) }
             });
-        let mut focus = Self {
+        let mover = placement.position(window_id()).ok().map(Mover::new);
+        Self {
             receiver,
-            focused: true,
-            mover: compositor.position(window_id()).ok().map(Mover::new),
-        };
-        if focus.receiver.is_some() {
-            focus.resync(compositor);
+            placement,
+            mover,
         }
-        focus
-    }
-
-    /// Rebuild the focus from the compositor's `snapshot`: it lists a `Focus`
-    /// record only for the focused window. A failed call leaves the lamp
-    /// animating.
-    fn resync(&mut self, compositor: &CompositorClient) {
-        let mut records = [Event::sync(0, 0); SNAPSHOT_RECORDS];
-        let bytes = (SNAPSHOT_RECORDS * EVENT_SIZE) as u64;
-        let Some(area) = compositor.data_area() else {
-            return;
-        };
-        let Some(length) = area
-            .reference(0, bytes)
-            .and_then(|stage| compositor.snapshot(stage).ok())
-        else {
-            return;
-        };
-        let length = usize::try_from(length)
-            .unwrap_or(0)
-            .min(records.len() * EVENT_SIZE);
-        let mut record = [0_u8; EVENT_SIZE];
-        let mut count = 0;
-        for offset in (0..length).step_by(EVENT_SIZE) {
-            if !area.read_bytes(offset as u64, &mut record) {
-                break;
-            }
-            if let Ok(event) = Event::from_bytes(&record) {
-                records[count] = event;
-                count += 1;
-            }
-        }
-        self.focused = records[..count]
-            .iter()
-            .any(|event| event.kind == Kind::Focus && event.value != 0);
     }
 
     /// Follow one record of the channel.
-    fn handle(&mut self, event: &Event, compositor: &CompositorClient) {
+    fn handle(&mut self, event: &Event) {
         if event.subject == window_id()
             && let Some(mover) = self.mover.as_mut()
             && let Fed::MoveTo(x, y) = mover.feed(event)
         {
             // A refused move leaves the window where it was; the mover
             // follows the compositor's answer from the next press.
-            if compositor.move_window(window_id(), x, y).is_err()
-                && let Ok(place) = compositor.position(window_id())
+            if self.placement.move_window(window_id(), x, y).is_err()
+                && let Ok(place) = self.placement.position(window_id())
             {
                 mover.moved_to(place);
             }
         }
-        match event.kind {
-            Kind::Focus if event.subject == window_id() => self.focused = event.value != 0,
-            Kind::Dropped => self.resync(compositor),
-            _ => {}
-        }
     }
 
     /// Follow what arrived, without waiting.
-    fn follow(&mut self, compositor: &CompositorClient) {
+    fn follow(&mut self) {
         while let Some(event) = self.receiver.as_mut().and_then(Receiver::next_event) {
-            self.handle(&event, compositor);
-        }
-    }
-
-    /// Sleep on the event channel until the window has the focus again.
-    fn wait_for_focus(&mut self, compositor: &CompositorClient) {
-        while !self.focused {
-            let Some(receiver) = self.receiver.as_mut() else {
-                return;
-            };
-            match receiver.wait_event() {
-                Ok(event) => self.handle(&event, compositor),
-                // Waiting cannot work: animate rather than stop for good.
-                Err(_) => self.focused = true,
-            }
+            self.handle(&event);
         }
     }
 }
 
-/// Records a snapshot may hold: the focus, the keys and buttons held, the
-/// pointer and the `Sync`s.
-const SNAPSHOT_RECORDS: usize = 32;
-
 libdevice_driver::driver_threads!(lamp);
 
 /// The shell's second Thread: once `draw` has released it, animate the lava
-/// lamp beside the static scene while the window has the keyboard focus, and
-/// sleep on the compositor's events while it has not.
+/// lamp beside the static scene for good, following the window's events
+/// between frames.
 fn lamp(init_va: u64) -> ! {
     // SAFETY: Kickstart passes the init page's address in x0.
     let init = unsafe { driver_init(init_va) };
     let announce = EventCountKey::from_key(RawKey::from_wire(init.event_count));
     if announce.await_ge(1, EventCountKey::WAIT_INFINITE).is_ok() {
         let compositor = CompositorClient::new(CompositorBindings::from_imports(init.imports()));
-        let mut focus = Focus::open(&compositor);
+        let placement = PlacementClient::new(PlacementBindings::from_imports(init.imports()));
+        let mut events = WindowEvents::open(&compositor, placement);
         let mut screen = mapped_screen();
         let mut painter = Painter::new(&mut screen, order());
         #[cfg(qemu)]
@@ -444,13 +385,6 @@ fn lamp(init_va: u64) -> ! {
         let mut frames = 0_u32;
         let mut lava = Lava::new(LAMP_COLUMNS, LAMP_ROWS, LAMP_CELL, 0x5eed_1a7a);
         loop {
-            if !focus.focused {
-                #[cfg(qemu)]
-                libuser::semihosting::println!("lamp: paused after frame {frames}, unfocused");
-                focus.wait_for_focus(&compositor);
-                #[cfg(qemu)]
-                libuser::semihosting::println!("lamp: resumed, focused");
-            }
             lava.step();
             lava.draw(&mut painter, LAMP_X, LAMP_Y);
             // Tell the compositor the lamp's rectangle changed.
@@ -482,7 +416,7 @@ fn lamp(init_va: u64) -> ! {
             }
             // The count never reaches this target: the wait is the frame timer.
             let _timed_out = announce.await_ge(u64::MAX, FRAME_NS);
-            focus.follow(&compositor);
+            events.follow();
         }
     }
     let park = NotificationKey::from_key(RawKey::from_wire(init.notification));
