@@ -85,6 +85,23 @@ macro_rules! driver_compatible {
     };
 }
 
+/// Name of the section that marks a driver as serving only nodes without
+/// children (`driver_leaf_nodes_only!`).
+pub const LEAF_NODES_ONLY_SECTION: &str = ".driver_leaf_nodes_only";
+
+/// Declare that the driver serves only nodes with no child nodes: Kickstart
+/// leaves a matching node with a device on it undriven. An SD host
+/// controller's node may hold an SDIO device instead of a card slot (the
+/// Raspberry Pi 5's `mmc@1100000` its Wi-Fi chip, `wifi@1`).
+#[macro_export]
+macro_rules! driver_leaf_nodes_only {
+    () => {
+        #[cfg_attr(target_os = "vesper", unsafe(link_section = ".driver_leaf_nodes_only"))]
+        #[used]
+        static DRIVER_LEAF_NODES_ONLY: u8 = 1;
+    };
+}
+
 /// Name of the section holding the entries of a driver's further Threads.
 pub const THREADS_SECTION: &str = ".driver_threads";
 
@@ -580,15 +597,8 @@ pub struct MsiParent {
     /// For [`MSI_CONTROLLER`]: the PCI address devices write their MSIs to
     /// (its second `reg` entry, untranslated)
     pub doorbell: u64,
-    /// For [`MSI_CONTROLLER`]: the controller's vector number of its first
-    /// interrupt line (`brcm,msi-offset`)
-    pub first_vector: u64,
-    /// For [`MSI_CONTROLLER`]: its vectors, one interrupt line each
-    pub vector_count: u64,
-    /// For [`MSI_OWN`]: the bridge's `msi` line; for [`MSI_CONTROLLER`]: the
-    /// interrupt of its last vector, which no child's MSI-X vector is
-    /// programmed to. By index in [`DriverInit::interrupts`], or
-    /// [`NONE_INDEX`]
+    /// For [`MSI_OWN`]: the bridge's `msi` line, by index in
+    /// [`DriverInit::interrupts`], or [`NONE_INDEX`]
     pub interrupt: u64,
 }
 
@@ -687,8 +697,6 @@ impl PciHost {
             kind: MSI_NONE,
             region: NONE_INDEX,
             doorbell: 0,
-            first_vector: 0,
-            vector_count: 0,
             interrupt: NONE_INDEX,
         },
         reset_count: 0,

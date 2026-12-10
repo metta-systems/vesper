@@ -98,7 +98,7 @@ Kickstart hands out device Untypeds covering the device-tree MMIO ranges, exclud
 
 #### COMPONENTS-19: the ARM local interrupt block is withheld
 
-2026-10-11. The `brcm,bcm2836-l1-intc` block is withheld on every board, even where no loaded component drives it (the Raspberry Pi 4), because it is an interrupt controller and also holds the core timer controls.
+2026-10-11. The `brcm,bcm2836-l1-intc` block is withheld on every board, even where no loaded component drives it (the Raspberry Pi 4), because it is an interrupt controller and also holds the core timer controls. 2026-12-10: Kickstart holds no list of such nodes; an image list names them with `withhold`, and `kernel/kickstart/boot.compdl`, which every image includes, withholds this block beside the `bcm2836` interrupt controller.
 
 #### COMPONENTS-20: other interrupt-controller nodes
 
@@ -108,6 +108,10 @@ Kickstart hands out device Untypeds covering the device-tree MMIO ranges, exclud
 
 2026-10-12. The framebuffer lives in `VideoCore` memory, which no device-tree node and no RAM Untyped covers. Kickstart infers it from the memory map: from the top of the RAM the device tree lists to the lowest device register, rounded down to 1 MiB and at most the first gigabyte (`VideoCore` reaches no further), and installs it as device Untypeds, split into aligned power-of-two blocks, ahead of the register Untypeds. A framebuffer the firmware names in a `simple-framebuffer` node (the Raspberry Pi 5's firmware adds one) is video memory too, and the range grows to cover it. A driver whose manifest entry says `video_memory = true` receives them (`DriverInit::video`); today that is `fb`, which checks that the framebuffer the firmware allocated lies in them. This is a heuristic: it matches the firmware's answer on the emulated boards (`0x3c000000` up to the peripheral window on the Raspberry Pi 3 and to `0x40000000` on the Raspberry Pi 4) and on the Raspberry Pi 5 board (`0x3f800000` to `0x40000000`). The Raspberry Pi 4 uses the same component.
 
+#### COMPONENTS-42: drivers that serve only leaf nodes
+
+2026-12-10. A driver whose ELF says `driver_leaf_nodes_only!` is never given a node with a child node: an SD host controller's node may hold an SDIO device instead of a card slot (the Raspberry Pi 5's `mmc@1100000` its Wi-Fi chip, `wifi@1`), and such a node is left undriven. The marker travels with the prebuilt driver; Kickstart keeps no list of SD host compatible strings. Today `sdhci` carries it.
+
 ### Raspberry Pi mailbox
 
 #### COMPONENTS-22: the mailbox component
@@ -116,7 +120,7 @@ Kickstart hands out device Untypeds covering the device-tree MMIO ranges, exclud
 
 #### COMPONENTS-23: kernel-owned page grants
 
-2026-10-12. Kickstart keeps a list of the compatible strings whose drivers receive a device Frame for a kernel-owned page their node touches (today only `brcm,bcm2835-mbox`), special handling like the withheld interrupt controllers; on the Raspberry Pi 4 the page is not kernel-owned and the component loads as an ordinary driver. Other components reach the mailbox only through Invocations of its `mailbox_v1` functions, granted per function as their `interfaces/imports.if` declares; no kernel capability kind represents the mailbox.
+2026-10-12, amended 2026-12-10. A driver whose image list entry says `shares-kernel-page #true` receives a device Frame for a kernel-owned page its node touches (today only the `mailbox` driver, in `kernel/kickstart/platform.compdl` and the test lists that bundle it); Kickstart keeps no list of its own. On the Raspberry Pi 4 the page is not kernel-owned and the component loads as an ordinary driver. Other components reach the mailbox only through Invocations of its `mailbox_v1` functions, granted per function as their `interfaces/imports.if` declares; no kernel capability kind represents the mailbox.
 
 #### COMPONENTS-24: mailbox clients
 
@@ -130,7 +134,7 @@ Maintainer direction, 2026-10-12. `property` accepts only a whitelist of tags kn
 
 #### COMPONENTS-26: PCI host bridges
 
-2026-11-13. The outbound memory windows of every enabled PCI host bridge (`device_type = "pci"`, its `ranges`) become device Untypeds like the register ranges. A driver whose manifest entry says `pci-host #true` receives them (`DriverInit::pci`), with its node's parsed outbound and inbound (`dma-ranges`) windows, the first register range of its MSI controller when `msi-parent` names another node, and the first register range and specifier of every reset its node's `resets` names; it pulses those resets itself. MSIs are set up from the start. Where another controller turns each MSI vector into its own interrupt line (the BCM2712 MIP), the driver gets only the last vector's line, for a self-test that raises it from software.
+2026-11-13. The outbound memory windows of every enabled PCI host bridge (`device_type = "pci"`, its `ranges`) become device Untypeds like the register ranges. A driver whose manifest entry says `pci-host #true` receives them (`DriverInit::pci`), with its node's parsed outbound and inbound (`dma-ranges`) windows, the first register range of its MSI controller when `msi-parent` names another node, and the first register range and specifier of every reset its node's `resets` names; it pulses those resets itself. MSIs are set up from the start. Where another controller turns each MSI vector into its own interrupt line (the BCM2712 MIP), the driver routes its vectors to the ARM at bring-up and gets none of its lines. 2026-12-10: the bridge's MSI self-test is gone, and with it the line Kickstart bound for it from the MIP's `brcm,msi-offset`.
 
 #### COMPONENTS-27: PCI child drivers
 

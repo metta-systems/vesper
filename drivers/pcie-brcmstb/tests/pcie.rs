@@ -6,8 +6,8 @@ mod tests {
     use {
         libpci::{ConfigSpace, Function},
         pcie_brcmstb::{
-            Board, Bridge, Error, Mmio, Setup, Soc, Window, encode_inbound_size, raise_mip,
-            set_reset, set_up_mip,
+            Board, Bridge, Error, Mmio, Setup, Soc, Window, encode_inbound_size, set_reset,
+            set_up_mip,
         },
         std::collections::BTreeMap,
     };
@@ -324,8 +324,6 @@ mod tests {
                 (0x30, u32::MAX),
             ]
         );
-        raise_mip(&mut mip, 3);
-        assert_eq!(mip.word(0x00), 3);
         // pcie2's bridge reset, 0x2c: bank 1, bit 12.
         let mut resets = Model::default();
         set_reset(&mut resets, 0x2c, true);

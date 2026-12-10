@@ -43,10 +43,13 @@ enum Table {
     Names,
     Resources,
     Relocations,
+    /// The compatible strings whose nodes are never handed out as device
+    /// memory (`withhold`)
+    Withheld,
     Strings,
 }
 
-const TABLES: usize = 13;
+const TABLES: usize = 14;
 
 /// Every table, in header order.
 const ALL_TABLES: [Table; TABLES] = [
@@ -62,6 +65,7 @@ const ALL_TABLES: [Table; TABLES] = [
     Table::Names,
     Table::Resources,
     Table::Relocations,
+    Table::Withheld,
     Table::Strings,
 ];
 
@@ -79,7 +83,7 @@ impl Table {
             | Self::Relocations => 16,
             Self::Links => 12,
             Self::Mappings | Self::Threads => 24,
-            Self::Names => 8,
+            Self::Names | Self::Withheld => 8,
             Self::Strings => 1,
         }
     }
@@ -230,6 +234,12 @@ mod write {
         pub layout: bool,
         pub device_tree: bool,
         pub dispatcher: bool,
+        /// The driver serves only nodes without children
+        /// (`driver_leaf_nodes_only!` in its ELF)
+        pub leaf_nodes_only: bool,
+        /// The driver receives a device Frame for a kernel-owned page its
+        /// node's registers share (`shares-kernel-page #true`)
+        pub shares_kernel_page: bool,
         pub priority: u8,
         pub cores: u64,
         pub threads: Vec<ThreadEntry>,
@@ -321,14 +331,23 @@ mod write {
         bytes
     }
 
-    /// The archive holding `components` and `resources`.
+    /// The archive holding `components`, `resources` and the `withheld`
+    /// compatible strings.
     ///
     /// # Panics
     ///
     /// If it would exceed 4 GiB, or a component maps a resource `resources` does
     /// not hold.
-    pub fn write(components: &[ComponentEntry], resources: &[ResourceEntry]) -> Vec<u8> {
+    pub fn write(
+        components: &[ComponentEntry],
+        resources: &[ResourceEntry],
+        withheld: &[String],
+    ) -> Vec<u8> {
         let mut writer = Writer::default();
+        for compatible in withheld {
+            let reference = writer.string(compatible);
+            writer.push(Table::Withheld, &reference);
+        }
         for resource in resources {
             let name = writer.string(&resource.name);
             let pages = writer.pages(&resource.data);
@@ -504,7 +523,9 @@ mod write {
             flags |= u32::from(settings.serial) << 2
                 | u32::from(settings.layout) << 3
                 | u32::from(settings.device_tree) << 4
-                | u32::from(settings.dispatcher) << 5;
+                | u32::from(settings.dispatcher) << 5
+                | u32::from(settings.leaf_nodes_only) << 6
+                | u32::from(settings.shares_kernel_page) << 7;
             let extra = match settings.extra {
                 Extra::Nothing => 0,
                 Extra::VideoMemory => 1,
@@ -783,6 +804,7 @@ impl<'a> Archive<'a> {
             Table::Exports,
             Table::Mappings,
             Table::Names,
+            Table::Withheld,
         ] {
             for index in 0..self.count(table) {
                 self.check_string(self.record(table, index), 0)?;
@@ -828,6 +850,14 @@ impl<'a> Archive<'a> {
     /// The component the image list names `name`.
     pub fn component(&self, name: &str) -> Option<Component<'a>> {
         self.components().find(|component| component.name() == name)
+    }
+
+    /// The compatible strings whose nodes are never handed out as device
+    /// memory, even when no component drives them.
+    pub fn withheld(&self) -> impl Iterator<Item = &'a str> + Clone + use<'a> {
+        let archive = *self;
+        (0..self.count(Table::Withheld))
+            .map(move |index| archive.string(archive.record(Table::Withheld, index), 0))
     }
 
     /// The pages of the resource `name`, padded to whole pages.
@@ -1199,6 +1229,17 @@ impl<'a> Component<'a> {
     pub fn dispatcher(&self) -> bool {
         self.flag(5)
     }
+    /// Whether the driver serves only nodes without children
+    /// (`driver_leaf_nodes_only!`): Kickstart leaves a matching node with a
+    /// device on it undriven.
+    pub fn leaf_nodes_only(&self) -> bool {
+        self.flag(6)
+    }
+    /// Whether the driver receives a device Frame for a kernel-owned page
+    /// its node's registers share (`shares-kernel-page #true`).
+    pub fn shares_kernel_page(&self) -> bool {
+        self.flag(7)
+    }
     pub fn extra(&self) -> Extra {
         match self.record[101] {
             1 => Extra::VideoMemory,
@@ -1288,6 +1329,8 @@ mod tests {
                 layout: false,
                 device_tree: true,
                 dispatcher: false,
+                leaf_nodes_only: true,
+                shares_kernel_page: false,
                 priority: 2,
                 cores: 0b10,
                 threads: alloc::vec![ThreadEntry {
@@ -1336,8 +1379,13 @@ mod tests {
     #[test]
     fn an_archive_reads_back_as_written() {
         let (components, resources) = sample();
-        let bytes = write(&components, &resources);
+        let bytes = write(
+            &components,
+            &resources,
+            &["brcm,bcm2836-l1-intc".to_owned()],
+        );
         let archive = Archive::open(&bytes).unwrap();
+        assert!(archive.withheld().eq(["brcm,bcm2836-l1-intc"]));
         let names: Vec<_> = archive
             .components()
             .map(|component| component.name())
@@ -1349,8 +1397,8 @@ mod tests {
         let sd = archive.component("sd").unwrap();
         assert_eq!(sd.kind(), Kind::Driver);
         assert_eq!(sd.entry(), Some(0x40_0010));
-        assert!(sd.fp_simd() && sd.serial() && sd.device_tree());
-        assert!(!sd.layout() && !sd.dispatcher());
+        assert!(sd.fp_simd() && sd.serial() && sd.device_tree() && sd.leaf_nodes_only());
+        assert!(!sd.layout() && !sd.dispatcher() && !sd.shares_kernel_page());
         assert_eq!(sd.extra(), Extra::PciHost);
         assert_eq!((sd.priority(), sd.memory_bits()), (2, 17));
         assert_eq!((sd.budget_ns(), sd.cores()), (1_000_000, 0b10));
@@ -1459,7 +1507,7 @@ mod tests {
     #[test]
     fn damaged_archives_are_refused() {
         let (components, resources) = sample();
-        let bytes = write(&components, &resources);
+        let bytes = write(&components, &resources, &[]);
         let mut unmarked = bytes.clone();
         unmarked[0] = b'X';
         assert_eq!(Archive::open(&unmarked).unwrap_err(), Error::BadMagic);

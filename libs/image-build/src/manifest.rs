@@ -106,6 +106,8 @@ pub struct Manifest {
     /// The `component` and `program` entries, in order
     pub(crate) components: Vec<ManifestEntry>,
     pub(crate) resources: Vec<ResourceEntry>,
+    /// The `withhold` compatible strings
+    pub(crate) withheld: Vec<String>,
 }
 
 impl Manifest {
@@ -191,6 +193,7 @@ impl Manifest {
                     );
                     self.nucleus = Some(binary(node));
                 }
+                "withhold" => self.withheld.extend(strings(node)),
                 key @ ("privileged" | "cpu-start") => self.pie_entries.push(PieEntry {
                     key: key.to_string(),
                     name: identifier(list, node),
@@ -413,6 +416,7 @@ fn settings_of(list: List<'_>, kind: &str, name: &str, node: &KdlNode) -> Settin
         layout: switch(node, "layout"),
         device_tree: switch(node, "device-tree"),
         dispatcher: switch(node, "dispatcher"),
+        shares_kernel_page: switch(node, "shares-kernel-page"),
         nodes,
         cores: setting(node, "cores").map(|cores| {
             cores

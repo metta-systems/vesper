@@ -13,6 +13,7 @@ include "kernel/kickstart/boot.compdl"
 // The mailbox component, through which the controller's power domain is switched on.
 driver "mailbox" {
     binary "mailbox"
+    shares-kernel-page #true
 }
 
 driver "usb" {

@@ -18,6 +18,7 @@ program "log_server" {
 // clock.
 driver "mailbox" {
     binary "mailbox"
+    shares-kernel-page #true
 }
 
 // The SD card controller (EMMC2 on the Raspberry Pi 4, the SD controller on
@@ -29,8 +30,8 @@ driver "sd" {
 }
 
 // The PCIe root complex (the VL805's on the Raspberry Pi 4, RP1's on the
-// Raspberry Pi 5): it logs the link, the functions behind it with their BARs,
-// and whether an MSI raised in software arrives; then it serves pci_v1.
+// Raspberry Pi 5): it logs the link and the functions behind it with their
+// BARs; then it serves pci_v1.
 driver "pcie" {
     binary "pcie-brcmstb"
     pci-host #true

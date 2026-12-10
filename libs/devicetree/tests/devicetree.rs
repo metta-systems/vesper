@@ -74,8 +74,8 @@ mod tests {
             vesper_devicetree::{
                 dma_address, find_compatible, has_path,
                 pci::{
-                    PciRange, PciSpace, Reset, brcm_msi_offset, host_bridge_of, is_host_bridge,
-                    msi_parent, msi_range, pci_dma_ranges, pci_function, pci_ranges, resets,
+                    PciRange, PciSpace, Reset, host_bridge_of, is_host_bridge, msi_parent,
+                    msi_range, pci_dma_ranges, pci_function, pci_ranges, resets,
                 },
                 phandle, primecell_periphid,
             },
@@ -268,7 +268,6 @@ mod tests {
                 // GIC SPI 128 up, rising edge.
                 assert_eq!(range.cells(), [0, 0x80, 1]);
                 assert_eq!(range.count, 64);
-                assert_eq!(brcm_msi_offset(&mip), 0);
                 let (rescal, _) =
                     find_compatible(index, &["brcm,bcm7216-pcie-sata-rescal"]).expect("rescal");
                 let (bridge_resets, _) =

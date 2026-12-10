@@ -288,15 +288,6 @@ pub fn msi_range(tree: &DevTreeIndex<'_, '_>, controller: &Node<'_, '_, '_>) -> 
     })
 }
 
-/// The vector number an MSI controller's first `msi-ranges` interrupt
-/// stands for: its `brcm,msi-offset` (the `brcm,bcm2712-mip` binding), zero
-/// without one.
-pub fn brcm_msi_offset(controller: &Node<'_, '_, '_>) -> u32 {
-    property(controller, "brcm,msi-offset")
-        .and_then(|prop| prop.u32(0).ok())
-        .unwrap_or(0)
-}
-
 /// One entry of a node's `resets` (the reset binding): the reset controller
 /// and the reset's specifier, with its `reset-names` entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

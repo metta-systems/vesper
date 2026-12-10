@@ -67,6 +67,9 @@ pub struct ElfImage {
     /// Device tree `compatible` strings from a driver's `.driver_compatible`
     /// section (empty for other components)
     pub driver_compatible: Vec<String>,
+    /// Whether the driver serves only nodes without children (a
+    /// `.driver_leaf_nodes_only` section, `driver_leaf_nodes_only!`)
+    pub driver_leaf_nodes_only: bool,
     /// The further Threads from a driver's `.driver_threads` section
     pub driver_threads: Vec<DriverThread>,
     /// The `libdevice_driver::Priority` level of the first Thread, from the
@@ -121,6 +124,7 @@ impl ElfImage {
         let mut bss = None;
         let mut exports = Vec::new();
         let mut driver_compatible = Vec::new();
+        let mut driver_leaf_nodes_only = false;
         let mut driver_threads = Vec::new();
         let mut entry_priority = 0;
         let mut entry_cores = 0;
@@ -141,6 +145,10 @@ impl ElfImage {
             }
             if name == ".driver_threads" {
                 driver_threads = parse_threads(&content(), path);
+                continue;
+            }
+            if name == ".driver_leaf_nodes_only" {
+                driver_leaf_nodes_only = true;
                 continue;
             }
             if name == ".entry_priority" {
@@ -208,6 +216,7 @@ impl ElfImage {
             symbols,
             exports,
             driver_compatible,
+            driver_leaf_nodes_only,
             driver_threads,
             entry_priority,
             entry_cores,
@@ -843,6 +852,9 @@ struct Settings {
     /// Whether the program is the root dispatcher (`dispatcher #true`):
     /// Kickstart binds its Thread to the root Scheduler instead of starting it
     dispatcher: bool,
+    /// Whether the driver receives a device Frame for a kernel-owned page
+    /// its node's registers share (`shares-kernel-page #true`)
+    shares_kernel_page: bool,
     /// Full paths of device tree nodes a driver serves besides its
     /// `compatible` strings (`nodes "..." ...`)
     nodes: Vec<String>,
@@ -1067,7 +1079,7 @@ pub fn bundle_components_replacing(
         "the image's imports do not fit its exports:\n{}",
         problems.join("\n")
     );
-    let length = write_archive(&out, &archived, &archived_resources);
+    let length = write_archive(&out, &archived, &archived_resources, &manifest.withheld);
     render_components(length);
 }
 
@@ -1078,8 +1090,9 @@ fn write_archive(
     out: &Path,
     components: &[archive::ComponentEntry],
     resources: &[archive::ResourceEntry],
+    withheld: &[String],
 ) -> usize {
-    let bytes = archive::write(components, resources);
+    let bytes = archive::write(components, resources, withheld);
     let read = archive::Archive::open(&bytes)
         .unwrap_or_else(|error| panic!("the archive does not read back: {error:?}"));
     for component in components {
@@ -1206,6 +1219,8 @@ fn archive_entry(
         layout: settings.layout,
         device_tree: settings.device_tree,
         dispatcher: settings.dispatcher,
+        leaf_nodes_only: image.driver_leaf_nodes_only,
+        shares_kernel_page: settings.shares_kernel_page,
         priority: image.entry_priority,
         // The manifest's `cores` overrides every Thread's declaration (SMP-33).
         cores: settings.cores.unwrap_or(image.entry_cores),

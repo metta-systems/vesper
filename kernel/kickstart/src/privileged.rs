@@ -251,19 +251,9 @@ pub fn handoff() -> Option<&'static PlatformHandoff> {
 /// Most physical MMIO ranges the kernel drives through privileged components.
 const MAX_KERNEL_OWNED: usize = MAX_CONTROLLERS * MAX_REGIONS + MAX_WITHHELD;
 
-/// Most extra ranges withheld by compatible string (see [`WITHHELD`]).
+/// Most extra ranges withheld by compatible string (the image list's
+/// `withhold` entries).
 const MAX_WITHHELD: usize = 4;
-
-/// Interrupt controllers never handed out as device memory even when no
-/// loaded component drives them: the ARM local interrupt block also holds
-/// the core timer controls.
-pub const WITHHELD: &[&str] = &["brcm,bcm2836-l1-intc"];
-
-/// Drivers of these nodes receive a device Frame for a kernel-owned page their
-/// registers share: on the Raspberry Pi 3 the `VideoCore` mailbox lies in the
-/// BCM interrupt controller's page, and the mailbox component is the one
-/// holder of that page besides the kernel.
-pub const SHARES_KERNEL_PAGES: &[&str] = &["brcm,bcm2835-mbox"];
 
 /// The physical MMIO ranges of the loaded component's controllers: hardware
 /// the kernel drives itself, never handed out as device memory.
@@ -296,8 +286,8 @@ pub fn kernel_owned_ranges() -> &'static [(u64, u64)] {
     &ranges[..*count]
 }
 
-/// Withhold `[start, start + size)` from device memory: a node matching
-/// [`WITHHELD`]. Called while kickstart walks the device tree at EL2.
+/// Withhold `[start, start + size)` from device memory: a node matching a
+/// `withhold` entry. Called while kickstart walks the device tree at EL2.
 pub fn withhold(start: u64, size: u64) {
     // SAFETY: see `KernelOwnedCell`: written only at EL2, before any reader.
     let (ranges, count) = unsafe { &mut *KERNEL_OWNED.0.get() };

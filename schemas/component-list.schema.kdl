@@ -30,6 +30,12 @@ document {
             node ref="[id=\"binary\"]"
         }
     }
+    node withhold description="Compatible strings whose nodes are never handed out as device memory, even when no component drives them" {
+        value {
+            type string
+            min 1
+        }
+    }
     node privileged description="An interrupt-controller component (EL1)" {
         value ref="[id=\"text\"]"
         children {
@@ -55,6 +61,10 @@ document {
             node ref="[id=\"serial\"]"
             node ref="[id=\"layout\"]"
             node ref="[id=\"device-tree\"]"
+            node shares-kernel-page description="It receives a device Frame for a kernel-owned page its node's registers share" {
+                max 1
+                value ref="[id=\"flag\"]"
+            }
         }
     }
     node program description="A program: Kickstart starts one instance at boot" {

@@ -1125,9 +1125,8 @@ impl<Registers: Mmio> ConfigSpace for Config<'_, Registers> {
 
 // ── The BCM2712's MSI controller ──────────────────────────────────────────
 
-/// The MIP's registers: raise, clear, and per host (the ARM) and VPU
-/// configuration and masks, in low and high halves of its 64 vectors.
-const MIP_RAISE: usize = 0x00;
+/// The MIP's registers: per host (the ARM) and VPU configuration and masks,
+/// in low and high halves of its 64 vectors.
 const MIP_CONFIG_LOW_HOST: usize = 0x20;
 const MIP_CONFIG_HIGH_HOST: usize = 0x30;
 const MIP_MASK_LOW_HOST: usize = 0x40;
@@ -1144,12 +1143,6 @@ pub fn set_up_mip(mip: &mut impl Mmio) {
     mip.write(MIP_MASK_HIGH_VPU, u32::MAX);
     mip.write(MIP_CONFIG_LOW_HOST, u32::MAX);
     mip.write(MIP_CONFIG_HIGH_HOST, u32::MAX);
-}
-
-/// Raise MIP vector `vector` from software: the word a device's MSI writes
-/// to the doorbell, which is this register.
-pub fn raise_mip(mip: &mut impl Mmio, vector: u32) {
-    mip.write(MIP_RAISE, vector);
 }
 
 // ── The BCM2712's reset controllers ───────────────────────────────────────

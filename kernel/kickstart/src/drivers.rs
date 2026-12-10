@@ -62,10 +62,11 @@
 //! (`driver_threads!`) are declared and started like a driver's.
 //!
 //! A node whose registers touch a page the kernel keeps is skipped, unless its
-//! driver serves a compatible string on `privileged::SHARES_KERNEL_PAGES`: that
-//! driver receives a device Frame minted for the page. An SD host controller
-//! node with a child node has an SDIO device on it (a Wi-Fi chip) and is
-//! skipped too. Kickstart never calls into a driver.
+//! driver's image list entry says `shares-kernel-page #true`: that driver
+//! receives a device Frame minted for the page. A node with a child node is
+//! skipped too when its driver serves only leaf nodes
+//! (`driver_leaf_nodes_only!`, an SD host controller whose node may hold an
+//! SDIO device). Kickstart never calls into a driver.
 //!
 //! Untypeds, Notifications, Times and `IRQHandler`s are outside the
 //! `CopyDerive`/`Move` allowlist, so Kickstart grants them bootstrap-only: it
@@ -78,7 +79,6 @@ use {
             kernel_owned_device_ranges, video_untypeds,
         },
         device_tree,
-        privileged::SHARES_KERNEL_PAGES,
         serial::SerialChannelParts,
     },
     libaddress::PhysAddr,
@@ -100,8 +100,8 @@ use {
         interrupts::{MAX_INTERRUPT_CELLS, distinct_interrupts, interrupt_named},
         is_compatible, is_enabled, linked_phandle, node_by_phandle,
         pci::{
-            PciRange, PciSpace, brcm_msi_offset, host_bridge_of, msi_parent, msi_range,
-            pci_dma_ranges, pci_function, pci_ranges, resets,
+            PciRange, PciSpace, host_bridge_of, msi_parent, msi_range, pci_dma_ranges,
+            pci_function, pci_ranges, resets,
         },
         phandle, primecell_periphid, reg, regions, write_path,
     },
@@ -447,42 +447,16 @@ fn pci_host_record(
         } else {
             MSI_CONTROLLER
         };
-        if let (Some(region), Some(range)) = (links.msi_region, msi_range(tree, &controller)) {
+        if let (Some(region), Some(_)) = (links.msi_region, msi_range(tree, &controller)) {
             record.msi.region = region as u64;
             // The doorbell is a PCI address: its `reg` entry is kept as
             // written, untranslated.
             record.msi.doorbell = reg(&controller).nth(1).map_or(0, |doorbell| doorbell.start);
-            record.msi.first_vector = u64::from(brcm_msi_offset(&controller));
-            record.msi.vector_count = u64::from(range.count);
         }
     }
     record.reset_count = links.reset_count as u64;
     record.resets = links.resets;
     record
-}
-
-/// The interrupt the last vector of `node`'s MSI controller raises, when
-/// that controller is another node with one line per vector: its first
-/// `msi-ranges` specifier, moved on by its `brcm,msi-offset` and the vector
-/// count less one (the `brcm,bcm2712-mip` binding, whose lines are GIC SPIs,
-/// the number in the second cell). RP1's MSI-X vector *n* goes to MIP vector
-/// *n*, and RP1 has fewer vectors than the MIP, so the last one stays free for
-/// the bridge driver's self-test.
-fn last_msi_interrupt(
-    tree: &'static DevTreeIndex<'static, 'static>,
-    node: &Node<'static, 'static, 'static>,
-) -> Option<libdevicetree::interrupts::Interrupt> {
-    let controller = msi_parent(tree, node).filter(|parent| !same_node(parent, node))?;
-    let range = msi_range(tree, &controller)?;
-    let mut cells = [0; MAX_INTERRUPT_CELLS];
-    let count = range.cells().len().min(MAX_INTERRUPT_CELLS);
-    cells[..count].copy_from_slice(&range.cells()[..count]);
-    *cells.get_mut(1)? += brcm_msi_offset(&controller) + range.count.checked_sub(1)?;
-    Some(libdevicetree::interrupts::Interrupt {
-        controller: range.controller,
-        cell_count: u32::try_from(count).ok()?,
-        cells,
-    })
 }
 
 /// Whether every ancestor of `node` is enabled.
@@ -504,19 +478,9 @@ fn kernel_owned(page: u64) -> bool {
         .any(|&(start, size)| page < start + size && start < page + PAGE)
 }
 
-/// The compatible strings of SD host controllers, whose node may hold an
-/// SDIO device instead of a card slot. Such a node lists the device as a
-/// child (the Raspberry Pi 5's `mmc@1100000` its Wi-Fi chip, `wifi@1`), and
-/// it is left undriven.
-const SD_HOST_COMPATIBLES: [&str; 3] = [
-    "brcm,bcm2711-emmc2",
-    "brcm,bcm2712-sdhci",
-    "brcm,bcm2835-sdhci",
-];
-
 /// Every enabled node some driver of `drivers` serves, the first matching
-/// driver taking it; an SD host controller node with a device on it is not
-/// served ([`SD_HOST_COMPATIBLES`]).
+/// driver taking it; a node with a device on it is not served by a driver
+/// that serves only leaf nodes (`driver_leaf_nodes_only!`).
 fn plan(
     drivers: impl Iterator<Item = archive::Component<'static>> + Clone,
 ) -> ([Option<Instance>; MAX_DRIVER_INSTANCES], usize) {
@@ -547,12 +511,11 @@ fn plan(
             continue;
         };
         let name = node.name().unwrap_or("?");
-        let matched = driver.compatible().nth(compatible_index);
-        if matched.is_some_and(|compatible| SD_HOST_COMPATIBLES.contains(&compatible))
+        if driver.leaf_nodes_only()
             && let Some(device) = node.children().next()
         {
             crate::early_println!(
-                "🥾 Driver {}: {name} has {} on it, not a card slot, skipped",
+                "🥾 Driver {}: {name} has {} on it, skipped",
                 driver.name(),
                 device.name().unwrap_or("a device")
             );
@@ -565,9 +528,7 @@ fn plan(
             );
             continue;
         };
-        let shares_kernel_pages =
-            matched.is_some_and(|compatible| SHARES_KERNEL_PAGES.contains(&compatible));
-        if !shares_kernel_pages && instance.pages().iter().any(|&page| kernel_owned(page)) {
+        if !driver.shares_kernel_page() && instance.pages().iter().any(|&page| kernel_owned(page)) {
             crate::early_println!(
                 "🥾 Driver {}: {name} shares a page with the kernel, skipped",
                 driver.name()
@@ -1602,7 +1563,7 @@ pub fn load_drivers(
         init.regions = instance.regions;
         for (record, &page) in init.pages.iter_mut().zip(instance.pages()) {
             *record = if kernel_owned(page) {
-                // Only a driver on `SHARES_KERNEL_PAGES` gets here: no device
+                // Only a `shares-kernel-page` driver gets here: no device
                 // Untyped covers the page, so the Frame is minted directly.
                 crate::early_println!(
                     "🥾 Driver {}: {name} receives the kernel-owned page {page:#x}",
@@ -1866,13 +1827,6 @@ pub fn load_drivers(
             .carved_id()
             .unwrap_or_else(|error| panic!("🥾 Notification identity: {:?}", error.code()));
         let mut interrupt_count = 0;
-        // A PCI host bridge whose MSIs another controller turns into one line
-        // per vector also gets its last vector's line, after the node's own.
-        let self_test_msi = instance
-            .node
-            .as_ref()
-            .filter(|_| driver.extra() == Extra::PciHost)
-            .and_then(|node| last_msi_interrupt(tree, node));
         // A PCI host bridge that serves its own MSIs raises them on the line
         // its `interrupt-names` calls `msi`.
         let own_msi = instance
@@ -1882,12 +1836,10 @@ pub fn load_drivers(
             .and_then(|node| interrupt_named(tree, node, "msi"));
         // A line the node lists more than once (channels sharing it) is
         // issued once, at its first position.
-        for (interrupt, is_msi) in instance
+        for interrupt in instance
             .node
             .iter()
             .flat_map(|node| distinct_interrupts(tree, node))
-            .map(|interrupt| (interrupt, false))
-            .chain(self_test_msi.map(|interrupt| (interrupt, true)))
             .take(MAX_INTERRUPTS)
         {
             let Some(controller) = controllers.index_of(interrupt.controller) else {
@@ -1943,7 +1895,7 @@ pub fn load_drivers(
                 bits,
                 line: u64::from(issued.line),
             };
-            if is_msi || (Some(interrupt) == own_msi && init.pci.msi.interrupt == NONE_INDEX) {
+            if Some(interrupt) == own_msi && init.pci.msi.interrupt == NONE_INDEX {
                 init.pci.msi.interrupt = interrupt_count as u64;
             }
             interrupt_count += 1;

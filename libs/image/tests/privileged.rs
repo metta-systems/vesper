@@ -28,7 +28,7 @@ mod tests {
 
     /// An archive holding one interrupt controller with `relocations`.
     fn archive(relocations: &[(u64, u64)]) -> Vec<u8> {
-        write(&[entry(relocations)], &[])
+        write(&[entry(relocations)], &[], &[])
     }
 
     /// One interrupt controller with `relocations`.
@@ -87,7 +87,7 @@ mod tests {
             ],
             ..entry(&[])
         };
-        let bytes = write(&[component], &[]);
+        let bytes = write(&[component], &[], &[]);
         let component = Archive::open(&bytes).unwrap().component("test").unwrap();
         let mut memory = vec![0xEE_u8; extent(component).1];
         load_into(component, &mut memory, 0).expect("fits");

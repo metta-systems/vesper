@@ -365,9 +365,13 @@ pub fn kickstart_init_el2(dtb: u32, run_entry: u64) -> ! {
             node.compat
         );
 
-        // Interrupt controllers the kernel keeps for itself even when no
-        // loaded component drives them.
-        if !node.disabled && privileged::WITHHELD.contains(&node.compat) {
+        // Nodes the kernel keeps for itself even when no loaded component
+        // drives them: the image list's `withhold` entries.
+        if !node.disabled
+            && embed::archive()
+                .withheld()
+                .any(|compat| compat == node.compat)
+        {
             privileged::withhold(node.start, node.size);
         }
 

@@ -35,6 +35,7 @@ driver "audio" {
 // The mailbox component: the player asks it for the ARM and core clocks.
 driver "mailbox" {
     binary "mailbox"
+    shares-kernel-page #true
 }
 
 driver "uart" {

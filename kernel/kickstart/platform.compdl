@@ -14,9 +14,10 @@ driver "uart" {
 
 // The VideoCore mailbox component: on the Raspberry Pi 3 its registers share
 // the BCM interrupt controller's page, which Kickstart hands it as a device
-// Frame (`privileged::SHARES_KERNEL_PAGES`).
+// Frame (`shares-kernel-page`).
 driver "mailbox" {
     binary "mailbox"
+    shares-kernel-page #true
 }
 
 // The power control: the power management node's registers halt and reset the

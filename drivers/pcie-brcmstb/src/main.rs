@@ -32,8 +32,8 @@ mod component {
         core::cell::UnsafeCell,
         libdevice_driver::{
             DriverInit, INIT_VA, Interrupt, MAX_PCI_CHILDREN, MAX_WINDOW_BLOCKS, MSI_CONTROLLER,
-            MSI_OWN, NONE_INDEX, PCI_SPACE_IO, PciWindow, Turn, Turnstile, device_address,
-            driver_compatible, driver_init, map_device_pages, skip_chunks,
+            MSI_OWN, PCI_SPACE_IO, PciWindow, Turn, Turnstile, device_address, driver_compatible,
+            driver_init, map_device_pages, skip_chunks,
         },
         liblog_client::log_println,
         libmeddle_runtime::{DataArea, IoRec},
@@ -48,7 +48,7 @@ mod component {
         },
         pcie_brcmstb::{
             Board, Bridge, Error, MSI_DATA_PATTERN, Mmio, OWN_MSI_VECTORS, RESCAL_POLLS, Setup,
-            Soc, Window, calibration_done, raise_mip, set_reset, set_up_mip, start_calibration,
+            Soc, Window, calibration_done, set_reset, set_up_mip, start_calibration,
         },
     };
 
@@ -65,13 +65,8 @@ mod component {
     /// Most functions recorded.
     const MAX_FUNCTIONS: usize = 8;
 
-    /// How long the MSI self-test waits for its interrupt.
-    const MSI_WAIT_NS: u64 = 100_000_000;
-
-    /// The bridge's own MSI vector the self-test raises; children take
-    /// vectors from 0 up.
-    const SELF_TEST_VECTOR: u32 = OWN_MSI_VECTORS - 1;
-    const _: () = assert!(MAX_PCI_CHILDREN < SELF_TEST_VECTOR as usize);
+    // Children take the bridge's own MSI vectors from 0 up, one each.
+    const _: () = assert!(MAX_PCI_CHILDREN <= OWN_MSI_VECTORS as usize);
 
     /// Rights of the BAR Frames handed to a child: to map them, and to learn
     /// their extent.
@@ -532,85 +527,21 @@ mod component {
         }
     }
 
-    /// Where the self-test raises its MSI.
-    enum MsiSource {
-        /// The last vector of the bridge's own controller
-        Own,
-        /// The last vector of the MIP
-        Mip(Registers, u32),
+    /// Route every vector of the MSI controller (the BCM2712 MIP) to the ARM,
+    /// before any child's MSI-X vector is programmed to it.
+    fn set_up_msi_controller(init: &DriverInit) {
+        let Some(mut mip) = registers(init, init.pci.msi.region) else {
+            log_println!("pcie: MSI controller registers not mapped");
+            return;
+        };
+        set_up_mip(&mut mip);
     }
 
-    /// The interrupt kickstart names in `pci.msi.interrupt`: the bridge's
-    /// `msi` line, or the MSI controller's line of its last vector.
+    /// The bridge's `msi` line, which Kickstart names in `pci.msi.interrupt`.
     fn msi_interrupt(init: &DriverInit) -> Option<Interrupt> {
         usize::try_from(init.pci.msi.interrupt)
             .ok()
             .and_then(|index| init.interrupts().get(index).copied())
-    }
-
-    /// Raise one MSI vector from software and wait for its interrupt.
-    fn msi_self_test(init: &DriverInit, bridge: &mut Bridge<Registers>) {
-        let (handler, mut source) = match init.pci.msi.kind {
-            MSI_OWN => (msi_interrupt(init), MsiSource::Own),
-            MSI_CONTROLLER if init.pci.msi.interrupt != NONE_INDEX => {
-                let Some(mut mip) = registers(init, init.pci.msi.region) else {
-                    log_println!("pcie: MSI controller registers not mapped");
-                    return;
-                };
-                set_up_mip(&mut mip);
-                let last_vector =
-                    (init.pci.msi.first_vector + init.pci.msi.vector_count).saturating_sub(1);
-                (
-                    msi_interrupt(init),
-                    MsiSource::Mip(mip, u32::try_from(last_vector).unwrap_or(0)),
-                )
-            }
-            _ => {
-                log_println!("pcie: no MSI controller to test");
-                return;
-            }
-        };
-        let Some(handler) = handler else {
-            log_println!("pcie: no MSI interrupt line");
-            return;
-        };
-        IrqHandlerKey::from_key(RawKey::from_wire(handler.handler))
-            .ack()
-            .unwrap_or_else(|error| panic!("pcie: interrupt Ack failed: {:?}", error.code()));
-        match &mut source {
-            MsiSource::Own => bridge.raise_own_msi(SELF_TEST_VECTOR),
-            MsiSource::Mip(mip, vector) => raise_mip(mip, *vector),
-        }
-        let arrived = match notification(init).await_bits(MSI_WAIT_NS) {
-            Ok(bits) => bits & handler.bits != 0,
-            Err(CapError::TimedOut { .. }) => false,
-            Err(error) => panic!("pcie: MSI wait failed: {:?}", error.code()),
-        };
-        let pending = if init.pci.msi.kind == MSI_OWN {
-            bridge.take_own_msis()
-        } else {
-            0
-        };
-        if arrived {
-            log_println!(
-                "pcie: MSI raised in software arrived on line {}{}",
-                handler.line,
-                if init.pci.msi.kind == MSI_OWN {
-                    if pending & 1 << SELF_TEST_VECTOR != 0 {
-                        ", its vector pending"
-                    } else {
-                        ", no vector pending"
-                    }
-                } else {
-                    ""
-                }
-            );
-        } else {
-            log_println!(
-                "pcie: MSI raised in software did not arrive on line {}",
-                handler.line
-            );
-        }
     }
 
     fn main(init_va: u64) -> ! {
@@ -710,7 +641,9 @@ mod component {
                             0
                         }
                     };
-                msi_self_test(init, &mut bridge);
+                if init.pci.msi.kind == MSI_CONTROLLER {
+                    set_up_msi_controller(init);
+                }
                 // SAFETY: the component has not said it is ready, so no
                 // caller holds a turn yet.
                 let shared = unsafe { &mut *STATE.0.get() };

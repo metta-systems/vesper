@@ -12,6 +12,11 @@ nucleus {
 // interrupt controller whose `compatible` list matches the device tree's root
 // interrupt controller; one image carries them all.
 
+// Never handed out as device memory, even where no component drives it (the
+// Raspberry Pi 4): the ARM local interrupt block also holds the core timer
+// controls.
+withhold "brcm,bcm2836-l1-intc"
+
 privileged "bcm2836" {
     binary "irqchip-bcm2836"
 }

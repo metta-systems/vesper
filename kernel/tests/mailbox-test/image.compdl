@@ -11,6 +11,7 @@ include "kernel/kickstart/boot.compdl"
 
 driver "mailbox" {
     binary "mailbox"
+    shares-kernel-page #true
 }
 
 program "client" {

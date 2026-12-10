@@ -11,6 +11,7 @@ include "kernel/kickstart/boot.compdl"
 // clock.
 driver "mailbox" {
     binary "mailbox"
+    shares-kernel-page #true
 }
 
 driver "sd" {

@@ -71,7 +71,8 @@ mod component {
         libblock_channel::{BLOCK_BYTES, BlockChannel, Header, Op, Refusal, Status, admit, shape},
         libdevice_driver::{
             DEVICE_WINDOW_VA, DriverInit, ExportedArea, INIT_VA, MAX_DEVICE_PAGES, NO_BUS_ADDRESS,
-            device_address, driver_compatible, driver_init, map_device_pages,
+            device_address, driver_compatible, driver_init, driver_leaf_nodes_only,
+            map_device_pages,
         },
         libio_channel::{DataArea, IoRec, NoEvent, Packet},
         liblog_client::log_println,
@@ -104,6 +105,9 @@ mod component {
     );
     #[cfg(not(qemu))]
     driver_compatible!("brcm,bcm2711-emmc2", "brcm,bcm2712-sdhci");
+    // A controller node with an SDIO device on it (the Raspberry Pi 5's Wi-Fi)
+    // has no card slot.
+    driver_leaf_nodes_only!();
 
     /// `DriverInit::compatible_index` of `brcm,bcm2712-sdhci`, whose node's
     /// second register range is its configuration block.

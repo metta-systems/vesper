@@ -68,4 +68,4 @@ Not decisions to make now and not planned work; revisit only if the project need
   (`via role sd-card`) and bound by the image list or the device tree, or an
   image list that overrides a component's providers per import. It is the same
   work as removing board names from generic components (`doc/split.md`, what
-  the split has to untangle, item 3).
+  is left, step 3).

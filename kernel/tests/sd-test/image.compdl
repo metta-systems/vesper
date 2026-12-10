@@ -10,6 +10,7 @@ include "kernel/kickstart/boot.compdl"
 // The mailbox component, through which the controller learns the core clock.
 driver "mailbox" {
     binary "mailbox"
+    shares-kernel-page #true
 }
 
 // The gpio component, through which the controller routes the card's pins.
