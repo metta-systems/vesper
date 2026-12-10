@@ -705,17 +705,13 @@ mod tests {
 
     /// No floating point in the library's source: no `f32`/`f64` and no
     /// float literal outside comments (the tables are built by `build.rs`).
-    /// The one exception is `float.rs`, the f64 engine, compiled only with
-    /// `fp-mode`: the other files name its types through it.
+    /// The f64 engine is a crate of its own, `vesper-synth-float`.
     #[test]
     fn library_source_has_no_floating_point() {
         let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut checked = 0;
         for entry in fs::read_dir(source).unwrap() {
             let path = entry.unwrap().path();
-            if path.file_name().is_some_and(|name| name == "float.rs") {
-                continue;
-            }
             let text = fs::read_to_string(&path).unwrap();
             for (number, line) in text.lines().enumerate() {
                 let code = line.split("//").next().unwrap();

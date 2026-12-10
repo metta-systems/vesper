@@ -37,7 +37,9 @@ profile user-fp {
     cargo-config "profile.release.package.metta-compositor-core.opt-level=3"
     cargo-config "profile.release.package.compositor.opt-level=3"
     cargo-config "profile.release.package.vesper-synth.opt-level=3"
+    cargo-config "profile.release.package.vesper-synth-float.opt-level=3"
     cargo-config "profile.release.package.midi-synth.opt-level=3"
+    cargo-config "profile.release.package.midi-synth-fp.opt-level=3"
 }
 profile chainboot {
     linker-script "bin/chainboot/src/link.ld"

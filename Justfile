@@ -362,12 +362,12 @@ _build-midi-player board=boards features='qemu' image_features=features: (_alrun
 # Build the midi-test e2e kernel: the MIDI synthesiser, a player program with the test song (Bach's Prelude in C, with the bank trimmed to it, both in userspace/midi-synth/fixtures), audio-test's drivers, the mailbox, the PL011 and the log server; no Wood, compositor or USB
 _build-midi-test board=boards: (_build-components board 'qemu' test_kernel_features) (_build-midi-player board 'qemu' test_kernel_features) (_build-test-kernel 'midi-test' board)
 
-# Build the MIDI synthesiser with the f64 engine, `midi-synth-fp` (AUDIO-20): the
-# midi-synth package with `fp-mode`, for the hard-float target, an FP component (its Cargo.toml names it `hard-float`).
-# The two synthesiser crates build at opt-level 3 (the `user-fp` profile): the workspace's 's' keeps
-# rustc's vectorizers off, and fat LTO optimises at the linked crate's level, so midi-synth needs
-# it too (`_synth-fp-vectorized` checks the result)
-_build-midi-synth-fp board=boards features='qemu' image_features=features crate_features=(features + (if features == '' { '' } else { ',' }) + 'fp-mode'): (_alruna-build 'midi-synth' board 'user-fp' crate_features image_features)
+# Build the MIDI synthesiser with the f64 engine, `midi-synth-fp` (AUDIO-20): a package of its
+# own (midi-synth's component with vesper-synth-float), for the hard-float target, an FP component
+# (its Cargo.toml says `hard-float`). The synthesiser crates build at opt-level 3 (the `user-fp`
+# profile): the workspace's 's' keeps rustc's vectorizers off, and fat LTO optimises at the linked
+# crate's level, so midi-synth-fp needs it too (`_synth-fp-vectorized` checks the result)
+_build-midi-synth-fp board=boards features='qemu' image_features=features: (_alruna-build 'midi-synth-fp' board 'user-fp' features image_features)
 
 # Build midi-test with `midi-synth-fp` in place of the integer synthesiser (its `fp-mode`
 # feature): target/images/midi-test-fp-mode-<config>.bin
@@ -1133,7 +1133,7 @@ _run-midi image hash log_stem fp='':
     expect() { grep -a -q "$1" "$log" || { echo "midi-test: $2; see $log"; exit 1; }; }
     expect "midi-synth: ready" "the MIDI synthesiser did not start"
     expect "midi-synth: open at 100000000/2268 (44091.710) Hz" "the player did not open the synthesiser at the audio driver's rate"
-    if [ -n "{{ fp }}" ]; then expect "midi-synth: f64 engine (fp-mode)" "the synthesiser is not the fp-mode one"; fi
+    if [ -n "{{ fp }}" ]; then expect "midi-synth: f64 engine (midi-synth-fp)" "the synthesiser is not midi-synth-fp"; fi
     expect "midi-player: song: 4676 bytes, division 384 ticks per quarter, tempo 1000000 us per quarter (60 bpm)" "the player did not read its song"
     expect "midi-player: song: first notes: ch" "the player did not log the first notes"
     expect "midi-synth: a song of 4676 bytes plays" "the synthesiser did not take the song"
@@ -1328,8 +1328,8 @@ _test-fp-scan-host:
 _test-chainboot-host: (_host-test 'vesper-chainboot-protocol' 'chainboot_protocol')
     cargo test -p chainofcommand
 
-# Run the music synthesiser's host tests: tables, zones, envelope, pitch, loops, controllers, sequencer timing, render-split independence, no floating point; and the MIDI synthesiser component's midi_synth_v1 session (packets, chunked songs, controls, refusals, the start hashes _test-wood and _test-midi check, the peak voice count); both again with `fp-mode` (the engine packet, the f64 engine against the integer one on the test song and on single notes, the start hash _test-midi-fp checks); midi-test's player library (the song's timing and first notes, the position, the level meter); sf2-trim's check of the test bank and wad-music's song export; and, in the userspace/wood submodule, Room's tests on the shareware IWAD's music with the trimmed SC-55 bank (what it keeps, rustysynth loading it, golden hashes, loudness against rustysynth)
-_test-vesper-synth: (_host-test 'vesper-synth' 'synth') (_host-test 'midi-synth' 'session') (_host-test 'vesper-synth' 'synth' 'host-tests,fp-mode') (_host-test 'midi-synth' 'session' 'host-tests,fp-mode') (_host-test 'midi-player' 'song')
+# Run the music synthesiser's host tests: tables, zones, envelope, pitch, loops, controllers, sequencer timing, render-split independence, no floating point; and the MIDI synthesiser component's midi_synth_v1 session (packets, chunked songs, controls, refusals, the start hashes _test-wood and _test-midi check, the peak voice count, and with vesper-synth-float's f64 engine the engine packet, the f64 engine against the integer one on the test song and on single notes, the start hash _test-midi-fp checks); midi-test's player library (the song's timing and first notes, the position, the level meter); sf2-trim's check of the test bank and wad-music's song export; and, in the userspace/wood submodule, Room's tests on the shareware IWAD's music with the trimmed SC-55 bank (what it keeps, rustysynth loading it, golden hashes, loudness against rustysynth)
+_test-vesper-synth: (_host-test 'vesper-synth' 'synth') (_host-test 'midi-synth' 'session') (_host-test 'midi-player' 'song')
     cargo test -p sf2-trim -p wad-music
     just --justfile userspace/wood/room/Justfile test-music
 
@@ -1460,8 +1460,8 @@ _cross-clippy-audio board=boards features='': _alruna
 # Lint just the audio crates: the target build with and without `qemu`, and their host tests (much shorter than `clippy`)
 _clippy-audio: (_cross-clippy-audio boards '') (_cross-clippy-audio boards 'qemu') (_host-clippy 'cprman-bcm2835' 'cprman') (_host-clippy 'dma-bcm2835' 'dma') (_host-clippy 'spi-bcm2835' 'spi') (_host-clippy 'audio-pwm-bcm2835' 'pwm') (_host-clippy 'audio-pwm-bcm2835' 'stream')
 
-# Lint Wood's music synthesiser: the library, the MIDI synthesiser component and midi-test's player (with and without `qemu`) for the target, the library and the component with `fp-mode` for the hard-float target, their host tests (also with `fp-mode`), the bank-trimming tool (sf2-trim) and Wood's song export (wad-music)
-_clippy-vesper-synth: _alruna (_host-clippy 'vesper-synth' 'synth') (_host-clippy 'midi-synth' 'session') (_host-clippy 'vesper-synth' 'synth' 'host-tests,fp-mode') (_host-clippy 'midi-synth' 'session' 'host-tests,fp-mode') (_host-clippy 'midi-player' 'song')
+# Lint Wood's music synthesiser: the library, the MIDI synthesiser component and midi-test's player (with and without `qemu`) for the target, the f64 engine and midi-synth-fp for the hard-float target, their host tests, the bank-trimming tool (sf2-trim) and Wood's song export (wad-music)
+_clippy-vesper-synth: _alruna (_host-clippy 'vesper-synth' 'synth') (_host-clippy 'midi-synth' 'session') (_host-clippy 'midi-player' 'song')
     {{ alruna }} run --boards '{{ boards }}' --profile lint --rustflags '--cfg test_image' -- \
     cargo clippy {{ target_json }} {{ rust_std }} -p vesper-synth -p midi-synth -p midi-synth-server -p midi-synth-client -p midi-player \
       -- --deny warnings --allow deprecated
@@ -1470,7 +1470,7 @@ _clippy-vesper-synth: _alruna (_host-clippy 'vesper-synth' 'synth') (_host-clipp
       -- --deny warnings --allow deprecated
     VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ boards }}' --profile lint --rustflags '--cfg qemu' -- \
     cargo clippy -Zjson-target-spec --target='{{ justfile_directory() / 'targets' / fp_target + '.json' }}' {{ rust_std }} \
-      -p vesper-synth -p midi-synth --features midi-synth/fp-mode \
+      -p vesper-synth-float -p midi-synth-fp \
       -- --deny warnings --allow deprecated
     RUSTFLAGS="{{ fixed_rustflags }}" cargo clippy -p sf2-trim -p wad-music --all-targets -- --deny warnings --allow deprecated
 
@@ -1500,16 +1500,16 @@ _synth-no-float: (_alruna-build 'midi-synth' boards 'user')
     echo "midi-synth component: no soft-float routines linked"
 
 # Check that the f64 engine's mixing loop is vectorized in the linked midi-synth-fp
-# (AUDIO-20): `vesper_synth::float::mix_run` must hold two-lane f64 multiplies and adds
+# (AUDIO-20): `vesper_synth_float::mix_run` must hold two-lane f64 multiplies and adds
 # (`fmul`/`fadd` on `.2d`). Fails as well when the function is not found, so it cannot pass on
 # nothing
 _synth-fp-vectorized: (_build-midi-synth-fp boards 'qemu')
     #!/usr/bin/env bash
     set -euo pipefail
     binary="{{ target_root / boards + '-qemu' + profile_suffix / fp_target / image_profile / 'midi-synth-fp' }}"
-    listing=$(rust-objdump -d --demangle "$binary" | awk '/vesper_synth::float::mix_run>:/{found=1;next} found&&/^$/{found=0} found')
+    listing=$(rust-objdump -d --demangle "$binary" | awk '/vesper_synth_float::mix_run>:/{found=1;next} found&&/^$/{found=0} found')
     total=$(echo "$listing" | grep -c '^ ' || true)
-    [ "$total" -gt 0 ] || { echo "vesper_synth::float::mix_run not found in $binary"; exit 1; }
+    [ "$total" -gt 0 ] || { echo "vesper_synth_float::mix_run not found in $binary"; exit 1; }
     multiplies=$(echo "$listing" | grep -cE 'fmul[[:space:]]+v[0-9]+\.2d' || true)
     adds=$(echo "$listing" | grep -cE 'fadd[[:space:]]+v[0-9]+\.2d' || true)
     echo "mix_run: $total instructions, $multiplies fmul and $adds fadd on two f64 lanes"

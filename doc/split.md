@@ -225,7 +225,7 @@ untrusted input.
 | `debug_kernel` cfg and features | a variant of the whole build, `--cfg debug_kernel` only (decision 12); `DebugConsole` absent from production builds, components included |
 | `test_image` cfg | a variant of the whole build of every test kernel, `--cfg test_image` (decision 13); the report key absent from production builds |
 | soft or hard float | a property of the component, in its own metadata (done: `[package.metadata.vesper] hard-float`) |
-| `fp-mode` and similar | a second package |
+| `fp-mode` and similar | a second package (done: `vesper-synth-float`, a crate plugging the f64 engine into `vesper-synth`, and `midi-synth-fp`, a component package; no component has a cargo feature) |
 
 Each component then carries what is its own: kind (EL0, privileged), hard float, linker script,
 features. Today these are in the Justfile, the target specs and `.cargo/config.toml`.

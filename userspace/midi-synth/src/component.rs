@@ -34,7 +34,7 @@ static OWNER: AtomicU64 = AtomicU64::new(0);
 /// start, used by `service` on the client's Thread afterwards.
 struct Shared {
     locked: AtomicBool,
-    session: UnsafeCell<Option<Session<'static>>>,
+    session: UnsafeCell<Option<Session<'static, crate::Extra>>>,
 }
 
 // SAFETY: `session` is touched only while `locked` is held.
@@ -43,7 +43,10 @@ unsafe impl Sync for Shared {}
 impl Shared {
     /// Run `body` on the session, holding the lock; `None` before start-up
     /// built it.
-    fn with<Answer>(&self, body: impl FnOnce(&mut Session<'static>) -> Answer) -> Option<Answer> {
+    fn with<Answer>(
+        &self,
+        body: impl FnOnce(&mut Session<'static, crate::Extra>) -> Answer,
+    ) -> Option<Answer> {
         while self
             .locked
             .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
@@ -57,7 +60,7 @@ impl Shared {
         answer
     }
 
-    fn set(&self, session: Session<'static>) {
+    fn set(&self, session: Session<'static, crate::Extra>) {
         while self
             .locked
             .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
@@ -106,7 +109,7 @@ fn main(_init_va: u64) -> ! {
 const START_RATE: Rate = Rate::hz(48_000);
 
 /// Carve the heap and load the bundled SoundFont.
-fn start(init: &DriverInit, slot: u32) -> Result<Session<'static>, &'static str> {
+fn start(init: &DriverInit, slot: u32) -> Result<Session<'static, crate::Extra>, &'static str> {
     heap::carve(init, slot).map_err(|_error| "carving the heap failed")?;
     let bytes = init.resource(0).ok_or("no SoundFont resource")?;
     let bank = Bank::new(bytes).map_err(|_error| "the SoundFont resource does not parse")?;
@@ -120,22 +123,15 @@ fn start(init: &DriverInit, slot: u32) -> Result<Session<'static>, &'static str>
             bank.font().sample_count()
         ),
     );
-    // The fp-mode component (AUDIO-20) starts on the f64 engine;
-    // a client can switch with an engine packet.
-    #[cfg(feature = "fp-mode")]
-    {
+    // `midi-synth-fp` (AUDIO-20) starts on the f64 engine; a client can
+    // switch with an engine packet.
+    if crate::START_ENGINE == vesper_synth::Engine::Float {
         line(
             Level::Info,
-            format_args!("midi-synth: f64 engine (fp-mode), integer on request"),
+            format_args!("midi-synth: f64 engine (midi-synth-fp), integer on request"),
         );
-        Ok(Session::with_engine(
-            bank,
-            vesper_synth::Engine::Float,
-            START_RATE,
-        ))
     }
-    #[cfg(not(feature = "fp-mode"))]
-    Ok(Session::new(bank, START_RATE))
+    Ok(Session::with_engine(bank, crate::START_ENGINE, START_RATE))
 }
 
 /// Wait until start-up finished.

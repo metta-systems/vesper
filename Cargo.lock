@@ -2879,6 +2879,7 @@ dependencies = [
  "vesper-objects",
  "vesper-print",
  "vesper-synth",
+ "vesper-synth-float",
  "vesper-user-runtime",
 ]
 
@@ -2889,6 +2890,24 @@ dependencies = [
  "metta-meddle",
  "metta-meddle-runtime",
  "midi-synth-server",
+]
+
+[[package]]
+name = "midi-synth-fp"
+version = "0.0.1"
+dependencies = [
+ "metta-meddle",
+ "metta-meddle-runtime",
+ "midi-synth",
+ "midi-synth-server",
+ "vesper-device-driver",
+ "vesper-heap",
+ "vesper-io-channel",
+ "vesper-log-client",
+ "vesper-objects",
+ "vesper-synth",
+ "vesper-synth-float",
+ "vesper-user-runtime",
 ]
 
 [[package]]
@@ -5864,8 +5883,13 @@ version = "0.0.1"
 [[package]]
 name = "vesper-synth"
 version = "0.0.1"
+
+[[package]]
+name = "vesper-synth-float"
+version = "0.0.1"
 dependencies = [
  "libm",
+ "vesper-synth",
 ]
 
 [[package]]

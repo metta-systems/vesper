@@ -22,6 +22,15 @@ extern crate alloc;
 #[cfg(target_os = "vesper")]
 mod component;
 
+/// The synthesiser's second engine: none, the integer engine only (the f64
+/// one is `midi-synth-fp`'s).
+#[cfg(target_os = "vesper")]
+type Extra = vesper_synth::NoExtra;
+
+/// The engine new notes start on.
+#[cfg(target_os = "vesper")]
+const START_ENGINE: vesper_synth::Engine = vesper_synth::Engine::Integer;
+
 // The imports this component records in its ELF (`interfaces/imports.if`).
 include!(concat!(env!("OUT_DIR"), "/imports.rs"));
 

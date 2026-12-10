@@ -1,7 +1,7 @@
 //! The components' own build settings, from their `Cargo.toml`s: a component
 //! that needs hard float says `[package.metadata.vesper] hard-float = true`
 //! (every binary of the package), or names its hard-float binaries
-//! (`hard-float = ["midi-synth-fp"]`).
+//! (`hard-float = ["<binary>", ...]`).
 
 use {
     anyhow::{Context, Result, bail},

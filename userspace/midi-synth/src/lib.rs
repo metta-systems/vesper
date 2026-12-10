@@ -12,7 +12,7 @@ extern crate alloc;
 use {
     alloc::vec::Vec,
     libio_channel::{Channel, DataArea, IoRec, Packet},
-    vesper_synth::{Bank, Engine, Rate, Sequencer, Song, Synth},
+    vesper_synth::{Bank, Engine, ExtraSound, NoExtra, Rate, Sequencer, Song, Synth},
 };
 
 /// Slots of each of the channel's FIFOs.
@@ -96,7 +96,7 @@ const COMMAND_ENGINE: u64 = 7;
 
 /// Engine packet value: the integer engine.
 pub const ENGINE_INTEGER: u8 = 0;
-/// Engine packet value: the f64 engine, only in the `fp-mode` component.
+/// Engine packet value: the f64 engine, only in the `midi-synth-fp` component.
 pub const ENGINE_FLOAT: u8 = 1;
 
 /// Song packet flag: the first bytes of a new song.
@@ -288,9 +288,11 @@ pub enum Handled {
 }
 
 /// One client's synthesiser: the sequencer over the bank, the song being
-/// collected, and the hash of the start of the song playing.
-pub struct Session<'bank> {
-    sequencer: Sequencer<'bank>,
+/// collected, and the hash of the start of the song playing. `E` is the
+/// synthesiser's second engine: the f64 one (`vesper-synth-float`) in the
+/// `midi-synth-fp` component, none ([`NoExtra`]) in `midi-synth`.
+pub struct Session<'bank, E: ExtraSound = NoExtra> {
+    sequencer: Sequencer<'bank, E>,
     collecting: Vec<u8>,
     volume: u8,
     /// Frames rendered since the song started, while hashing.
@@ -309,20 +311,24 @@ pub struct Session<'bank> {
 
 impl<'bank> Session<'bank> {
     /// A silent synthesiser over `bank` at `rate`, full volume, on the
-    /// integer engine.
+    /// integer engine alone.
     #[must_use]
     pub fn new(bank: Bank<'bank>, rate: Rate) -> Self {
         Self::with_engine(bank, Engine::Integer, rate)
     }
+}
 
-    /// A silent synthesiser over `bank` at `rate`, full volume, new notes on
-    /// `engine` (also after a [`reset`](Self::reset)).
+impl<'bank, E: ExtraSound> Session<'bank, E> {
+    /// A silent synthesiser over `bank` at `rate`, full volume, with `E` as
+    /// its second engine, new notes on `engine` (also after a
+    /// [`reset`](Self::reset)); on the integer engine where `E` has no f64
+    /// one.
     #[must_use]
     pub fn with_engine(bank: Bank<'bank>, engine: Engine, rate: Rate) -> Self {
-        let mut synth = Synth::new(bank, rate);
-        synth.set_engine(engine);
+        let mut synth = Synth::with_extra(bank, rate);
+        let _taken = synth.set_engine(engine);
         Self {
-            default_engine: engine,
+            default_engine: synth.engine(),
             sequencer: Sequencer::new(synth),
             collecting: Vec::new(),
             volume: 127,
@@ -341,7 +347,7 @@ impl<'bank> Session<'bank> {
     pub fn open(&mut self, rate: Rate) {
         if self.rate() != rate {
             let bank = self.sequencer.synth().bank().clone();
-            self.sequencer = Sequencer::new(Synth::new(bank, rate));
+            self.sequencer = Sequencer::new(Synth::with_extra(bank, rate));
         }
         self.reset();
     }
@@ -358,7 +364,8 @@ impl<'bank> Session<'bank> {
         self.sequencer.stop();
         self.sequencer.resume();
         self.sequencer.synth_mut().reset();
-        self.sequencer.synth_mut().set_engine(self.default_engine);
+        // The default engine is one the synthesiser has (`with_engine`).
+        let _taken = self.sequencer.synth_mut().set_engine(self.default_engine);
         self.collecting.clear();
         self.volume = 127;
         self.sequencer.set_volume(self.volume);
@@ -428,17 +435,19 @@ impl<'bank> Session<'bank> {
     }
 
     /// The engine packet `value`: new notes start on the engine it names.
-    /// The f64 engine exists only in the `fp-mode` component; elsewhere, and
-    /// for an unknown engine, the packet is refused.
+    /// The f64 engine exists only in the `midi-synth-fp` component; elsewhere,
+    /// and for an unknown engine, the packet is refused.
     fn engine(&mut self, value: u64) -> Handled {
         let engine = match u8::try_from((value >> 8) & 0xff) {
             Ok(ENGINE_INTEGER) => Engine::Integer,
-            #[cfg(feature = "fp-mode")]
             Ok(ENGINE_FLOAT) => Engine::Float,
             _ => return Handled::Refused,
         };
-        self.sequencer.synth_mut().set_engine(engine);
-        Handled::Control
+        if self.sequencer.synth_mut().set_engine(engine) {
+            Handled::Control
+        } else {
+            Handled::Refused
+        }
     }
 
     /// The engine new notes start on.

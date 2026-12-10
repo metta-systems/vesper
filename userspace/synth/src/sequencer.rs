@@ -13,6 +13,7 @@ use crate::{
     smf::{DEFAULT_TEMPO, EventKind, Song},
     synth::Synth,
     tables::Rate,
+    voice::{ExtraSound, NoExtra},
 };
 
 /// Frames per tick in 32.32 at `rate`, for `tempo` microseconds per quarter
@@ -36,10 +37,10 @@ struct Cursor {
     frames_per_tick: u64,
 }
 
-/// A sequencer and its synthesiser.
+/// A sequencer and its synthesiser, whose second engine is `E`.
 #[derive(Clone, Debug)]
-pub struct Sequencer<'a> {
-    synth: Synth<'a>,
+pub struct Sequencer<'a, E: ExtraSound = NoExtra> {
+    synth: Synth<'a, E>,
     song: Option<Song>,
     looping: bool,
     paused: bool,
@@ -51,10 +52,10 @@ pub struct Sequencer<'a> {
     frames: u64,
 }
 
-impl<'a> Sequencer<'a> {
+impl<'a, E: ExtraSound> Sequencer<'a, E> {
     /// A stopped sequencer over `synth`.
     #[must_use]
-    pub const fn new(synth: Synth<'a>) -> Self {
+    pub const fn new(synth: Synth<'a, E>) -> Self {
         Self {
             synth,
             song: None,
@@ -74,12 +75,12 @@ impl<'a> Sequencer<'a> {
 
     /// The synthesiser.
     #[must_use]
-    pub const fn synth(&self) -> &Synth<'a> {
+    pub const fn synth(&self) -> &Synth<'a, E> {
         &self.synth
     }
 
     /// The synthesiser, to send it messages directly.
-    pub const fn synth_mut(&mut self) -> &mut Synth<'a> {
+    pub const fn synth_mut(&mut self) -> &mut Synth<'a, E> {
         &mut self.synth
     }
 

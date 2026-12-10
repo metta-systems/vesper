@@ -12,7 +12,8 @@ mod tests {
             engine_value, volume_value,
         },
         std::{fs, path::Path, sync::OnceLock},
-        vesper_synth::{Bank, Engine, Rate, Sequencer, Song, Synth},
+        vesper_synth::{Bank, Engine, ExtraSound, NoExtra, Rate, Sequencer, Song, Synth},
+        vesper_synth_float::FloatSound,
     };
 
     /// The Raspberry Pi 3's audio rate, 100 MHz over 2268: the rate the
@@ -142,7 +143,11 @@ mod tests {
     }
 
     /// One control packet, its record empty.
-    fn control(session: &mut Session<'static>, pages: &mut Pages, value: u64) -> Handled {
+    fn control<E: ExtraSound>(
+        session: &mut Session<'static, E>,
+        pages: &mut Pages,
+        value: u64,
+    ) -> Handled {
         let record = IoRec { base: BASE, len: 0 };
         let mut packet = Packet::new(value, &[record]).unwrap();
         session.handle(&mut packet, AREA, pages)
@@ -167,13 +172,18 @@ mod tests {
     /// The start hash of the test song at `volume`, rendered straight by the
     /// sequencer in periods on the integer engine, as the component hashes it.
     fn reference_hash(looping: bool, volume: u8) -> (u64, u32) {
-        reference_hash_on(Engine::Integer, looping, volume)
+        reference_hash_on::<NoExtra>(Engine::Integer, looping, volume)
     }
 
-    /// A sequencer playing the test song on `engine`.
-    fn prelude_on(engine: Engine, looping: bool, volume: u8) -> Sequencer<'static> {
-        let mut synth = Synth::new(Bank::new(bank()).unwrap(), PI3_RATE);
-        synth.set_engine(engine);
+    /// A sequencer playing the test song on `engine`, with `E` as its second
+    /// engine.
+    fn prelude_on<E: ExtraSound>(
+        engine: Engine,
+        looping: bool,
+        volume: u8,
+    ) -> Sequencer<'static, E> {
+        let mut synth = Synth::<E>::with_extra(Bank::new(bank()).unwrap(), PI3_RATE);
+        assert!(synth.set_engine(engine), "{engine:?} is there");
         let mut sequencer = Sequencer::new(synth);
         sequencer.play(Song::parse(PRELUDE).unwrap(), looping);
         sequencer.set_volume(volume);
@@ -181,8 +191,8 @@ mod tests {
     }
 
     /// [`reference_hash`] on `engine`.
-    fn reference_hash_on(engine: Engine, looping: bool, volume: u8) -> (u64, u32) {
-        let mut sequencer = prelude_on(engine, looping, volume);
+    fn reference_hash_on<E: ExtraSound>(engine: Engine, looping: bool, volume: u8) -> (u64, u32) {
+        let mut sequencer = prelude_on::<E>(engine, looping, volume);
         let mut hash = Fnv::NEW;
         let mut audible = 0;
         let mut period = vec![0_i16; 2 * PERIOD_FRAMES];
@@ -221,28 +231,37 @@ mod tests {
         assert_eq!(engine_value(ENGINE_FLOAT, 3), 7 | 1 << 8 | 3 << 16);
     }
 
-    /// The engine packet: integer is always there; f64 only with `fp-mode`;
-    /// an unknown engine is refused, and the engine stays.
+    /// The engine packet: integer is always there; f64 only where the
+    /// session has it (`midi-synth-fp`); an unknown engine is refused, and
+    /// the engine stays.
     #[test]
     fn the_engine_packet_picks_the_engine() {
         let mut session = session();
         let mut pages = Pages::new();
         assert_eq!(session.engine_in_use(), Engine::Integer);
         let float = control(&mut session, &mut pages, engine_value(ENGINE_FLOAT, 0));
-        #[cfg(feature = "fp-mode")]
-        {
-            assert_eq!(float, Handled::Control);
-            assert_eq!(session.engine_in_use(), Engine::Float);
-            // A new client finds the session's own engine again.
-            session.reset();
-            assert_eq!(session.engine_in_use(), Engine::Integer);
-            let mut float_session =
-                Session::with_engine(Bank::new(bank()).unwrap(), Engine::Float, PI3_RATE);
-            float_session.reset();
-            assert_eq!(float_session.engine_in_use(), Engine::Float);
-        }
-        #[cfg(not(feature = "fp-mode"))]
         assert_eq!(float, Handled::Refused);
+        assert_eq!(session.engine_in_use(), Engine::Integer);
+        // With the f64 engine.
+        let mut float_session = Session::<FloatSound>::with_engine(
+            Bank::new(bank()).unwrap(),
+            Engine::Integer,
+            PI3_RATE,
+        );
+        let float = control(
+            &mut float_session,
+            &mut pages,
+            engine_value(ENGINE_FLOAT, 0),
+        );
+        assert_eq!(float, Handled::Control);
+        assert_eq!(float_session.engine_in_use(), Engine::Float);
+        // A new client finds the session's own engine again.
+        float_session.reset();
+        assert_eq!(float_session.engine_in_use(), Engine::Integer);
+        let mut float_first =
+            Session::<FloatSound>::with_engine(Bank::new(bank()).unwrap(), Engine::Float, PI3_RATE);
+        float_first.reset();
+        assert_eq!(float_first.engine_in_use(), Engine::Float);
         assert_eq!(
             control(&mut session, &mut pages, engine_value(9, 0)),
             Handled::Refused
@@ -407,27 +426,30 @@ mod tests {
     }
 
     /// Seconds of the test song the engine comparison renders.
-    #[cfg(feature = "fp-mode")]
     const COMPARED_SECONDS: usize = 30;
+
+    /// `frames` frames of the test song on `engine`, with `E` as the second
+    /// engine.
+    fn render_song<E: ExtraSound>(engine: Engine, frames: usize) -> Vec<i16> {
+        let mut sequencer = prelude_on::<E>(engine, false, 127);
+        let mut out = vec![0_i16; 2 * frames];
+        for period in out.chunks_mut(2 * PERIOD_FRAMES) {
+            sequencer.render(period);
+        }
+        out
+    }
 
     /// The f64 engine plays the test song as the integer engine does: the
     /// same notes, envelopes, gains and pan, so the two renders differ only
     /// by the integer engine's rounding (its Q16 gains, 15-bit interpolation,
     /// whole-centibel tables and whole-frame stage times).
-    #[cfg(feature = "fp-mode")]
     #[test]
     fn the_f64_engine_renders_the_song_as_the_integer_engine_does() {
         let frames = COMPARED_SECONDS * 44_092;
-        let render = |engine| {
-            let mut sequencer = prelude_on(engine, false, 127);
-            let mut out = vec![0_i16; 2 * frames];
-            for period in out.chunks_mut(2 * PERIOD_FRAMES) {
-                sequencer.render(period);
-            }
-            out
-        };
-        let (signal_rms, ratio_db, largest) =
-            difference(&render(Engine::Integer), &render(Engine::Float));
+        let (signal_rms, ratio_db, largest) = difference(
+            &render_song::<NoExtra>(Engine::Integer, frames),
+            &render_song::<FloatSound>(Engine::Float, frames),
+        );
         println!(
             "integer vs f64 over {COMPARED_SECONDS} s: signal rms {signal_rms:.1}, \
              {ratio_db:.1} dB apart, largest difference {largest}"
@@ -443,23 +465,25 @@ mod tests {
     /// released: the two engines agree on every one. (A pitch between octaves
     /// once played at the root's pitch in the integer engine only; this
     /// shows such a difference at once.)
-    #[cfg(feature = "fp-mode")]
     #[test]
     fn single_notes_match_between_the_engines() {
+        /// Key `key` held half a second and released, on `engine`.
+        fn render<E: ExtraSound>(engine: Engine, key: u8) -> Vec<i16> {
+            let mut synth = Synth::<E>::with_extra(Bank::new(bank()).unwrap(), PI3_RATE);
+            assert!(synth.set_engine(engine));
+            synth.message(0x90, key, 100);
+            let mut out = vec![0_i16; 2 * 44_092];
+            let (held, released) = out.split_at_mut(2 * 22_046);
+            synth.render(held);
+            synth.message(0x80, key, 0);
+            synth.render(released);
+            out
+        }
         for key in [36_u8, 48, 55, 60, 64, 67, 72, 76, 79, 84] {
-            let render = |engine| {
-                let mut synth = Synth::new(Bank::new(bank()).unwrap(), PI3_RATE);
-                synth.set_engine(engine);
-                synth.message(0x90, key, 100);
-                let mut out = vec![0_i16; 2 * 44_092];
-                let (held, released) = out.split_at_mut(2 * 22_046);
-                synth.render(held);
-                synth.message(0x80, key, 0);
-                synth.render(released);
-                out
-            };
-            let (signal_rms, ratio_db, largest) =
-                difference(&render(Engine::Integer), &render(Engine::Float));
+            let (signal_rms, ratio_db, largest) = difference(
+                &render::<NoExtra>(Engine::Integer, key),
+                &render::<FloatSound>(Engine::Float, key),
+            );
             assert!(signal_rms > 50.0, "key {key} must sound");
             assert!(ratio_db >= 35.0, "key {key}: {ratio_db:.1} dB apart");
             assert!(largest <= 64, "key {key}: largest difference {largest}");
@@ -468,7 +492,6 @@ mod tests {
 
     /// How far render `other` is from `reference`: the reference's RMS level,
     /// their difference below it in dB, and the largest single difference.
-    #[cfg(feature = "fp-mode")]
     #[expect(
         clippy::cast_precision_loss,
         reason = "sums of squares of i16 values, far below 2^53"
@@ -490,12 +513,11 @@ mod tests {
         (signal_rms, ratio_db, largest)
     }
 
-    /// The start hash of the test song on the f64 engine, as the `fp-mode`
-    /// component logs it in `_test-midi-fp`.
-    #[cfg(feature = "fp-mode")]
+    /// The start hash of the test song on the f64 engine, as `midi-synth-fp`
+    /// logs it in `_test-midi-fp`.
     #[test]
     fn start_hash_of_the_midi_test_song_on_the_f64_engine() {
-        let (hash, audible) = reference_hash_on(Engine::Float, true, 64);
+        let (hash, audible) = reference_hash_on::<FloatSound>(Engine::Float, true, 64);
         println!("prelude on f64, looping true volume 64: {hash:#018x}, {audible} audible");
         assert_eq!((hash, audible), (0xeb6a_065c_743f_eb07, 64));
     }

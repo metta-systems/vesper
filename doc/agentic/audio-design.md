@@ -137,21 +137,23 @@ the MIDI. Clarified the same day: the new synthesiser may be plugged into Room's
 build for testing (listening checks, comparison with `rustysynth`) behind an opt-in
 switch, `rustysynth` staying the default (Room's `vesper-synth` feature).
 
-### AUDIO-20: an f64 mode behind the `fp-mode` feature
+### AUDIO-20: an f64 engine in a crate and a component of its own
 
 2026-11-21, as the representative FP workload for the FP/SIMD plan's P-SIMD-5.
-Without `fp-mode` the synthesiser stays integer-only, as Doom was, and
-`clippy::float_arithmetic` stays denied with the `_synth-no-float` check. With it,
-the crate and the `midi-synth` component build hard-float, and a runtime switch (the
-`midi_synth_v1` mode command) picks the integer or the f64 engine; the `fp-mode`
-component starts in f64.
+`vesper-synth` stays integer-only, as Doom was, and `clippy::float_arithmetic`
+stays denied with the `_synth-no-float` check. The f64 engine is the crate
+`vesper-synth-float`, which plugs into the synthesiser as its second engine
+(`vesper_synth::ExtraSound`; 2026-12-10, `doc/split.md` step 3: a second package, no
+cargo feature). The component `midi-synth-fp`, a package of its own built hard-float,
+is `midi-synth`'s component with it; a runtime switch (the `midi_synth_v1` engine
+command) picks the integer or the f64 engine, and `midi-synth-fp` starts in f64.
 - The f64 engine is a whole voice in f64: sample position and pitch step, the
   envelope, the attenuation and pan curves, computed with `libm` (the `no_std` port
   of musl's maths library) instead of the integer tables.
 - It is plain f64 code, left to the compiler's vectorizer; the loop and the flags are
   tuned until the mixing loop is shown to be vectorized.
 - Correctness: a host test renders the test song with both engines and bounds their
-  difference; a midi-test variant boots the `fp-mode` component. Its output hash is
+  difference; a midi-test variant boots `midi-synth-fp`. Its output hash is
   used only once repeated runs show it stable; the integer hashes stay as they are.
 
 ### AUDIO-10: Wood pulls `midi_synth_v1` and mixes locally

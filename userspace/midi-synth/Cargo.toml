@@ -19,10 +19,6 @@ default = []
 # Opt in to the host integration tests of the session (they read the test
 # song and its bank from fixtures/).
 host-tests = []
-# The f64 engine beside the integer one (AUDIO-20): the component
-# starts on it and switches on an engine packet. Built for the hard-float
-# target as `midi-synth-fp`, an FP component (the Justfile's fp_binaries).
-fp-mode = ["vesper-synth/fp-mode"]
 
 [dependencies]
 libio-channel = { workspace = true }
@@ -49,22 +45,13 @@ name = "midi-synth"
 path = "src/main.rs"
 test = false
 
-# The same component with the f64 engine, under a name of its own so an
-# image can bundle either.
-[[bin]]
-name = "midi-synth-fp"
-path = "src/main_fp.rs"
-test = false
-required-features = ["fp-mode"]
-
 [[test]]
 name = "session"
 required-features = ["host-tests"]
 
-[package.metadata.vesper]
-# `midi-synth-fp` (with `fp-mode`, AUDIO-20) is built for the hard-float target,
-# into an AddressSpace that allows FP/SIMD; `midi-synth` is soft-float.
-hard-float = ["midi-synth-fp"]
+[dev-dependencies]
+# The session's tests on the f64 engine (`Session<'_, FloatSound>`).
+vesper-synth-float = { workspace = true }
 
 [build-dependencies]
 # Records the imports in the ELF (build.rs).

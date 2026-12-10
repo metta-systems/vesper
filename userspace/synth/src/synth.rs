@@ -6,13 +6,10 @@ use {
         bank::{Bank, PERCUSSION_BANK},
         channel::Channel,
         tables::Rate,
-        voice::{Engine, Mix, NoteStart, Voice},
+        voice::{Engine, ExtraSound, Mix, NoExtra, NoteStart, Voice},
     },
     core::{array, mem},
 };
-
-#[cfg(feature = "fp-mode")]
-use crate::float;
 
 /// Voices that can sound at once. Doom's shareware tracks hold at most 15
 /// notes; the rest is for release tails and layered zones.
@@ -36,13 +33,14 @@ const CUT_FRAMES: u32 = 64;
 /// volume of 0.5: a right shift.
 const MASTER_SHIFT: u32 = 1;
 
-/// The synthesiser.
+/// The synthesiser, with `E` as its second engine ([`NoExtra`]: the integer
+/// engine only).
 #[derive(Clone, Debug)]
-pub struct Synth<'a> {
+pub struct Synth<'a, E: ExtraSound = NoExtra> {
     bank: Bank<'a>,
     rate: Rate,
     channels: [Channel; CHANNELS],
-    voices: [Option<Voice>; POLYPHONY],
+    voices: [Option<Voice<E>>; POLYPHONY],
     serial: u64,
     /// Master volume in Q16 (65 536 is full); signed, so the output scale
     /// is one `i32` by `i32` multiply.
@@ -54,9 +52,19 @@ pub struct Synth<'a> {
 }
 
 impl<'a> Synth<'a> {
-    /// A synthesiser playing `bank` at `rate`, channels at power-on.
+    /// A synthesiser playing `bank` at `rate`, channels at power-on, on the
+    /// integer engine alone.
     #[must_use]
     pub fn new(bank: Bank<'a>, rate: Rate) -> Self {
+        Self::with_extra(bank, rate)
+    }
+}
+
+impl<'a, E: ExtraSound> Synth<'a, E> {
+    /// A synthesiser playing `bank` at `rate`, channels at power-on, with `E`
+    /// as its second engine: `Synth::<FloatSound>::with_extra(bank, rate)`.
+    #[must_use]
+    pub fn with_extra(bank: Bank<'a>, rate: Rate) -> Self {
         let mut synth = Self {
             bank,
             rate,
@@ -78,9 +86,14 @@ impl<'a> Synth<'a> {
     }
 
     /// Start new notes on `engine`; the voices sounding keep theirs. Without
-    /// `fp-mode` the integer engine is the only one.
-    pub const fn set_engine(&mut self, engine: Engine) {
+    /// a second engine (`E` is [`NoExtra`]) the integer engine is the only
+    /// one, and [`Engine::Float`] is not taken: whether `engine` was.
+    pub fn set_engine(&mut self, engine: Engine) -> bool {
+        if engine == Engine::Float && !E::AVAILABLE {
+            return false;
+        }
         self.engine = engine;
+        true
     }
 
     /// The bank.
@@ -298,22 +311,15 @@ impl<'a> Synth<'a> {
     }
 
     /// Frame `frame` of `block`, master volume applied, leaving zeros
-    /// behind; the f64 engine's part only when `float_used`.
+    /// behind; the second engine's part only when `float_used`.
     #[inline(always)]
-    #[cfg_attr(
-        not(feature = "fp-mode"),
-        expect(unused_variables, reason = "only the float engine adds to the block")
-    )]
-    fn take_frame(&self, block: &mut Block, frame: usize, float_used: bool) -> [i32; 2] {
+    fn take_frame(&self, block: &mut Block<E>, frame: usize, float_used: bool) -> [i32; 2] {
         let [left, right] = mem::take(&mut block.integer[frame]);
         let scaled = [self.scale(left), self.scale(right)];
-        #[cfg(feature = "fp-mode")]
         if float_used {
-            let [left, right] = mem::replace(&mut block.float[frame], float::SILENT_FRAME);
-            return [
-                scaled[0] + float::scale(left, self.master_volume, MASTER_SHIFT),
-                scaled[1] + float::scale(right, self.master_volume, MASTER_SHIFT),
-            ];
+            let extra = mem::replace(&mut block.float[frame], E::SILENT);
+            let [left, right] = E::scale(extra, self.master_volume, MASTER_SHIFT);
+            return [scaled[0] + left, scaled[1] + right];
         }
         scaled
     }
@@ -333,15 +339,13 @@ impl<'a> Synth<'a> {
 
     /// Add every voice into the first `frames` frames of `block` (which the
     /// caller zeroed; at most the frames to the next grid point) and free the
-    /// voices that finished. Whether an f64 voice added to it.
-    fn render_voices(&mut self, block: &mut Block, frames: usize) -> bool {
+    /// voices that finished. Whether a voice of the second engine added to it.
+    fn render_voices(&mut self, block: &mut Block<E>, frames: usize) -> bool {
         let until_boundary = u32::try_from(self.frames_to_boundary()).unwrap_or(0);
         let count = u32::try_from(frames).unwrap_or(0);
         let mut mix = Mix {
             integer: block.integer[..frames].as_flattened_mut(),
-            #[cfg(feature = "fp-mode")]
             float: &mut block.float[..frames],
-            #[cfg(feature = "fp-mode")]
             float_used: false,
         };
         for slot in &mut self.voices {
@@ -361,34 +365,29 @@ impl<'a> Synth<'a> {
             }
         }
         self.grid_phase = (self.grid_phase + frames) % BLOCK_FRAMES;
-        #[cfg(feature = "fp-mode")]
-        return mix.float_used;
-        #[cfg(not(feature = "fp-mode"))]
-        false
+        mix.float_used
     }
 }
 
-/// The accumulators of one block of frames: the integer engine's, and with
-/// `fp-mode` the f64 engine's beside it.
-struct Block {
+/// The accumulators of one block of frames: the integer engine's, and the
+/// second engine's beside it (nothing for [`NoExtra`]).
+struct Block<E: ExtraSound> {
     integer: [[i32; 2]; BLOCK_FRAMES],
-    #[cfg(feature = "fp-mode")]
-    float: [float::Frame; BLOCK_FRAMES],
+    float: [E::Frame; BLOCK_FRAMES],
 }
 
-impl Block {
+impl<E: ExtraSound> Block<E> {
     const fn new() -> Self {
         Self {
             integer: [[0; 2]; BLOCK_FRAMES],
-            #[cfg(feature = "fp-mode")]
-            float: [float::SILENT_FRAME; BLOCK_FRAMES],
+            float: [E::SILENT; BLOCK_FRAMES],
         }
     }
 }
 
 /// A free voice slot, or the one to steal: released before held, then the
 /// quietest, then the oldest.
-fn free_or_stolen(voices: &[Option<Voice>; POLYPHONY]) -> usize {
+fn free_or_stolen<E: ExtraSound>(voices: &[Option<Voice<E>>; POLYPHONY]) -> usize {
     voices
         .iter()
         .position(Option::is_none)

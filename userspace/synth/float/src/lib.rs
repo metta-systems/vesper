@@ -1,6 +1,8 @@
-//! The f64 engine (`fp-mode`, AUDIO-20): a voice in double
+//! The f64 engine of `vesper-synth` (AUDIO-20): a voice in double
 //! precision, the representative FP/SIMD workload of the FP/SIMD plan's
-//! P-SIMD-5.
+//! P-SIMD-5. [`FloatSound`] is a [`vesper_synth::ExtraSound`]: a
+//! `Synth<'_, FloatSound>` renders a note on it when its engine is
+//! `Engine::Float`. Only a hard-float FP component links this crate.
 //!
 //! It plays what the integer engine plays, on the same grid of blocks, with
 //! the same stages and slopes; only the arithmetic differs. The sample
@@ -13,7 +15,10 @@
 //! vectorizer: the left and right channels of a frame are one two-lane
 //! vector (`just _synth-fp-vectorized` checks the instructions it became).
 
-use crate::{
+#![no_std]
+
+use vesper_synth::{
+    ExtraSound,
     channel::Channel,
     envelope::DECAY_CENTIBELS,
     sf2::SoundFont,
@@ -101,7 +106,7 @@ fn pan_gains(pan: i32) -> [f64; 2] {
     ]
 }
 
-/// Stage of the envelope, as [`crate::envelope::Stage`].
+/// Stage of the envelope, as [`vesper_synth::envelope::Stage`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Stage {
     Delay,
@@ -113,7 +118,7 @@ enum Stage {
     Finished,
 }
 
-/// The volume envelope in f64: [`crate::envelope::Envelope`]'s stages, with
+/// The volume envelope in f64: [`vesper_synth::envelope::Envelope`]'s stages, with
 /// times in frames and the level in centibels.
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Envelope {
@@ -268,7 +273,7 @@ fn step(ratio: f64, cents: i32) -> f64 {
 impl FloatSound {
     /// The f64 playback of `setup` at `rate`.
     #[must_use]
-    pub fn new(setup: &VoiceSetup, rate: Rate) -> Self {
+    pub fn start(setup: &VoiceSetup, rate: Rate) -> Self {
         let rate_ratio = f64::from(setup.sample_rate) / rate_hz(rate);
         Self {
             end: setup.end,
@@ -293,20 +298,20 @@ impl FloatSound {
         }
     }
 
-    pub(crate) const fn mode(&self) -> LoopMode {
+    const fn loop_mode(&self) -> LoopMode {
         self.mode
     }
 
-    pub(crate) fn release(&mut self) {
+    fn release_note(&mut self) {
         self.envelope.release();
     }
 
-    pub(crate) fn release_within(&mut self, frames: u32) {
+    fn release_note_within(&mut self, frames: u32) {
         self.envelope.release = self.envelope.release.min(f64::from(frames));
         self.envelope.release();
     }
 
-    pub(crate) fn is_finished(&self) -> bool {
+    fn finished(&self) -> bool {
         self.envelope.stage == Stage::Finished
     }
 
@@ -315,7 +320,7 @@ impl FloatSound {
         clippy::cast_possible_truncation,
         reason = "a gain of at most 1 is at most 2^16 in Q16"
     )]
-    pub(crate) fn loudness(&self) -> i32 {
+    fn louder_gain(&self) -> i32 {
         (self.gains[0].max(self.gains[1]) * 65_536.0) as i32
     }
 
@@ -337,7 +342,7 @@ impl FloatSound {
 
     /// Add `frames` frames into `out`, with `channel`'s volume, pan and bend,
     /// `looping` as the voice says; the grid of blocks as the integer engine.
-    pub(crate) fn render(
+    fn render_frames(
         &mut self,
         font: &SoundFont<'_>,
         channel: &Channel,
@@ -346,7 +351,7 @@ impl FloatSound {
         frames: u32,
         until_boundary: u32,
     ) {
-        if self.is_finished() {
+        if self.finished() {
             return;
         }
         let bend = channel.bend_cents();
@@ -528,4 +533,53 @@ pub fn mix_run(
     }
     *gains = [left_gain, right_gain];
     start
+}
+
+impl ExtraSound for FloatSound {
+    type Frame = Frame;
+    const AVAILABLE: bool = true;
+    const SILENT: Self::Frame = SILENT_FRAME;
+
+    fn new(setup: &VoiceSetup, rate: Rate) -> Option<Self> {
+        Some(Self::start(setup, rate))
+    }
+
+    fn mode(&self) -> LoopMode {
+        self.loop_mode()
+    }
+
+    fn release(&mut self) {
+        self.release_note();
+    }
+
+    fn release_within(&mut self, frames: u32) {
+        self.release_note_within(frames);
+    }
+
+    fn is_finished(&self) -> bool {
+        self.finished()
+    }
+
+    fn loudness(&self) -> i32 {
+        self.louder_gain()
+    }
+
+    fn render(
+        &mut self,
+        font: &SoundFont<'_>,
+        channel: &Channel,
+        looping: bool,
+        out: &mut [Self::Frame],
+        frames: u32,
+        until_boundary: u32,
+    ) {
+        self.render_frames(font, channel, looping, out, frames, until_boundary);
+    }
+
+    fn scale([left, right]: Self::Frame, master_volume: i32, shift: u32) -> [i32; 2] {
+        [
+            scale(left, master_volume, shift),
+            scale(right, master_volume, shift),
+        ]
+    }
 }

@@ -316,7 +316,7 @@ mod tests {
             compositor.target,
             "targets/aarch64-metta-none-hardfloat.json"
         );
-        assert_eq!(compositor.cargo_config.len(), 4);
+        assert_eq!(compositor.cargo_config.len(), 6);
         assert_eq!(
             profiles.targets(),
             [

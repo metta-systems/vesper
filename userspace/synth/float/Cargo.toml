@@ -1,0 +1,28 @@
+[package]
+name = "vesper-synth-float"
+
+description = "The f64 engine of vesper-synth (AUDIO-20): a voice in double precision, plugged in as vesper-synth's ExtraSound, for a hard-float FP component."
+
+authors = { workspace = true }
+categories = { workspace = true }
+documentation = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+publish = { workspace = true }
+readme = { workspace = true }
+repository = { workspace = true }
+version = { workspace = true }
+
+[dependencies]
+# musl's maths library in Rust, no_std: the engine's exponential, logarithm and
+# cosine curves.
+libm = { workspace = true }
+vesper-synth = { workspace = true }
+
+[lib]
+name = "vesper_synth_float"
+test = false
+harness = false
+
+[lints]
+workspace = true

@@ -9,8 +9,9 @@
 //!   the bank's sample data in 32.32 fixed point; gains are Q16 and ramp
 //!   linearly across each block, so envelope, volume and pan changes do not
 //!   click.
-//! - the f64 sound of [`crate::float`], with the `fp-mode` feature: the same
-//!   voice in double precision.
+//! - a second sound, the [`ExtraSound`] the synthesiser is built with: the
+//!   `vesper-synth-float` crate's f64 voice for a hard-float component, or
+//!   [`NoExtra`], none.
 //!
 //! Both start from one [`VoiceSetup`], the generator values resolved in the
 //! SoundFont's own units.
@@ -46,8 +47,8 @@ pub enum LoopMode {
 pub enum Engine {
     /// Fixed point ([`IntegerSound`]).
     Integer,
-    /// Double precision (`crate::float`).
-    #[cfg(feature = "fp-mode")]
+    /// The second engine, the [`ExtraSound`] a synthesiser has: double
+    /// precision (`vesper-synth-float`), or none.
     Float,
 }
 
@@ -196,9 +197,99 @@ impl VoiceSetup {
     }
 }
 
-/// A voice.
+/// A second engine a voice can render with, besides the integer one: what
+/// [`Voice`] and [`crate::Synth`] are generic over. [`NoExtra`] is none; the
+/// f64 engine of the `vesper-synth-float` crate is one, for a hard-float
+/// component. This crate itself holds no floating point.
+pub trait ExtraSound: Copy + PartialEq + core::fmt::Debug {
+    /// A stereo frame of the engine's accumulator.
+    type Frame: Copy;
+    /// Whether the engine exists: [`Engine::Float`] starts nothing otherwise.
+    const AVAILABLE: bool;
+    /// A silent frame.
+    const SILENT: Self::Frame;
+    /// The engine's state of a voice starting from `setup` at `rate`; `None`
+    /// where the engine does not exist.
+    fn new(setup: &VoiceSetup, rate: Rate) -> Option<Self>;
+    /// The voice's loop mode.
+    fn mode(&self) -> LoopMode;
+    /// Release the note.
+    fn release(&mut self);
+    /// Release within `frames`.
+    fn release_within(&mut self, frames: u32);
+    /// Whether the voice has nothing more to play.
+    fn is_finished(&self) -> bool;
+    /// Current loudness, Q16 (for choosing a voice to steal).
+    fn loudness(&self) -> i32;
+    /// Add `frames` frames into `out`; see [`IntegerSound::render`] for
+    /// `until_boundary`.
+    fn render(
+        &mut self,
+        font: &SoundFont<'_>,
+        channel: &Channel,
+        looping: bool,
+        out: &mut [Self::Frame],
+        frames: u32,
+        until_boundary: u32,
+    );
+    /// `frame` with the master volume `master_volume` (Q16) applied and
+    /// shifted down by `shift` more bits, in the integer engine's units.
+    fn scale(frame: Self::Frame, master_volume: i32, shift: u32) -> [i32; 2];
+}
+
+/// No second engine: the integer one only.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum NoExtra {}
+
+impl ExtraSound for NoExtra {
+    type Frame = ();
+    const AVAILABLE: bool = false;
+    const SILENT: Self::Frame = ();
+
+    fn new(_setup: &VoiceSetup, _rate: Rate) -> Option<Self> {
+        None
+    }
+
+    fn mode(&self) -> LoopMode {
+        match *self {}
+    }
+
+    fn release(&mut self) {
+        match *self {}
+    }
+
+    fn release_within(&mut self, _frames: u32) {
+        match *self {}
+    }
+
+    fn is_finished(&self) -> bool {
+        match *self {}
+    }
+
+    fn loudness(&self) -> i32 {
+        match *self {}
+    }
+
+    fn render(
+        &mut self,
+        _font: &SoundFont<'_>,
+        _channel: &Channel,
+        _looping: bool,
+        _out: &mut [Self::Frame],
+        _frames: u32,
+        _until_boundary: u32,
+    ) {
+        match *self {}
+    }
+
+    fn scale((): Self::Frame, _master_volume: i32, _shift: u32) -> [i32; 2] {
+        [0; 2]
+    }
+}
+
+/// A voice, rendered by the integer engine or the second one, `E`.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Voice {
+pub struct Voice<E: ExtraSound = NoExtra> {
     /// MIDI channel.
     pub(crate) channel: u8,
     /// MIDI key that started it.
@@ -211,33 +302,31 @@ pub struct Voice {
     pub(crate) released: bool,
     /// Note-off seen while the sustain pedal was down.
     pub(crate) held_by_pedal: bool,
-    sound: Sound,
+    sound: Sound<E>,
 }
 
 /// The engine state of a voice.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Sound {
+enum Sound<E> {
     Integer(IntegerSound),
-    #[cfg(feature = "fp-mode")]
-    Float(crate::float::FloatSound),
+    Float(E),
 }
 
 /// Where a render call adds a voice's frames: the integer accumulator, and
-/// with `fp-mode` the f64 one beside it.
-pub struct Mix<'block> {
+/// the second engine's beside it.
+pub struct Mix<'block, E: ExtraSound = NoExtra> {
     /// Interleaved stereo, the integer engine's units (a point times a gain).
     pub integer: &'block mut [i32],
-    /// Stereo frames, the f64 engine's (the same units).
-    #[cfg(feature = "fp-mode")]
-    pub float: &'block mut [crate::float::Frame],
-    /// Whether an f64 voice added to `float`.
-    #[cfg(feature = "fp-mode")]
+    /// Stereo frames, the second engine's (the same units).
+    pub float: &'block mut [E::Frame],
+    /// Whether a voice of the second engine added to `float`.
     pub float_used: bool,
 }
 
-impl Voice {
+impl<E: ExtraSound> Voice<E> {
     /// Start a voice for `start` at `rate` with `engine`, numbered `serial`,
-    /// in a bank of `points` sample points.
+    /// in a bank of `points` sample points. [`Engine::Float`] starts the
+    /// integer engine where `E` is none.
     #[must_use]
     pub fn new(
         start: &NoteStart<'_>,
@@ -248,10 +337,10 @@ impl Voice {
     ) -> Self {
         let setup = VoiceSetup::new(start, points);
         let sound = match engine {
-            Engine::Integer => Sound::Integer(IntegerSound::new(&setup, rate)),
-            #[cfg(feature = "fp-mode")]
-            Engine::Float => Sound::Float(crate::float::FloatSound::new(&setup, rate)),
-        };
+            Engine::Float => E::new(&setup, rate).map(Sound::Float),
+            Engine::Integer => None,
+        }
+        .unwrap_or_else(|| Sound::Integer(IntegerSound::new(&setup, rate)));
         Self {
             channel: start.channel,
             key: start.key,
@@ -269,7 +358,6 @@ impl Voice {
         self.held_by_pedal = false;
         match &mut self.sound {
             Sound::Integer(sound) => sound.envelope.release(),
-            #[cfg(feature = "fp-mode")]
             Sound::Float(sound) => sound.release(),
         }
     }
@@ -280,7 +368,6 @@ impl Voice {
         self.held_by_pedal = false;
         match &mut self.sound {
             Sound::Integer(sound) => sound.envelope.release_within(frames),
-            #[cfg(feature = "fp-mode")]
             Sound::Float(sound) => sound.release_within(frames),
         }
     }
@@ -290,7 +377,6 @@ impl Voice {
     pub fn is_finished(&self) -> bool {
         match &self.sound {
             Sound::Integer(sound) => sound.envelope.is_finished(),
-            #[cfg(feature = "fp-mode")]
             Sound::Float(sound) => sound.is_finished(),
         }
     }
@@ -300,7 +386,6 @@ impl Voice {
     pub fn loudness(&self) -> i32 {
         match &self.sound {
             Sound::Integer(sound) => sound.left_gain.max(sound.right_gain),
-            #[cfg(feature = "fp-mode")]
             Sound::Float(sound) => sound.loudness(),
         }
     }
@@ -310,7 +395,6 @@ impl Voice {
     pub const fn engine(&self) -> Engine {
         match self.sound {
             Sound::Integer(_) => Engine::Integer,
-            #[cfg(feature = "fp-mode")]
             Sound::Float(_) => Engine::Float,
         }
     }
@@ -322,7 +406,7 @@ impl Voice {
         font: &SoundFont<'_>,
         channel: &Channel,
         rate: Rate,
-        mix: &mut Mix<'_>,
+        mix: &mut Mix<'_, E>,
         frames: u32,
         until_boundary: u32,
     ) {
@@ -337,7 +421,6 @@ impl Voice {
                 frames,
                 until_boundary,
             ),
-            #[cfg(feature = "fp-mode")]
             Sound::Float(sound) => {
                 mix.float_used = true;
                 sound.render(font, channel, looping, mix.float, frames, until_boundary);
@@ -351,7 +434,6 @@ impl Voice {
     fn looping(&self) -> bool {
         let mode = match &self.sound {
             Sound::Integer(sound) => sound.mode,
-            #[cfg(feature = "fp-mode")]
             Sound::Float(sound) => sound.mode(),
         };
         match mode {

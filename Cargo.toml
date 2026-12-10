@@ -211,11 +211,14 @@ members = [
   # host tool exporting the IWAD's music as MIDI
   "userspace/wood/vesper",
   "userspace/wood/tools/wad-music",
-  # The integer SoundFont synthesiser and the bank-trimming host tool
+  # The integer SoundFont synthesiser, its f64 engine and the bank-trimming
+  # host tool
   "userspace/synth",
+  "userspace/synth/float",
   "userspace/synth/tools/sf2-trim",
-  # The MIDI synthesiser component
+  # The MIDI synthesiser component, and with the f64 engine
   "userspace/midi-synth",
+  "userspace/midi-synth/fp",
   # The log server component and the client library
   "userspace/log-server",
   "libs/heap",
@@ -351,7 +354,8 @@ libsyscall = { path = "libs/syscall", package = "vesper-syscalls" }
 libtest = { path = "libs/test", package = "vesper-tests" }
 libtime = { path = "libs/time", package = "vesper-time" }
 libuser = { path = "userspace/runtime", package = "vesper-user-runtime" }
-# musl's maths library in Rust, no_std: the synthesiser's f64 engine (fp-mode).
+# musl's maths library in Rust, no_std: the synthesiser's f64 engine
+# (vesper-synth-float).
 libm = { version = "0.2.16", default-features = false }
 log = { version = "0.4", default-features = false }
 num = { version = "0.4", default-features = false }
@@ -361,6 +365,7 @@ rlsf = { version = "0.2", default-features = false }
 room = { path = "userspace/wood/room", default-features = false }
 snafu = { version = "0.9", default-features = false }
 vesper-synth = { path = "userspace/synth" }
+vesper-synth-float = { path = "userspace/synth/float" }
 midi-synth = { path = "userspace/midi-synth" }
 midi-synth-client = { path = "interfaces/midi_synth/client" }
 midi-synth-server = { path = "interfaces/midi_synth/server" }

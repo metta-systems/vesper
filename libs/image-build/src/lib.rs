@@ -946,8 +946,8 @@ pub fn bundle_components(manifest: &str, include: &[&str]) {
 
 /// [`bundle_components`], with the `component` and `program` entries whose binary is
 /// the first of a pair of `replacements` bundling the second instead: one
-/// manifest for an image and its variant (midi-test with the `fp-mode`
-/// synthesiser, `midi-synth-fp` in place of `midi-synth`).
+/// manifest for an image and its variant (midi-test with `midi-synth-fp` in
+/// place of `midi-synth`).
 pub fn bundle_components_replacing(
     manifest: &str,
     include: &[&str],
