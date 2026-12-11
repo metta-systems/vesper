@@ -222,7 +222,7 @@ The loader is split in two. A loading crate (`libs/component-loader`, `vesper-co
 
 #### COMPONENTS-39: the loading crate is in the SDK
 
-The loading crate lives in `vesper-sdk`, beside the runtime and `libimage`, since both `vesper-nucleus` (Kickstart) and `vesper-system` (the EL0 loader) use it.
+The loading crate lives in `vesper-rig`, beside the runtime and `libimage`, since both `vesper-nucleus` (Kickstart) and `metta-system` (the EL0 loader) use it.
 
 #### COMPONENTS-40: the component's own `AddressSpace` key by CopyDerive
 

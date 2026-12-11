@@ -136,20 +136,7 @@ A component has the same format in both places: the same ELF, carrying its own d
 
 ## Repos
 
-| Repo | What it holds | Depends on |
-|---|---|---|
-| `vesper-build` | `alruna` (builds, fetches, checks and packs), build profiles, target specs, toolchain and `build-std` settings, lint settings, shared CI recipes, the component metadata format (a small `no_std` crate) | nothing |
-| `vesper-sdk` | the object and syscall ABI, device-driver, the userspace runtime and `user.ld`, Meddle (library, `meddler`, runtime), io-channel, print, heap, mmio, device tree, component-loader | build (for the metadata format) |
-| `vesper-interfaces` | every shared `.if` with its generated client and server crates, and the protocol crates that go with them (block-channel, serial-channel, input-event, USB protocol, log-client) | sdk |
-| `vesper-nucleus` | the nucleus, Kickstart, the kernel-side libraries, the `irqchip` and `cpu-start` ABIs, kickstart-loader and component wiring, kicktest, kernel tests | sdk |
-| `vesper-drivers` | generic drivers: `uart-pl011`, `sdhci`, the USB core, HID, DWC2, xHCI, panels, `irqchip-gicv2`, `cpu-start-psci` | sdk, interfaces; nucleus for the privileged ABIs |
-| `vesper-bsp-bcm` | the Raspberry Pi: mailbox, power, fb, cprman, dma, gpio, spi, audio-pwm, pcie-brcmstb, sdhost, `irqchip-bcm2836`, `cpu-start-spin-table`, device trees, firmware, board settings, the roles its devices fill (`roles.compdl`), the chips and their baseline flags (CPU and features) | as `vesper-drivers` |
-| `vesper-system` | the root dispatcher, the log server, the shell, and later the filesystem server and the component loader | sdk, interfaces |
-| `vesper-gui` | the compositor, compositor-core, framebuffer, graphics | sdk, interfaces |
-| `vesper-synth`, `vesper-doom` | the synthesiser and midi-synth; Wood | sdk, interfaces; doom also needs synth |
-| `vesper` | platform and image lists, `vesper.lock`, whole-image tests, makesd, chainboot and chainofcommand | built packages only |
-
-The table lists source dependencies. Every repo that builds something also uses `vesper-build` as its build tool. Other platform families get a `vesper-bsp-*` repo of their own (for example stm32mp1, or a RISC-V board). An interface used only inside one component can stay with that component.
+[split-repos.md](split-repos.md) lists every crate and the repo it goes to. The table lists source dependencies. Every repo that builds something also uses `vesper-build` as its build tool. Other platform families get a `vesper-bsp-*` repo of their own (for example stm32mp1, or a RISC-V board). An interface used only inside one component can stay with that component.
 
 ### Why the lines are drawn here
 
@@ -169,12 +156,14 @@ The table lists source dependencies. Every repo that builds something also uses 
 
 **Why we need a build tool:** cargo reads profiles only from the root of the workspace it builds, and `.cargo/config.toml` only from the directory it runs in. A dependency cannot pass either of them on to the repos that use it. So `alruna` passes the compiler flags itself, and it builds one component and a whole image by the same rules.
 
+**Each workspace keeps its own copy** of the profiles, lints and dependency versions, so its tests run on their own in CI. When `alruna` builds Vesper, it passes its own settings over those copies and warns about every setting a copy has differently, so that the person building notices and fixes the copy (maintainer decision, 2026-12-11).
+
 | Where | What it holds |
 |---|---|
-| `vesper-build` | `alruna`, profiles, target specs, toolchain and `build-std` settings, the metadata format |
+| `vesper-build` | `alruna`, profiles, target specs, toolchain and `build-std` settings, the metadata format, the Meddle compiler |
 | multiple BSPs | the boards, their chips, and each chip's baseline flags |
 | a component | its kind, whether it needs hard float, its features |
-| `vesper-sdk` | `user.ld` and Meddle, which change together with the runtime and the ABI |
+| `vesper-rig` | `user.ld` and the Meddle runtime, which change together with the runtime and the ABI |
 | `vesper` | image lists, `vesper.lock` |
 
 **Order in which settings apply (proposed):** the architecture's defaults, then the BSP's baseline, then the profile, then what the person building passes. `alruna` prints the result. A profile is a named set of cargo profile, features, cfgs and tuning.
@@ -207,38 +196,39 @@ The table lists source dependencies. Every repo that builds something also uses 
 A sketch of what the lists could look like (the syntax is not settled):
 
 ```kdl
-source "vesper-drivers" git="git@github.com:metta-systems/vesper-drivers.git" ref="main"
-source "vesper-bsp-bcm" git="git@github.com:metta-systems/vesper-bsp-bcm.git" ref="main"
+source "vesper-drivers" rel="git@github.com:metta-systems/vesper-drivers.git" ref="main"
+source "vesper-bsp-bcm" rel="git@github.com:metta-systems/vesper-bsp-bcm.git" ref="main"
 
 platform "raspberry-pi" {
     boot {
         driver "mailbox" { from "vesper-bsp-bcm"; binary "mailbox" }
         driver "sdhci" { from "vesper-drivers"; binary "sdhci"; memory 131072 }
-        program "loader" { from "vesper-system"; binary "component-loader" }
+        program "loader" { from "metta-system"; binary "component-loader" }
     }
-    volume {
+    volume filename="kickstart.img" {
         driver "xhci" { from "vesper-drivers"; binary "usb-hcd-xhci" }
-        program "compositor" when="gui" { from "vesper-gui"; binary "compositor" }
+        program "compositor" when="gui" { from "metta-gui"; binary "compositor" }
     }
 }
 ```
 
+- A source's `rel` can point at a directory location or mimisbrunnr query determining local placed version of the source.
 - A source's `ref` is a branch, a tag or a commit id. `vesper.lock` records the commit it resolved to.
 - `boot` becomes the archive behind the kernel image, and `volume` becomes the packages on the card's filesystem. makesd already builds the card image and would take both.
 - An uncommitted `local.compdl` points a source at a working copy or its build output. That is how a change across several repos is developed, and it must be as quick as working in one tree is today.
 - Cargo workspaces cannot be nested, so each repo is its own workspace, and source dependencies (the SDK and interface crates) are git dependencies. A `.cargo/config.toml` above the checkouts can `[patch]` them to local copies.
 - The userspace loader must run image-build's import checks (export type codes, `via component` providers). There they guard a trust boundary, because a package's description comes from the card and cannot be trusted.
 
-## Effort per new platform (independent of the split)
+## New platforms support (independent of the split)
 
-| Target | What is new | Rough effort |
+| Target | What is new | Dependency |
 |---|---|---|
-| **rpi2** (Cortex-A7, 32-bit) | needs the armv7 port below; the drivers already exist | armv7 + 1 week |
-| **stm32mp1** (Cortex-A7 + M4, 32-bit) | the armv7 port; GICv2 and PSCI already exist; new USART, RCC clock, GPIO and SDMMC drivers; booting through TF-A and OP-TEE | armv7 + 3–5 weeks |
-| **armv7** port | page tables (short or LPAE descriptors), exception entry, the SVC ABI, `ArchType` objects, FP/SIMD (VFP), Kickstart dropping from HYP to SVC mode. **Risk:** the capability ABI is 64-bit throughout (`libsyscall` passes `x0..x7`, keys are `u64` words), so it needs register pairs or a 32-bit wire layout, which touches the whole SDK | 6–10 weeks |
-| **RISC-V (rv64)** | the architecture port (Sv39/48 is already sketched in `libmemory`), S-mode trap entry, a PLIC irqchip component, an SBI HSM cpu-start component, the SBI timer; it uses a device tree, so Kickstart fits as is | 6–8 weeks |
-| **x86_64** | the architecture port (4-level page tables are sketched), IDT and syscall entry, a LAPIC/IOAPIC irqchip, INIT-SIPI cpu-start. **Largest gap:** there is no device tree, so Kickstart's device-tree-driven loading needs ACPI (MADT, MCFG) or a device tree made from it; UEFI or Multiboot boot; an HPET or TSC timer | 10–14 weeks |
-| **x86 (32-bit)** | the x86_64 work, plus the same 32-bit ABI problem as armv7 | after both, +4 weeks |
+| **rpi2** (Cortex-A7, 32-bit) | needs the armv7 port below; the drivers already exist | armv7 |
+| **stm32mp1** (Cortex-A7 + M4, 32-bit) | the armv7 port; GICv2 and PSCI already exist; new USART, RCC clock, GPIO and SDMMC drivers; booting through TF-A and OP-TEE | armv7 |
+| **armv7** port | page tables (short or LPAE descriptors), exception entry, the SVC ABI, `ArchType` objects, FP/SIMD (VFP), Kickstart dropping from HYP to SVC mode. **Risk:** the capability ABI is 64-bit throughout (`libsyscall` passes `x0..x7`, keys are `u64` words), so it needs register pairs or a 32-bit wire layout, which touches the whole SDK | - |
+| **RISC-V (rv64)** | the architecture port (Sv39/48 is already sketched in `libmemory`), S-mode trap entry, a PLIC irqchip component, an SBI HSM cpu-start component, the SBI timer; it uses a device tree, so Kickstart fits as is | - |
+| **x86_64** | the architecture port (4-level page tables are sketched), IDT and syscall entry, a LAPIC/IOAPIC irqchip, INIT-SIPI cpu-start. **Largest gap:** there is no device tree, so Kickstart's device-tree-driven loading needs ACPI (MADT, MCFG) or a device tree made from it; UEFI or Multiboot boot; an HPET or TSC timer | - |
+| **x86 (32-bit)** | the x86_64 work, plus the same 32-bit ABI problem as armv7 | x86_64+armv7 |
 
 Suggested order:
 
@@ -250,7 +240,7 @@ Suggested order:
 
 Platform images:
 
-- **Which filesystem for the volume?** exFAT or ext4 (ext4 is already on the components plan). And can the boot partition's FAT serve at first?
+- **Which filesystem for the boot volume?** The boot partition's (ex)FAT should serve first.
 - **Who decides what loads?** A list on the volume, device tree matching as today, or a device manager that asks drivers (N-COMPONENTS-1).
 - **What authority does a loaded component get?** Where are the grants kept that the image list makes today, and what may a package ask for?
 - **How far are packages trusted?** Not at all, by hashes kept in the boot set, or by signatures. The answer also decides who may update the kernel image on the card.
@@ -261,7 +251,6 @@ Platform images:
 The split:
 
 - Where do package builds run, and where are packages stored?
-- Do chainboot, chainofcommand and makesd stay in `vesper`, or move to a tools repo? (`vesper-tools` pretty sure)
 
 Platforms:
 
