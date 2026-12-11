@@ -59,6 +59,9 @@ use {
 
 boot::entry!(boot_main);
 
+// The target Kickstart was built for, beside its components' own.
+libimage::target_record!();
+
 /// EL2 entry: run the shared boot through the EL1 transition, then continue
 /// in [`kickstart_run`].
 fn boot_main(dtb: u32) -> ! {

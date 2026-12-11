@@ -45,6 +45,8 @@ libboot-uart = { workspace = true }
 libconsole = { workspace = true }
 libcpu = { workspace = true }
 libexception = { workspace = true }
+# The target record (`target_record!`) that assembly checks.
+libimage = { workspace = true }
 libirqchip = { workspace = true }
 liblocking = { workspace = true }
 liblog = { workspace = true }

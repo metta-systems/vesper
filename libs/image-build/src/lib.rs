@@ -1320,7 +1320,7 @@ fn nucleus_entry(binary: &str) -> archive::ComponentEntry {
          (a test build overwrites it under the same profile)",
         path.display()
     );
-    // The nucleus records no target yet (`doc/split.md`, build configuration).
+    check_component_target(binary, &image.target);
     let bss = image.bss.as_ref().expect("the nucleus has no .bss section");
     let segments = image
         .load_sections

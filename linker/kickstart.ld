@@ -32,6 +32,9 @@ SECTIONS
         /* Embedded kernel will be here via include_bytes! */
     }
 
+    /* The target record (`libimage::target_record!`), read by name. */
+    .vesper_target : { KEEP(*(.vesper_target)) }
+
     /* Bundled userspace components: page-aligned, page-padded segments that
      * the builder maps in place as Frames (see vesper-image-build). */
     .components : ALIGN(4K)

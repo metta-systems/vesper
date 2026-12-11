@@ -50,6 +50,10 @@ SECTIONS
         FILL(0x00)
     } :segment_rodata
 
+    /* The target record (`libimage::target_record!`), which assembly reads by
+     * name; Kickstart does not map it. */
+    .vesper_target : { KEEP(*(.vesper_target)) } :segment_rodata
+
     /**********************************************************************************************
     * Data + BSS
     **********************************************************************************************/

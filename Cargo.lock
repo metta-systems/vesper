@@ -3091,6 +3091,7 @@ dependencies = [
  "vesper-console",
  "vesper-cpu",
  "vesper-exceptions",
+ "vesper-image",
  "vesper-irqchip",
  "vesper-locking",
  "vesper-log",

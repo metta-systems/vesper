@@ -55,6 +55,9 @@ use {
     },
 };
 
+// The target the nucleus was built for, which assembly checks like a component's.
+libimage::target_record!();
+
 // TODO: Split this into read-only part, that does not need locks, per-cpu mutable part that does not need locks,
 // TODO: Shared atomic counters that do not need locks and shared mutable collections that DO need locks (but should be minority)
 

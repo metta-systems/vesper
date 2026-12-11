@@ -13,28 +13,23 @@ The repos are split only after the boundaries between the parts hold inside this
 
 ## What is left
 
-Each open item has a label (`3c`, `6a`, ...); work and prompts refer to it by that label. Everything up to step 7 happens inside this repo.
+Each open item has a label (`2a`, `6a`, ...); work and prompts refer to it by that label. Everything up to step 7 happens inside this repo.
 
 ### Next steps, in order
 
 | Order | Item | State |
 |---|---|---|
-| 1 | **3c** Kickstart and the nucleus record their target | next |
-| 2 | **4** Prove the boundaries | after 3c |
-| 3 | **5** Assembly in `alruna` | after 4 |
-| 4 | **6a–6e** Boot set and system volume | can start any time, beside 3–5 |
-| 5 | **2a** The archive as a separate boot file | with 6 |
-| 6 | **7a, 7b**, then **8** The split | after 5 and 6 |
+| 1 | **4** Prove the boundaries | next |
+| 2 | **5** Assembly in `alruna` | after 4 |
+| 3 | **6a–6e** Boot set and system volume | can start any time, beside 4 and 5 |
+| 4 | **2a** The archive as a separate boot file | with 6 |
+| 5 | **7a, 7b**, then **8** The split | after 5 and 6 |
 | — | **2b** SDK version check at assembly | waits for an SDK repo (step 8) |
 
 ### Step 2: components describe themselves
 
 - **2a** The archive is still compiled into the image through a generated `components.rs`. It becomes a separate boot file in step 6.
 - **2b** Assembly does not check which SDK version a component was built with. There is nothing to record until the SDK has a repo and versions of its own.
-
-### Step 3: components that do not depend on the board
-
-- **3c** Kickstart and the nucleus do not yet record which CPU they were built for, as components do ([Build configuration](#build-configuration)).
 
 ### Step 4: prove the boundaries
 
@@ -197,7 +192,7 @@ The table lists source dependencies. Every repo that builds something also uses 
 - **Kickstart, the nucleus and the boot set** are built for whatever the person building chooses, also in a system meant for several targets.
 - **Where the feature list comes from:** `rustc --print cfg`, run with the build's target spec and flags. Only the features rustc reports are compared, not features that code turns on for itself.
 - **In this tree,** the baselines are in `build/bsp/raspberry-pi.kdl` and the profiles in `build/profiles.kdl`. `alruna` passes the build two environment variables:
-  - `VESPER_TARGET`, the target record, which `libimage::target_record!` writes into the `.vesper_target` section of every userspace and privileged component;
+  - `VESPER_TARGET`, the target record, which `libimage::target_record!` writes into the `.vesper_target` section of every userspace and privileged component, the nucleus and Kickstart (assembly checks the nucleus as it checks components);
   - `VESPER_ACCEPTED_TARGET`, what the image accepts, which image-build checks each component against.
 
 ## Assembly
