@@ -57,9 +57,23 @@ fn is_simple_framebuffer(node: &Node<'_, '_, '_>) -> bool {
     property(node, "compatible").is_some_and(|prop| prop.str() == Ok("simple-framebuffer"))
 }
 
+/// The flattened device tree at the start of `bytes`, after checking its
+/// header: 32-bit aligned, with the magic, and no longer than `bytes`.
+pub(crate) fn blob_from_bytes(bytes: &[u8]) -> Result<DevTree<'_>, DevTreeError> {
+    let header = bytes
+        .get(..DevTree::MIN_HEADER_SIZE)
+        .ok_or(DevTreeError::ParseError)?;
+    // SAFETY: the header fits; `read_totalsize` checks the alignment and the
+    // magic itself.
+    let size = unsafe { DevTree::read_totalsize(header) }?;
+    let blob = bytes.get(..size).ok_or(DevTreeError::ParseError)?;
+    // SAFETY: aligned (checked above) and exactly `totalsize` long.
+    unsafe { DevTree::new(blob) }
+}
+
 /// Whether node `name` matches path component `component`: exactly, or by
 /// its name without the unit address when `component` has none.
-fn matches_component(name: &str, component: &str) -> bool {
+pub(crate) fn matches_component(name: &str, component: &str) -> bool {
     name == component
         || (!component.contains('@')
             && name

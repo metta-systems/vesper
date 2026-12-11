@@ -29,6 +29,7 @@ libmmio = { workspace = true }
 [target.'cfg(target_os = "vesper")'.dependencies]
 dma = { workspace = true }
 libdevice-driver = { workspace = true }
+libdevicetree = { workspace = true }
 liblog-client = { workspace = true }
 libmeddle-runtime = { workspace = true }
 libobject = { workspace = true }

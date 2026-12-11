@@ -15,10 +15,6 @@
 //!   *i* signalling bit *i*; a line the node lists more than once (the DMA
 //!   node's line shared by channels 11 to 14) is issued once, at its first
 //!   position (`libdevicetree::interrupts::distinct_interrupts`);
-//! - the pins of the node's default pin state (`pinctrl-0`, see
-//!   `libdevicetree::brcm_pins`), which the driver sets up through `gpio_v1`;
-//! - for a DMA controller node, its `brcm,dma-channel-mask`: the channels the
-//!   firmware leaves to the ARM;
 //! - the rate of the node's first clock, when it is a `fixed-clock`
 //!   (`libdevicetree::fixed_clock_rate`);
 //! - the AMBA peripheral ID a `PrimeCell` node states in place of its ID
@@ -88,15 +84,14 @@ use {
         DevicePage, DispatchInit, DriverInit, ExportedArea, FAULT_HANDLER_EXPORT, FB_WINDOW_SPANS,
         INIT_PAGES, INIT_VA, Interrupt, LAYOUT_BADGE, MAX_AREAS, MAX_DEVICE_PAGES,
         MAX_DEVICE_TREE_BYTES, MAX_DISPATCHED_THREADS, MAX_FURTHER_THREADS, MAX_IMPORTS,
-        MAX_INTERRUPTS, MAX_PCI_CHILDREN, MAX_PINS, MAX_REGIONS, MAX_RESETS, MAX_RESOURCES,
-        MAX_VIDEO_BLOCKS, MAX_WINDOW_BLOCKS, MSI_CONTROLLER, MSI_OWN, MapWindow, NO_BUS_ADDRESS,
-        NO_PULL, NODE_PATH_BYTES, NONE_INDEX, PAGE_FRAME, PAGE_UNTYPED, PCI_SPACE_IO,
-        PCI_SPACE_MEMORY32, PCI_SPACE_MEMORY64, PciChild, PciHost, PciWindow, PinSet, PinSetting,
-        Priority, RESET_NAME_BYTES, Region, Reset, ResourceRecord, STACK_REGION, StackSpan,
+        MAX_INTERRUPTS, MAX_PCI_CHILDREN, MAX_REGIONS, MAX_RESETS, MAX_RESOURCES, MAX_VIDEO_BLOCKS,
+        MAX_WINDOW_BLOCKS, MSI_CONTROLLER, MSI_OWN, MapWindow, NO_BUS_ADDRESS, NODE_PATH_BYTES,
+        NONE_INDEX, NodeBadge, PAGE_FRAME, PAGE_UNTYPED, PCI_SPACE_IO, PCI_SPACE_MEMORY32,
+        PCI_SPACE_MEMORY64, PciChild, PciHost, PciWindow, Priority, RESET_NAME_BYTES, Region,
+        Reset, ResourceRecord, STACK_REGION, StackSpan,
     },
     libdevicetree::{
-        DevTreeIndex, Node, brcm_dma_channel_mask, brcm_pins, dma_address, find_compatible,
-        fixed_clock_rate, gpio_pins, has_path,
+        DevTreeIndex, Node, Tree, dma_address, find_compatible, fixed_clock_rate, has_path,
         interrupts::{MAX_INTERRUPT_CELLS, distinct_interrupts, interrupt_named},
         is_compatible, is_enabled, linked_phandle, node_by_phandle,
         pci::{
@@ -704,6 +699,45 @@ pub(crate) fn grant(component: &Component, entry: KeyEntry, slot: u32) -> RawKey
     unsafe { &mut *KeyTable::at_carve(component.table_addr) }
         .insert(KeySlot(slot), entry, component.guard)
         .unwrap_or_else(|failure| panic!("🥾 driver grant failed: {:?}", failure.error.code()))
+}
+
+/// The one read-only copy of the device tree that every `device-tree #true`
+/// component maps: fresh Frames in the boot table from slot `first`.
+#[derive(Clone, Copy)]
+struct DeviceTreeCopy {
+    first: u32,
+    incarnation: u32,
+    pages: u32,
+    len: u64,
+}
+
+/// Copy the firmware's device tree into fresh Frames.
+fn device_tree_copy(builder: &Builder<'_>, slots: &mut SlotCursor) -> DeviceTreeCopy {
+    let blob = device_tree_blob();
+    assert!(
+        blob.size <= MAX_DEVICE_TREE_BYTES,
+        "🥾 the device tree is larger than {MAX_DEVICE_TREE_BYTES} bytes"
+    );
+    let pages = u32::try_from(blob.size.div_ceil(PAGE)).unwrap_or(u32::MAX);
+    let first = slots.take(pages);
+    let incarnation = builder.retype_frames(first, pages).incarnation();
+    let base = builder.contiguous_frames(first, incarnation, pages);
+    // SAFETY: both through the kernel's physical window: the blob is reserved
+    // for the whole boot, and the Frames were carved just above for this copy
+    // alone; the regions do not overlap.
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            PhysAddr::new(blob.phys).user_to_kernel().as_ptr::<u8>(),
+            PhysAddr::new(base).user_to_kernel().as_mut_ptr::<u8>(),
+            usize::try_from(blob.size).unwrap_or(0),
+        );
+    }
+    DeviceTreeCopy {
+        first,
+        incarnation,
+        pages,
+        len: blob.size,
+    }
 }
 
 /// Move the boot-table capability `key` into `component`'s table at `slot`:
@@ -1422,6 +1456,8 @@ pub fn load_drivers(
     )]
     let mut shared: [Option<(u64, RawKey)>; MAX_DRIVER_INSTANCES * MAX_DEVICE_PAGES] =
         [None; MAX_DRIVER_INSTANCES * MAX_DEVICE_PAGES];
+    // The device tree copy, made for the first `device-tree #true` component.
+    let mut tree_copy: Option<DeviceTreeCopy> = None;
 
     for (number, instance) in instances.iter().flatten().enumerate() {
         let driver = instance.driver;
@@ -1533,31 +1569,43 @@ pub fn load_drivers(
             }
         }
         if driver.device_tree() {
-            let blob = device_tree_blob();
-            assert!(
-                blob.size <= MAX_DEVICE_TREE_BYTES,
-                "🥾 the device tree is larger than {MAX_DEVICE_TREE_BYTES} bytes"
-            );
-            let pages = u32::try_from(blob.size.div_ceil(PAGE)).unwrap_or(u32::MAX);
-            let copy = builder.private_pages_with_rights(
-                component.address_space_key,
+            // One copy for every such component, each mapping its own key
+            // copies read-only; the component unmaps them once it has read
+            // the tree (`DriverInit::read_device_tree`).
+            let copy = *tree_copy.get_or_insert_with(|| device_tree_copy(builder, slots));
+            Builder::map_table(
+                builder.carve_tables(slots.take(1), 1),
                 component.l2,
                 DEVICE_TREE_VA,
-                pages,
-                Rights(Rights::READ),
-                slots,
             );
-            // SAFETY: both through the kernel's physical window: the blob is
-            // reserved for the whole boot, and the pages were carved just above
-            // for this copy alone; the regions do not overlap.
-            unsafe {
-                core::ptr::copy_nonoverlapping(
-                    PhysAddr::new(blob.phys).user_to_kernel().as_ptr::<u8>(),
-                    PhysAddr::new(copy).user_to_kernel().as_mut_ptr::<u8>(),
-                    usize::try_from(blob.size).unwrap_or(0),
-                );
+            for page in 0..copy.pages {
+                let frame = self_table
+                    .copy_derive(
+                        boot_key(copy.first + page, copy.incarnation),
+                        builder.self_table,
+                        slots.take(1),
+                        Rights(Rights::READ),
+                    )
+                    .unwrap_or_else(|error| {
+                        panic!("🥾 device tree Frame copy failed: {:?}", error.code())
+                    });
+                FrameKey::from_key(frame)
+                    .map(
+                        component.address_space_key,
+                        DEVICE_TREE_VA + u64::from(page) * PAGE,
+                        Rights(Rights::READ),
+                        libobject::FrameAttribute::Default,
+                    )
+                    .unwrap_or_else(|error| {
+                        panic!("🥾 device tree Frame.Map failed: {:?}", error.code())
+                    });
+                // The moved key keeps the mapping, for the component to unmap.
+                let local = move_to(builder, &mut self_table, &component, frame, local_slot());
+                if page == 0 {
+                    init.device_tree_key = local.to_wire();
+                }
             }
-            init.device_tree_len = blob.size;
+            init.device_tree_len = copy.len;
         }
         init.region_count = instance.region_count as u64;
         init.regions = instance.regions;
@@ -1902,28 +1950,6 @@ pub fn load_drivers(
         }
         init.interrupt_count = interrupt_count as u64;
 
-        // ── Pins: the node's default pin state, for the gpio component ──
-        let mut pin_count = 0;
-        for pin in instance
-            .node
-            .iter()
-            .flat_map(|node| brcm_pins(tree, node))
-            .take(MAX_PINS)
-        {
-            init.pins[pin_count] = PinSetting {
-                pin: pin.pin,
-                function: pin.function,
-                pull: pin.pull.unwrap_or(NO_PULL),
-            };
-            pin_count += 1;
-        }
-        init.pin_count = pin_count as u64;
-        // ── A DMA controller's channels left to the ARM ─────────────────
-        init.dma_channel_mask = instance
-            .node
-            .as_ref()
-            .and_then(brcm_dma_channel_mask)
-            .map_or(0, u64::from);
         // ── A fixed clock's rate ─────────────────────────────────────────
         init.clock_hz = instance
             .node
@@ -2218,22 +2244,21 @@ pub fn load_drivers(
                 // The key the client holds carries the identity of its pair as its
                 // badge (the base of the pair's shared memory, which is nonzero), so
                 // the exporter knows its caller from the key and not from where the
-                // call runs. An interface that says `badged by pins;` (gpio_v1)
-                // badges the key with the pins the client's node names on the
-                // exporter's controller instead, so the exporter serves a client
-                // its own pins only (`PinSet`); a client without a node owns none.
-                // A pair without shared memory and pins gets an unbadged key. The
-                // badge is set by deriving from a key Kickstart makes first in its
-                // own table; the client gets `CALL` only, and a badged key cannot be
+                // call runs. An interface that says `badged by node;` (gpio_v1)
+                // badges the key with the client's node instead (`NodeBadge`):
+                // the exporter reads what the node names itself (COMPONENTS-44),
+                // and a client without a node names nothing. A pair without
+                // shared memory or a node badge gets an unbadged key. The badge
+                // is set by deriving from a key Kickstart makes first in its own
+                // table; the client gets `CALL` only, and a badged key cannot be
                 // badged again whatever its rights.
-                let badge = if import.pin_badged() {
-                    let controller = exporting.instance.node.as_ref().and_then(phandle);
-                    let pins = client_instance
-                        .node
-                        .as_ref()
-                        .zip(controller)
-                        .map_or(0, |(node, controller)| gpio_pins(tree, node, controller));
-                    PinSet::from_mask(pins).badge()
+                let badge = if import.node_badged() {
+                    NodeBadge::badge(
+                        client_instance
+                            .node
+                            .as_ref()
+                            .and_then(|node| tree.offset(node)),
+                    )
                 } else if area_base != 0
                     && client_instance.driver.layout()
                     && import.interface() == SURFACE_INTERFACE

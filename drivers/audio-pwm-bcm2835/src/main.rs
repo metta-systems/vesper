@@ -10,7 +10,7 @@
 //! `pwm-2chan` overlay on the board and by the test tree under QEMU
 //! (AUDIO-3), and wires its imports (see `interfaces/imports.if`): `clock_v1` through
 //! the node's `clocks` link to the clock manager, `gpio_v1`, through which it
-//! routes the pins of its node's pin group, and `dma_v1` of the DMA controller
+//! routes the pins of its node's pin group (`route_pins`), and `dma_v1` of the DMA controller
 //! component (AUDIO-1), which runs the ring of control blocks that feeds
 //! the FIFO from the driver's own memory, named by bus address.
 //!

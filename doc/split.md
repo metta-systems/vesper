@@ -13,49 +13,57 @@ The repos are split only after the boundaries between the parts hold inside this
 
 ## What is left
 
-Everything up to step 7 happens inside this repo.
+Each open item has a label (`3b`, `6a`, ...); work and prompts refer to it by that label. Everything up to step 7 happens inside this repo.
+
+### Next steps, in order
+
+| Order | Item | State |
+|---|---|---|
+| 1 | **3b** Board names out of generic components' imports | next |
+| 2 | **3c** Kickstart and the nucleus record their target | ready |
+| 3 | **4** Prove the boundaries | after 3b and 3c |
+| 4 | **5** Assembly in `alruna` | after 4 |
+| 5 | **6a–6e** Boot set and system volume | can start any time, beside 3–5 |
+| 6 | **2a** The archive as a separate boot file | with 6 |
+| 7 | **7a, 7b**, then **8** The split | after 5 and 6 |
+| — | **2b** SDK version check at assembly | waits for an SDK repo (step 8) |
 
 ### Step 2: components describe themselves
 
-- The archive is still compiled into the image through a generated `components.rs`. It becomes a separate boot file in step 6.
-- Assembly does not check which SDK version a component was built with. There is nothing to record until the SDK has a repo and versions of its own.
+- **2a** The archive is still compiled into the image through a generated `components.rs`. It becomes a separate boot file in step 6.
+- **2b** Assembly does not check which SDK version a component was built with. There is nothing to record until the SDK has a repo and versions of its own.
 
 ### Step 3: components that do not depend on the board
 
-- **Kickstart still knows two Broadcom-specific things.** It decodes pin settings
-  (`brcm_pins`) and the DMA channel mask (`brcm_dma_channel_mask`) from the device tree and passes them to drivers in `DriverInit` (`kernel/kickstart/src/drivers.rs`). The four drivers that use them (`sdhost-bcm2835`, `spi-bcm2835`, `audio-pwm-bcm2835` and `dma-bcm2835`) should read them from their own copy of the device tree instead (`device-tree #true` in the image list). After that, Kickstart has no Broadcom code left.
-- **Generic components name Raspberry Pi hardware.** Eleven `imports.if` files name the device that provides an interface by its device tree name (`brcm,…` or `raspberrypi,…`). They include those of `sdhci`, xHCI, the USB core, HID, the panel and the shell. A generic component should ask for a role instead ("the SD card"), and the device tree or the image list should say which device fills it. Imports are written into the binary when it is built (decision 9), so today an image cannot change them ([N-COMPONENTS-8](agentic/components-decisions.md#future-work)). Kickstart and the nucleus do not yet record which CPU they were built for, as components do ([Build configuration](#build-configuration)).
+- **3b Generic components name Raspberry Pi hardware.** Eleven `imports.if` files name the device that provides an interface by its device tree name (`brcm,…` or `raspberrypi,…`). They include those of `sdhci`, xHCI, the USB core, HID, the panel and the shell. A generic component should ask for a role instead ("the SD card"), and the device tree or the image list should say which device fills it. Imports are written into the binary when it is built (decision 9), so today an image cannot change them ([N-COMPONENTS-8](agentic/components-decisions.md#future-work)).
+- **3c** Kickstart and the nucleus do not yet record which CPU they were built for, as components do ([Build configuration](#build-configuration)).
 
 ### Step 4: prove the boundaries
 
-Build the interfaces, the drivers and userspace as separate cargo workspaces, without `kernel/`.
-`just test` must still pass.
+- **4** Build the interfaces, the drivers and userspace as separate cargo workspaces, without `kernel/`. `just test` must still pass.
 
 ### Step 5: assembly in `alruna`
 
-Teach `alruna` to fetch sources, write the lock file, check images and pack them
-([Assembly](#assembly)). For now its sources are directories of this repo.
+- **5** Teach `alruna` to fetch sources, write the lock file, check images and pack them ([Assembly](#assembly)). For now its sources are directories of this repo.
 
 ### Step 6: boot set and system volume
 
 This step lets an image load components from the card. It needs:
 
-- a read-only filesystem server;
-- Kickstart's wiring code as a library that also runs in userspace;
-- a component loader;
-- a way to find components that were loaded after boot;
-- a root dispatcher and exporter tables that accept components arriving later.
+- **6a** a read-only filesystem server;
+- **6b** Kickstart's wiring code as a library that also runs in userspace;
+- **6c** a component loader;
+- **6d** a way to find components that were loaded after boot;
+- **6e** a root dispatcher and exporter tables that accept components arriving later.
 
 First milestone: an image that does not contain the shell loads it from the card and starts it.
 
-Step 6 can run in parallel with steps 3 to 5.
-
 ### Steps 7 and 8: the split
 
-First move out `vesper-bsp-bcm` (the Raspberry Pi drivers), together with the SDK and interfaces repos it needs. Then move the rest. Two things must change before that:
+First move out `vesper-bsp-bcm` (the Raspberry Pi drivers), together with the SDK and interfaces repos it needs (**8**). Then move the rest. Two things must change before that:
 
-- **Test kernels.** Every test kernel is built on kicktest, which links internals of Kickstart and the nucleus. Kernel tests stay with the nucleus. Driver tests and end-to-end tests become a normal platform image plus a test program that reports its result. The checks they make today from the boot Thread (init records, wiring) move into that program or become kernel tests.
-- **The Justfile** (131 KB) assumes one cargo workspace and one `target/` directory.
+- **7a Test kernels.** Every test kernel is built on kicktest, which links internals of Kickstart and the nucleus. Kernel tests stay with the nucleus. Driver tests and end-to-end tests become a normal platform image plus a test program that reports its result. The checks they make today from the boot Thread (init records, wiring) move into that program or become kernel tests.
+- **7b The Justfile** (131 KB) assumes one cargo workspace and one `target/` directory.
 
 ## Decisions
 

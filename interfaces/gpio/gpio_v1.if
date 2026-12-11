@@ -6,13 +6,14 @@
 ## the gpio component, the one owner of the GPIO block.
 ##
 ## A client drives the pins it owns only: Kickstart badges each client's key
-## with the pins its device tree node names (its default pin state, its
-## `<name>-gpios` and `gpios` specifiers, the `gpios` of its `backlight`), and
-## every function refuses a pin outside that set.
+## with its device tree node, and the gpio component, which reads the pin
+## groups itself, serves a client the pins its node names (its default pin
+## state, its `<name>-gpios` and `gpios` specifiers, the `gpios` of its
+## `backlight`); every function refuses a pin outside that set.
 local interface gpio_v1
 {
-    ## Every function receives the client's pin set as its badge.
-    badged by pins;
+    ## Every function receives the client's node as its badge.
+    badged by node;
 
     ## What a pin is connected to: a general input or output, or one of the
     ## six alternate functions of the pin (see the BCM2835 ARM Peripherals
@@ -31,6 +32,13 @@ local interface gpio_v1
 
     ## The caller's node does not name `pin`.
     exception not_owned { card32 pin; }
+
+    ## Set up the caller's default pin state (its node's `pinctrl-0` pin
+    ## groups): each pin gets its pull, if the group sets one, then its
+    ## function. Returns how many pins it set up (zero: the node has no pin
+    ## group on this controller).
+    route_pins()
+        returns (card32 count);
 
     ## Connect `pin` to `function`.
     set_function(card32 pin, pin_function function)

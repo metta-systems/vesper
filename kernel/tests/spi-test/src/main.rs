@@ -75,7 +75,7 @@ pub fn run() -> ! {
             // the probe as its one client, and a device tree copy.
             assert!(!init.pages().is_empty(), "the SPI0 registers");
             assert_eq!(init.areas().len(), 1, "the probe is the bus's one client");
-            assert!(init.device_tree().is_some(), "a device tree copy");
+            assert_ne!(init.device_tree_len, 0, "a device tree copy");
             assert_eq!(init.node_path(), Some("/soc/spi@7e204000"));
         } else if name == "probe" {
             // The panel: no registers (its `reg` is a chip select), `write`
@@ -85,7 +85,7 @@ pub fn run() -> ! {
                 "a node on the bus has no registers"
             );
             assert_eq!(init.imports().len(), 1, "write of spi_v1");
-            assert!(init.device_tree().is_some(), "a device tree copy");
+            assert_ne!(init.device_tree_len, 0, "a device tree copy");
             loaded.grant_report(report_id, 1);
         }
         semi::println!(

@@ -58,7 +58,6 @@ use {
         image::{BUILDER_ARCHIVE_GUARD, BootObjects},
         kickstart_init_el2,
     },
-    libdevice_driver::NO_PULL,
     // `libkicktest` supplies the panic handler.
     libkicktest as _,
     libobject::NotificationKey,
@@ -70,14 +69,6 @@ libboot::entry!(boot_main);
 fn boot_main(dtb: u32) -> ! {
     kickstart_init_el2(dtb, run as *const u8 as u64)
 }
-
-/// The jack's pins in the PWM node's pin group: GPIO40 and GPIO41 on ALT0
-/// (`brcm,function` 4), no pulls.
-const JACK_PINS: [(u32, u32, u32); 2] = [(40, 4, NO_PULL), (41, 4, NO_PULL)];
-
-/// The Raspberry Pi 3 tree's `brcm,dma-channel-mask`: channels 0, 2, 4, 5
-/// and 8 to 14.
-const DMA_CHANNEL_MASK: u64 = 0x7f35;
 
 /// The DMA node's interrupts once each line is issued once: `dma0` to
 /// `dma10`, the line `dma11` to `dma14` share, and `dma-shared-all`.
@@ -139,7 +130,7 @@ pub fn run() -> ! {
                     .filter(|record| record.type_code == GPIO_V1)
                     .map(|record| record.function)
                     .eq(0..1),
-                "set_function of gpio_v1"
+                "route_pins of gpio_v1"
             );
             let dma = || imports.iter().filter(|record| record.type_code == DMA_V1);
             assert!(
@@ -156,12 +147,9 @@ pub fn run() -> ! {
             );
             assert_eq!(imports.len(), 5 + DMA_V1_FUNCTIONS + 1);
             audio_channel = dma().next().map_or(0, |record| record.channel_base);
-            assert!(
-                init.pins()
-                    .iter()
-                    .map(|setting| (setting.pin, setting.function, setting.pull))
-                    .eq(JACK_PINS),
-                "the jack's pins from the device tree"
+            assert_eq!(
+                init.device_tree_len, 0,
+                "no device tree copy: the gpio component reads its pin group"
             );
             assert_eq!(init.serial.transmit_submitted, 0, "no serial channel");
             assert_ne!(init.export_pool, 0, "the audio driver serves calls");
@@ -195,11 +183,13 @@ pub fn run() -> ! {
             // The report key, in the client's table only.
             loaded.grant_report(report_id, 1);
         } else if name == "dma" {
-            // The DMA controller: its page, the channel mask, each
-            // interrupt line once (the node lists line 27 four times),
-            // `flush` of log_v1, and the audio driver as its client.
+            // The DMA controller: its page, a device tree copy (for its
+            // channel mask), each interrupt line once (the node lists line
+            // 27 four times), `flush` of log_v1, and the audio driver as its
+            // client.
             assert_eq!(init.pages().len(), 1, "the DMA controller's page");
-            assert_eq!(init.dma_channel_mask, DMA_CHANNEL_MASK);
+            assert_ne!(init.device_tree_len, 0, "a device tree copy");
+            assert!(init.node_path().is_some(), "its node's path");
             let interrupts = init.interrupts();
             assert_eq!(
                 interrupts.len(),

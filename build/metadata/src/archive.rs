@@ -206,7 +206,7 @@ mod write {
         pub data_bytes: u64,
         pub placement_slots: u64,
         pub channel_pages: u64,
-        pub pin_badged: bool,
+        pub node_badged: bool,
         pub lends: bool,
         pub export: String,
     }
@@ -597,7 +597,7 @@ mod write {
         record.extend_from_slice(&import.placement_slots.to_le_bytes());
         record.extend_from_slice(&import.channel_pages.to_le_bytes());
         record.extend_from_slice(&export);
-        let flags = u32::from(import.pin_badged) | u32::from(import.lends) << 1;
+        let flags = u32::from(import.node_badged) | u32::from(import.lends) << 1;
         record.extend_from_slice(&flags.to_le_bytes());
         record.extend_from_slice(&[0; 4]);
         writer.push(Table::Imports, &record);
@@ -1047,9 +1047,9 @@ impl<'a> Import<'a> {
     pub fn export(&self) -> &'a str {
         self.archive.string(self.record, 56)
     }
-    /// The interface says `badged by pins;`: the client's key is badged with
-    /// the GPIO pins its device tree node names (`libdevice_driver::PinSet`).
-    pub fn pin_badged(&self) -> bool {
+    /// The interface says `badged by node;`: the client's key is badged with
+    /// its device tree node (`libdevice_driver::NodeBadge`).
+    pub fn node_badged(&self) -> bool {
         u32_at(self.record, 64) & 1 != 0
     }
     /// The function lends a key through `Invocation.CallWithKey`: its
@@ -1313,7 +1313,7 @@ mod tests {
                 data_bytes: 4096,
                 placement_slots: 2,
                 channel_pages: 1,
-                pin_badged: false,
+                node_badged: false,
                 lends: true,
                 export: "mailbox_v1_property".to_owned(),
             }],
@@ -1455,7 +1455,7 @@ mod tests {
             ),
             (4096, 2, 1)
         );
-        assert!(import.lends() && !import.pin_badged());
+        assert!(import.lends() && !import.node_badged());
         let providers: Vec<_> = import.providers().collect();
         let Provider::Device(links) = providers[0] else {
             panic!("a device chain first");

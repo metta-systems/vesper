@@ -6,8 +6,9 @@
 //!
 //! Kickstart loads it for the `brcm,bcm2835-spi` node and gives it a copy of
 //! the device tree (`device-tree #true`), from which it reads its node's
-//! chip selects (`cs-gpios`). At start it releases every chip select, routes
-//! the node's pin group (MISO, MOSI and SCLK on ALT0) and learns the core
+//! chip selects (`cs-gpios`). At start it releases every chip select, has the
+//! gpio component route the node's pin group (MISO, MOSI and SCLK on ALT0,
+//! `gpio_v1.route_pins`) and learns the core
 //! clock's fastest rate from the firmware: each transaction's divisor is
 //! sized against it, so SCLK never exceeds the rate a device asks for, and
 //! runs slower while the firmware lowers the clock.
@@ -31,9 +32,7 @@ mod component {
             DriverInit, INIT_VA, Turnstile, device_address, driver_compatible, driver_init,
             map_device_pages,
         },
-        libdevicetree::{
-            DeviceTree, FallibleIterator, INDEX_BUFFER_BYTES, PropReader, gpio_specifier, property,
-        },
+        libdevicetree::{FlatNode, FlatTree, gpio_specifier, strings},
         liblog_client::log_println,
         libmeddle_runtime::{DataArea, IoRec},
         libobject::{
@@ -77,9 +76,6 @@ mod component {
 
     /// The fixed allowance of a transaction beyond its bytes' wire time.
     const TRANSACTION_SLACK_NS: u64 = 10_000_000;
-
-    /// The device tree index (`libdevicetree`), built once at start.
-    static mut INDEX: [u8; INDEX_BUFFER_BYTES] = [0; INDEX_BUFFER_BYTES];
 
     fn init() -> &'static DriverInit {
         // SAFETY: Kickstart maps every driver's init record at `INIT_VA`; it
@@ -256,46 +252,62 @@ mod component {
 
     spi::spi_v1_export!(Spi);
 
+    /// Read the node's chip selects, release them and route the pin group,
+    /// from the device tree copy `blob`; how many chip selects it names, if
+    /// the node is there.
+    fn set_up_from_tree(init: &DriverInit, blob: &[u8]) -> Option<usize> {
+        let tree = FlatTree::new(blob)
+            .inspect_err(|error| {
+                log_println!("spi: the device tree copy does not parse: {error:?}");
+            })
+            .ok()?;
+        let path = init.node_path()?;
+        let Some(node) = tree.node(path) else {
+            log_println!("spi: {path} is not in the device tree copy");
+            return None;
+        };
+        let chip_selects = read_chip_selects(tree, node);
+        // Release every chip select before the pin group makes them outputs,
+        // so no device sees one asserted. A pin the GPIO component does not
+        // drive (none is linked, or it refuses the pin: the Raspberry Pi 5's
+        // GPIO sits behind RP1, which has no component) leaves its chip
+        // select unusable: calls naming it fail, the others work.
+        for (number, entry) in CHIP_SELECTS.iter().enumerate().take(chip_selects) {
+            let Some(chip_select) = u32::try_from(number).ok().and_then(chip_select) else {
+                continue;
+            };
+            if let Err(error) = set_chip_select(chip_select, false) {
+                log_println!(
+                    "spi: chip select {number} (GPIO {}) cannot be driven: {error:?}; it serves no device",
+                    chip_select.0
+                );
+                entry.store(0, Ordering::Release);
+            }
+        }
+        route_pins();
+        Some(chip_selects)
+    }
+
     /// Read the node's chip selects from the device tree copy into
     /// [`CHIP_SELECTS`], and log the devices on the bus (its child nodes);
     /// returns how many chip selects it names.
-    fn read_chip_selects(init: &DriverInit) -> usize {
-        let (Some(blob), Some(path)) = (init.device_tree(), init.node_path()) else {
-            log_println!("spi: no device tree copy: no chip selects");
-            return 0;
-        };
-        // SAFETY: Kickstart mapped the copy read-only for good; the index
-        // buffer is used here once, before the first call.
-        let tree = unsafe {
-            DeviceTree::blob_from_raw(blob.as_ptr())
-                .and_then(|raw| DeviceTree::new(raw, &mut *core::ptr::addr_of_mut!(INDEX)))
-        };
-        let Ok(tree) = tree else {
-            log_println!("spi: the device tree copy does not parse");
-            return 0;
-        };
-        let Some(node) = tree.node(path) else {
-            log_println!("spi: {path} is not in the device tree copy");
-            return 0;
-        };
+    fn read_chip_selects(tree: FlatTree<'_>, node: FlatNode<'_>) -> usize {
         // What sits on the bus, as the tree describes it: a device driver is
         // loaded for a child whose `compatible` names it.
         for child in node.children() {
             let name = child.name().unwrap_or("?");
-            let status = property(&child, "status")
-                .and_then(|prop| prop.str().ok())
+            let status = child
+                .property("status")
+                .and_then(|value| strings(value).next())
                 .unwrap_or("okay");
             log_println!("spi: device {name} ({status})");
-            if let Some(prop) = property(&child, "compatible") {
-                let mut strings = prop.iter_str();
-                while let Ok(Some(compatible)) = strings.next() {
-                    log_println!("spi:   compatible \"{compatible}\"");
-                }
+            for compatible in strings(child.property("compatible").unwrap_or_default()) {
+                log_println!("spi:   compatible \"{compatible}\"");
             }
         }
         let mut count = 0;
         for (number, entry) in CHIP_SELECTS.iter().enumerate() {
-            let Some(specifier) = gpio_specifier(tree.index(), &node, "cs-gpios", number) else {
+            let Some(specifier) = gpio_specifier(tree, &node, "cs-gpios", number) else {
                 break;
             };
             let active_low = if specifier.active_low() {
@@ -320,17 +332,10 @@ mod component {
 
     /// Route the node's pin group (MISO, MOSI and SCLK on ALT0, the chip
     /// selects as outputs).
-    fn route_pins(init: &DriverInit) {
-        let gpio = gpio();
-        for setting in init.pins() {
-            let routed = gpio_v1::PinFunction::from_select_code(setting.function)
-                .is_some_and(|function| gpio.set_function(setting.pin, function).is_ok());
-            log_println!(
-                "spi: GPIO {} to function {}: {}",
-                setting.pin,
-                setting.function,
-                if routed { "routed" } else { "FAILED" }
-            );
+    fn route_pins() {
+        match gpio().route_pins() {
+            Ok(count) => log_println!("spi: {count} pins routed"),
+            Err(error) => log_println!("spi: routing the pins FAILED: {error:?}"),
         }
     }
 
@@ -345,25 +350,13 @@ mod component {
             device_address(init, init.regions()[0].start).expect("spi: registers mapped"),
             Ordering::Release,
         );
-        // Release every chip select before the pin group makes them outputs,
-        // so no device sees one asserted. A pin the GPIO component does not
-        // drive (none is linked, or it refuses the pin: the Raspberry Pi 5's
-        // GPIO sits behind RP1, which has no component) leaves its chip
-        // select unusable: calls naming it fail, the others work.
-        let chip_selects = read_chip_selects(init);
-        for (number, entry) in CHIP_SELECTS.iter().enumerate().take(chip_selects) {
-            let Some(chip_select) = u32::try_from(number).ok().and_then(chip_select) else {
-                continue;
-            };
-            if let Err(error) = set_chip_select(chip_select, false) {
-                log_println!(
-                    "spi: chip select {number} (GPIO {}) cannot be driven: {error:?}; it serves no device",
-                    chip_select.0
-                );
-                entry.store(0, Ordering::Release);
+        let chip_selects = match init.read_device_tree(|blob| set_up_from_tree(init, blob)) {
+            Some(read) => read.unwrap_or(0),
+            None => {
+                log_println!("spi: no device tree copy: no chip selects, no pin group");
+                0
             }
-        }
-        route_pins(init);
+        };
         let mailbox = mailbox_v1::Client::new(mailbox_v1::Bindings::from_imports(init.imports()));
         // Every divisor is sized against the core clock's fastest rate: when
         // the firmware does not tell it, no transfer can be timed, so every

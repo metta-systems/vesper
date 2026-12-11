@@ -76,8 +76,8 @@ pub struct Import {
     /// Data pages of the shared io-channel besides its control page (zero:
     /// none)
     pub channel_pages: u64,
-    /// The interface says `badged by pins;`
-    pub pin_badged: bool,
+    /// The interface says `badged by node;`
+    pub node_badged: bool,
     /// The functions called, in `imports.if` order
     pub functions: Vec<ImportedFunction>,
 }
@@ -214,7 +214,7 @@ mod tests {
             data_bytes: 4096,
             placement_slots: 2,
             channel_pages: 0,
-            pin_badged: true,
+            node_badged: true,
             functions: alloc::vec![ImportedFunction {
                 index: 3,
                 lends: true,

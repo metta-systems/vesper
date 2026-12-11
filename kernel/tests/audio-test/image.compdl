@@ -15,6 +15,7 @@ include "kernel/kickstart/boot.compdl"
 // The gpio component, through which the audio driver routes the jack's pins.
 driver "gpio" {
     binary "gpio-bcm2835"
+    device-tree #true
 }
 
 driver "cprman" {
@@ -25,6 +26,7 @@ driver "cprman" {
 // audio driver claims its channels through dma_v1.
 driver "dma" {
     binary "dma-bcm2835"
+    device-tree #true
 }
 
 driver "audio" {

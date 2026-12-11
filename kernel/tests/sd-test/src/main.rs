@@ -35,7 +35,7 @@ use {
         image::{BUILDER_ARCHIVE_GUARD, BootObjects},
         kickstart_init_el2,
     },
-    libdevice_driver::{DATA_WINDOW_VA, NO_PULL},
+    libdevice_driver::DATA_WINDOW_VA,
     // `libkicktest` supplies the panic handler.
     libkicktest as _,
     libobject::NotificationKey,
@@ -76,31 +76,26 @@ pub fn run() -> ! {
         let name = loaded.driver.name();
         let imports = init.imports();
         if name == "sd" {
-            // The controller: registers, three imports (the mailbox, for
-            // the core clock, and the gpio component, for the card's
-            // pins), and one client with an io-channel and no data area.
+            // The controller: registers, two imports (the mailbox, for
+            // the core clock, and the gpio component, which routes the
+            // card's pins), no device tree copy (the gpio component reads
+            // its pin group), and one client with an io-channel and no data
+            // area.
             assert!(!init.pages().is_empty());
             assert_eq!(
                 imports.len(),
-                3,
-                "get_clock_rate of mailbox_v1, set_function and set_pull of gpio_v1"
+                2,
+                "get_clock_rate of mailbox_v1, route_pins of gpio_v1"
             );
             assert!(
                 imports
                     .iter()
                     .filter(|record| record.type_code == GPIO_V1)
                     .map(|record| record.function)
-                    .eq(0..2),
-                "both functions of gpio_v1"
+                    .eq(0..1),
+                "route_pins of gpio_v1"
             );
-            // Its node's pin group: the card's pins on ALT0, no pulls.
-            assert!(
-                init.pins()
-                    .iter()
-                    .map(|setting| (setting.pin, setting.function, setting.pull))
-                    .eq((48..54).map(|pin| (pin, 4, NO_PULL))),
-                "the card's pins from the device tree"
-            );
+            assert_eq!(init.device_tree_len, 0, "no device tree copy");
             let [area] = init.areas() else {
                 panic!("one client, one channel, found {}", init.areas().len());
             };
@@ -112,9 +107,11 @@ pub fn run() -> ! {
             controller_channel = area.channel_base;
         } else if name == "mailbox" || name == "gpio" {
             // The mailbox and the gpio component: their registers, and
-            // the controller as a client.
+            // the controller as a client; the gpio component reads the
+            // device tree for the pins its clients' nodes name.
             assert!(!init.pages().is_empty());
             assert!(imports.is_empty());
+            assert_eq!(init.device_tree_len != 0, name == "gpio");
         } else {
             // The client: both functions of `block_v1`, sharing one
             // channel with the controller, and `set_pull` of `gpio_v1`.
@@ -134,7 +131,7 @@ pub fn run() -> ! {
             assert!(
                 imports
                     .iter()
-                    .any(|record| record.type_code == GPIO_V1 && record.function == 1),
+                    .any(|record| record.type_code == GPIO_V1 && record.function == 2),
                 "set_pull of gpio_v1"
             );
             client_channel = imports[0].channel_base;

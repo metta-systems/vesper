@@ -28,7 +28,7 @@ enum Member {
     Data(DataDeclaration),
     Placement(PlacementDeclaration),
     Channel(ChannelDeclaration),
-    /// `badged;`, or `badged by pins;` (true)
+    /// `badged;`, or `badged by node;` (true)
     Badged(bool),
     /// A member that did not parse; its error is already reported.
     Invalid,
@@ -205,14 +205,14 @@ where
         )
         .then_ignore(just(Token::Semicolon));
 
-    // `by pins` is contextual: the badge is the client's GPIO pin set.
-    let by_pins = select! { Token::Identifier("by") => () }
-        .ignore_then(select! { Token::Identifier("pins") => () })
-        .labelled("`by pins`");
+    // `by node` is contextual: the badge is the client's device tree node.
+    let by_node = select! { Token::Identifier("by") => () }
+        .ignore_then(select! { Token::Identifier("node") => () })
+        .labelled("`by node`");
     let badged = just(Token::Badged)
-        .ignore_then(by_pins.or_not())
+        .ignore_then(by_node.or_not())
         .then_ignore(just(Token::Semicolon))
-        .map(|by_pins| by_pins.is_some());
+        .map(|by_node| by_node.is_some());
 
     let member = docs
         .then(choice((
@@ -238,7 +238,7 @@ where
             MemberBody::Data(declaration) => Member::Data(declaration),
             MemberBody::Placement(declaration) => Member::Placement(declaration),
             MemberBody::Channel(declaration) => Member::Channel(declaration),
-            MemberBody::Badged(by_pins) => Member::Badged(by_pins),
+            MemberBody::Badged(by_node) => Member::Badged(by_node),
             MemberBody::Exception(name, fields) => {
                 Member::Exception(Exception { doc, name, fields })
             }
@@ -292,7 +292,7 @@ where
                 placement: None,
                 channel: None,
                 badged: false,
-                pin_badged: false,
+                node_badged: false,
                 methods: Vec::new(),
             };
             for member in members {
@@ -303,9 +303,9 @@ where
                     Member::Data(declaration) => interface.data = Some(declaration),
                     Member::Placement(declaration) => interface.placement = Some(declaration),
                     Member::Channel(declaration) => interface.channel = Some(declaration),
-                    Member::Badged(by_pins) => {
+                    Member::Badged(by_node) => {
                         interface.badged = true;
-                        interface.pin_badged |= by_pins;
+                        interface.node_badged |= by_node;
                     }
                     Member::Invalid => {}
                 }

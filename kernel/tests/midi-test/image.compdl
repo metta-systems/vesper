@@ -12,6 +12,7 @@ include "kernel/kickstart/boot.compdl"
 // The gpio component, through which the audio driver routes the jack's pins.
 driver "gpio" {
     binary "gpio-bcm2835"
+    device-tree #true
 }
 
 // The clock manager, which sets the PWM clock for the audio driver.
@@ -23,6 +24,7 @@ driver "cprman" {
 // (on the board) or its capture copies (under QEMU) through dma_v1.
 driver "dma" {
     binary "dma-bcm2835"
+    device-tree #true
 }
 
 // The PWM audio driver, loaded for the `brcm,bcm2835-pwm` node, which only the

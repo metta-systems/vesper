@@ -52,10 +52,7 @@ mod component {
         },
         gpio_client::gpio_v1,
         libdevice_driver::{DriverInit, Turnstile, driver_compatible, driver_init},
-        libdevicetree::{
-            DeviceTree, INDEX_BUFFER_BYTES, PropReader, gpio_specifier, linked_phandle,
-            node_by_phandle, property,
-        },
+        libdevicetree::{FlatNode, FlatTree, Tree, cell, gpio_specifier},
         liblog_client::log_println,
         libmeddle_runtime::{DataArea, IoRec},
         libobject::{
@@ -78,9 +75,6 @@ mod component {
     include!(concat!(env!("OUT_DIR"), "/imports.rs"));
 
     driver_compatible!("ilitek,ili9341", "ili9341");
-
-    /// The device tree index (`libdevicetree`).
-    static mut INDEX: [u8; INDEX_BUFFER_BYTES] = [0; INDEX_BUFFER_BYTES];
 
     /// The bytes of one `spi_v1.write`: the whole data area.
     const BUFFER_BYTES: usize = 4096;
@@ -114,47 +108,44 @@ mod component {
 
     /// Read the panel's node from the device tree copy.
     fn read_node(init: &DriverInit) -> Node {
-        let blob = init.device_tree().expect("panel: a device tree copy");
+        init.read_device_tree(|blob| node_from_tree(init, blob))
+            .expect("panel: a device tree copy")
+    }
+
+    /// The panel's node, from the device tree copy `blob`.
+    fn node_from_tree(init: &DriverInit, blob: &[u8]) -> Node {
         let path = init.node_path().expect("panel: a node");
-        // SAFETY: Kickstart mapped the copy read-only for good; the index
-        // buffer is used here once.
-        let tree = unsafe {
-            DeviceTree::blob_from_raw(blob.as_ptr())
-                .and_then(|raw| DeviceTree::new(raw, &mut *core::ptr::addr_of_mut!(INDEX)))
-        }
-        .unwrap_or_else(|error| panic!("panel: the device tree copy: {error:?}"));
-        let index = tree.index();
+        let tree = FlatTree::new(blob)
+            .unwrap_or_else(|error| panic!("panel: the device tree copy: {error:?}"));
         let node = tree
             .node(path)
             .unwrap_or_else(|| panic!("panel: {path} is not in the copy"));
-        let number = |node: &libdevicetree::Node<'_, '_, '_>, name: &str| {
-            property(node, name).and_then(|prop| prop.u32(0).ok())
-        };
-        let line = |node: &libdevicetree::Node<'_, '_, '_>, name: &str| {
-            gpio_specifier(index, node, name, 0).map(|specifier| Line {
+        let number = |node: FlatNode<'_>, name: &str| cell(node.property(name)?, 0);
+        let line = |node: FlatNode<'_>, name: &str| {
+            gpio_specifier(tree, &node, name, 0).map(|specifier| Line {
                 pin: specifier.pin,
                 active_low: specifier.active_low(),
             })
         };
         let timing = node
             .children()
-            .find(|child| child.name() == Ok("panel-timing"))
+            .find(|child| child.name() == Some("panel-timing"))
             .expect("panel: panel-timing");
-        let backlight = linked_phandle(&node, "backlight")
-            .and_then(|linked| node_by_phandle(index, linked))
-            .and_then(|backlight| line(&backlight, "gpios"));
+        let backlight = number(node, "backlight")
+            .and_then(|linked| tree.by_phandle(linked))
+            .and_then(|backlight| line(backlight, "gpios"));
         Node {
-            chip_select: number(&node, "reg").expect("panel: reg"),
-            max_hz: number(&node, "spi-max-frequency").unwrap_or(10_000_000),
-            dc: line(&node, "dc-gpios").expect("panel: dc-gpios"),
-            reset: line(&node, "reset-gpios"),
+            chip_select: number(node, "reg").expect("panel: reg"),
+            max_hz: number(node, "spi-max-frequency").unwrap_or(10_000_000),
+            dc: line(node, "dc-gpios").expect("panel: dc-gpios"),
+            reset: line(node, "reset-gpios"),
             backlight,
-            width: u16::try_from(number(&timing, "hactive").expect("panel: hactive"))
+            width: u16::try_from(number(timing, "hactive").expect("panel: hactive"))
                 .unwrap_or(u16::MAX),
-            height: u16::try_from(number(&timing, "vactive").expect("panel: vactive"))
+            height: u16::try_from(number(timing, "vactive").expect("panel: vactive"))
                 .unwrap_or(u16::MAX),
-            width_mm: number(&node, "width-mm").unwrap_or(0),
-            height_mm: number(&node, "height-mm").unwrap_or(0),
+            width_mm: number(node, "width-mm").unwrap_or(0),
+            height_mm: number(node, "height-mm").unwrap_or(0),
         }
     }
 

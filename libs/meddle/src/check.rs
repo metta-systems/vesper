@@ -1138,8 +1138,8 @@ fn write_fingerprint(
     if let Some(declaration) = &interface.channel {
         write!(text, "channel {};", declaration.pages)?;
     }
-    if interface.pin_badged {
-        write!(text, "badged by pins;")?;
+    if interface.node_badged {
+        write!(text, "badged by node;")?;
     } else if interface.badged {
         write!(text, "badged;")?;
     }

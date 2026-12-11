@@ -8,8 +8,8 @@
 //! Kickstart loads it for the `brcm,bcm2835-sdhost` node and wires its imports
 //! (see `interfaces/imports.if`): `mailbox_v1` through the firmware node, since
 //! the card clock divides the core clock, whose rate the firmware reports; and
-//! `gpio_v1`, through which it sets the pulls of its node's pin group and
-//! routes its pins (on the Raspberry Pi 3, GPIO 48 to 53 on ALT0) to the
+//! `gpio_v1`, whose `route_pins` gives the pins of its node's pin group their
+//! pulls and routes them (on the Raspberry Pi 3, GPIO 48 to 53 on ALT0) to the
 //! controller.
 //!
 //! Its one Thread maps the registers, routes the pins, brings the card up and then serves the
@@ -60,8 +60,8 @@ mod component {
         gpio_client::gpio_v1,
         libblock_channel::{BLOCK_BYTES, BlockChannel, Header, Op, Refusal, Status, admit, shape},
         libdevice_driver::{
-            DriverInit, ExportedArea, INIT_VA, NO_PULL, device_address, driver_compatible,
-            driver_init, map_device_pages,
+            DriverInit, ExportedArea, INIT_VA, device_address, driver_compatible, driver_init,
+            map_device_pages,
         },
         libio_channel::{DataArea, IoRec, NoEvent, Packet},
         liblog_client::{Level, line, log_println},
@@ -156,23 +156,18 @@ mod component {
     /// controller until they switch.
     fn route_pins(init: &DriverInit) {
         let gpio = gpio_v1::Client::new(gpio_v1::Bindings::from_imports(init.imports()));
-        for setting in init.pins() {
-            // The pull settles before the pin connects to the controller.
-            let pulled = setting.pull == NO_PULL
-                || gpio_v1::PinPull::from_code(setting.pull)
-                    .is_some_and(|pull| gpio.set_pull(setting.pin, pull).is_ok());
-            let routed = pulled
-                && gpio_v1::PinFunction::from_select_code(setting.function)
-                    .is_some_and(|function| gpio.set_function(setting.pin, function).is_ok());
-            if !routed {
-                line(
-                    Level::Warn,
-                    format_args!(
-                        "sdhost: routing GPIO {} failed, the card may be unreachable",
-                        setting.pin
-                    ),
-                );
-            }
+        match gpio.route_pins() {
+            Ok(0) => line(
+                Level::Warn,
+                format_args!("sdhost: the node has no pin group, the pins stay as they are"),
+            ),
+            Ok(_) => {}
+            Err(error) => line(
+                Level::Warn,
+                format_args!(
+                    "sdhost: routing the pins failed ({error:?}), the card may be unreachable"
+                ),
+            ),
         }
     }
 

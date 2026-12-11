@@ -352,13 +352,13 @@ mod tests {
     fn dma_channel_masks_come_from_the_dma_node() {
         with_index(RPI3, |index| {
             let (dma, _) = find_compatible(index, &["brcm,bcm2835-dma"]).expect("DMA node");
-            assert_eq!(brcm_dma_channel_mask(&dma), Some(0x7f35));
+            assert_eq!(brcm_dma_channel_mask(index, &dma), Some(0x7f35));
             let (uart, _) = find_compatible(index, &["arm,pl011"]).expect("PL011");
-            assert_eq!(brcm_dma_channel_mask(&uart), None);
+            assert_eq!(brcm_dma_channel_mask(index, &uart), None);
         });
         with_index(RPI4, |index| {
             let (dma, _) = find_compatible(index, &["brcm,bcm2835-dma"]).expect("DMA node");
-            assert_eq!(brcm_dma_channel_mask(&dma), Some(0x07f5));
+            assert_eq!(brcm_dma_channel_mask(index, &dma), Some(0x07f5));
         });
     }
 
@@ -1120,8 +1120,9 @@ mod tests {
         use {
             super::{RPI3, RPI4, RPI5, with_tree},
             vesper_devicetree::{
-                ActivityLed, Board, ConsoleUart, DeviceTree, Gpio, GpioKind, Mailbox, Soc,
-                UartClock, find_compatible, fixed_clock_rate,
+                ActivityLed, Board, ConsoleUart, DeviceTree, FlatNode, FlatTree, Gpio, GpioKind,
+                Mailbox, Soc, Tree, UartClock, brcm_pins, find_compatible, fixed_clock_rate,
+                gpio_pins, phandle, write_path,
             },
         };
 
@@ -1138,6 +1139,59 @@ mod tests {
                     "{} bytes",
                     layout.size() + layout.align()
                 );
+            }
+        }
+
+        #[test]
+        fn a_copy_reads_in_place_as_the_index_does() {
+            for dtb in [RPI3, RPI4, RPI5] {
+                // A driver's copy may run past the tree, to the end of its pages.
+                let padded = [dtb, &[0; 64]].concat();
+                let blob = super::AlignedBlob::new(&padded);
+                let flat = FlatTree::new(blob.bytes()).expect("the copy reads");
+                super::with_index(dtb, |index| {
+                    assert_eq!(flat.nodes().count(), index.nodes().count());
+                    let gpio = find_compatible(index, &["brcm,bcm2835-gpio", "brcm,bcm2711-gpio"])
+                        .and_then(|(gpio, _)| phandle(&gpio));
+                    for node in index.nodes() {
+                        let mut path = [0; 256];
+                        let len = write_path(&node, &mut path).expect("path fits");
+                        let path = core::str::from_utf8(&path[..len]).expect("utf-8 path");
+                        let copy = flat
+                            .node(path)
+                            .unwrap_or_else(|| panic!("{path} read in place"));
+                        assert_eq!(copy.name(), node.name().ok(), "{path}");
+                        let offset = flat.offset(&copy);
+                        assert!(offset.is_some(), "{path}: an offset");
+                        assert_eq!(offset, index.offset(&node), "{path}: the same offset");
+                        assert!(
+                            copy.properties().eq(index.values(node.clone())),
+                            "{path}: the same properties"
+                        );
+                        assert!(
+                            copy.children()
+                                .map(FlatNode::name)
+                                .eq(node.children().map(|child| child.name().ok())),
+                            "{path}: the same children"
+                        );
+                        assert!(
+                            brcm_pins(flat, &copy).eq(brcm_pins(index, &node)),
+                            "{path}: the same pins"
+                        );
+                        if let Some(gpio) = gpio {
+                            assert_eq!(
+                                gpio_pins(flat, &copy, gpio),
+                                gpio_pins(index, &node, gpio),
+                                "{path}: the same GPIO pins"
+                            );
+                        }
+                    }
+                });
+                // Truncated, misaligned or not a tree at all: refused.
+                FlatTree::new(&blob.bytes()[..dtb.len() - 1]).unwrap_err();
+                FlatTree::new(&blob.bytes()[4..]).unwrap_err();
+                FlatTree::new(&blob.bytes()[1..]).unwrap_err();
+                FlatTree::new(&[0; 8]).unwrap_err();
             }
         }
 

@@ -8,8 +8,8 @@
 //! Kickstart loads it for the `brcm,bcm2835-dma` node. All fifteen channels
 //! share one register page, so the component that maps it can program every
 //! channel: no other component maps it. It hands out the channels the
-//! node's `brcm,dma-channel-mask` leaves to the ARM (Kickstart passes the mask
-//! in `DriverInit::dma_channel_mask`), lowest first, and only those whose
+//! node's `brcm,dma-channel-mask` leaves to the ARM (read from its copy of the
+//! device tree, `device-tree #true`), lowest first, and only those whose
 //! interrupt it holds.
 //!
 //! Control blocks live in one page of the component's own memory, eight slots
@@ -52,6 +52,7 @@ mod component {
             DEVICE_WINDOW_VA, DriverInit, INIT_VA, MAX_DEVICE_PAGES, NO_BUS_ADDRESS, Turn,
             Turnstile, device_address, driver_compatible, driver_init, map_device_pages,
         },
+        libdevicetree::{FlatTree, brcm_dma_channel_mask},
         liblog_client::log_println,
         libobject::{
             EventCountKey, FrameAttribute, FrameKey, IrqHandlerKey, KeyTableKey, NotificationKey,
@@ -127,7 +128,6 @@ mod component {
 
     static DMA: Shared = Shared(UnsafeCell::new(None));
     static TURNSTILE: Turnstile = Turnstile::new();
-
     fn init() -> &'static DriverInit {
         // SAFETY: Kickstart maps every driver's init record at `INIT_VA`; it
         // is read in this component's own `AddressSpace` only.
@@ -575,6 +575,21 @@ mod component {
         }
     }
 
+    /// The channels the node's `brcm,dma-channel-mask` leaves to the ARM, from
+    /// the device tree copy; none without a copy or the property.
+    fn channel_mask(init: &DriverInit) -> u32 {
+        let mask = init
+            .read_device_tree(|blob| {
+                let tree = FlatTree::new(blob).ok()?;
+                brcm_dma_channel_mask(tree, &tree.node(init.node_path()?)?)
+            })
+            .flatten();
+        if mask.is_none() {
+            log_println!("dma: no brcm,dma-channel-mask in the device tree copy: no channels");
+        }
+        mask.unwrap_or(0)
+    }
+
     /// Map the controller, carve the control block slots, set up the
     /// turnstile, then service interrupts: calls run on their callers'
     /// Threads.
@@ -586,7 +601,7 @@ mod component {
         let registers =
             device_address(init, init.regions()[0].start).expect("dma: registers mapped");
         let (slots, slots_bus) = slots_page(init, next_slot);
-        let channels = Channels::new(u32::try_from(init.dma_channel_mask).unwrap_or(0));
+        let channels = Channels::new(channel_mask(init));
         trace_setup(init, channels, slots_bus);
         let turns = UntypedKey::from_key(RawKey::from_wire(init.memory))
             .retype(

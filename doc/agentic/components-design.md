@@ -78,7 +78,7 @@ Implementation choice. The first step of a chain may instead be `device compatib
 
 #### COMPONENTS-15: pin groups
 
-2026-10-22. The device tree says which pins a node uses: Kickstart copies the pins of the node's default pin state (`pinctrl-0`), with their functions and their pulls where the group sets them, into the driver's init record (`DriverInit::pins`), and a driver whose device needs its pins routed imports `gpio_v1` and sets them up when it starts, pull first (`sdhost-bcm2835`: GPIO 48 to 53 to ALT0 on the Raspberry Pi 3). Kickstart itself switches no pins, and no other driver maps the GPIO page.
+2026-10-22, amended 2026-12-11. The device tree says which pins a node uses: a driver whose device needs its pins routed imports `gpio_v1` and calls `route_pins` when it starts, which sets up its node's default pin state (`pinctrl-0`), with the functions and the pulls the group sets, pull first (`sdhost-bcm2835`: GPIO 48 to 53 to ALT0 on the Raspberry Pi 3). Only the gpio component reads the pin groups (COMPONENTS-44). Kickstart itself switches no pins, and no other driver maps the GPIO page.
 
 ### COMPONENTS-16: driver IO channels
 
@@ -111,6 +111,14 @@ Kickstart hands out device Untypeds covering the device-tree MMIO ranges, exclud
 #### COMPONENTS-42: drivers that serve only leaf nodes
 
 2026-12-10. A driver whose ELF says `driver_leaf_nodes_only!` is never given a node with a child node: an SD host controller's node may hold an SDIO device instead of a card slot (the Raspberry Pi 5's `mmc@1100000` its Wi-Fi chip, `wifi@1`), and such a node is left undriven. The marker travels with the prebuilt driver; Kickstart keeps no list of SD host compatible strings. Today `sdhci` carries it.
+
+#### COMPONENTS-43: the device tree, read once at start
+
+2026-12-11. A component whose manifest entry says `device-tree #true` reads what it needs from the device tree at start and keeps none of it. Kickstart copies the blob once into fresh Frames and maps read-only copies of their keys at `DEVICE_TREE_VA` in every such component, moving the keys into the component's table (a moved key keeps its mapping). The component reads the tree in place, without an index (`libdevicetree::FlatTree`), inside `DriverInit::read_device_tree`, which then unmaps every page through those keys. The Frames stay allocated, since nothing can return them before Revoke exists.
+
+#### COMPONENTS-44: the pin controller owns its pin groups
+
+2026-12-11. Only the pin controller's component knows its pin-group format (`pinctrl-0` groups such as `brcm,pins`, or `pins` with `function`); neither Kickstart nor a client driver decodes it. Kickstart badges a client's key to an interface that says `badged by node;` (`gpio_v1`) with the client's node, as the offset of its `FDT_BEGIN_NODE` token in the device tree (`libdevice_driver::NodeBadge`), and nothing else. The gpio component reads the tree at start (`device-tree #true`, COMPONENTS-43) and records, for each enabled node that uses its controller, the pins the node owns (those of its pin groups and of its `*-gpios` specifiers that name this controller, `libdevicetree::gpio_pins`) and its default pin state. `gpio_v1.route_pins` sets up the caller's default pin state (`pinctrl-0`), pulls first, so a client driver routes its pins without reading pin groups itself.
 
 ### Raspberry Pi mailbox
 

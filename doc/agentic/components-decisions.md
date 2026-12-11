@@ -69,3 +69,9 @@ Not decisions to make now and not planned work; revisit only if the project need
   image list that overrides a component's providers per import. It is the same
   work as removing board names from generic components (`doc/split.md`, what
   is left, step 3).
+- **N-COMPONENTS-9: a namespace built from the device tree once.** Every
+  driver with `device-tree #true` maps the whole blob at start and walks it
+  for each lookup (`libdevicetree::FlatTree`, COMPONENTS-43). A namespace module, as
+  in Nemesis, would convert the tree once into a namespace of typed entries
+  that components look up by name (a node's path, a property), shared
+  read-only, so no driver carries the blob or parses it.

@@ -307,8 +307,8 @@ pub const LAYOUT_BADGE: u64 = 1;
 
 /// The 2 MiB span where Kickstart maps a read-only copy of the device tree
 /// into a component whose manifest entry says `device-tree #true`
-/// (`DriverInit::device_tree`): the component reads its own node's
-/// properties from it (`DriverInit::node_path`).
+/// (`DriverInit::read_device_tree`): the component reads its own node's
+/// properties from it (`DriverInit::node_path`) at start, then unmaps it.
 pub const DEVICE_TREE_VA: u64 = 0x3600_0000;
 
 /// Most bytes of the device tree copy: the span at [`DEVICE_TREE_VA`].
@@ -317,70 +317,39 @@ pub const MAX_DEVICE_TREE_BYTES: u64 = 2 << 20;
 /// Bytes of a node's full path in the init record.
 pub const NODE_PATH_BYTES: usize = 96;
 
-/// The GPIO pins a client may drive, as the badge of its key to an interface
-/// that says `badged by pins;` (`gpio_v1`): Kickstart badges the key with the
-/// pins the client's device tree node names, and the exporter serves a client
-/// those pins only.
+/// A client's device tree node, as the badge of its key to an interface that
+/// says `badged by node;` (`gpio_v1`): Kickstart badges the key with the
+/// node, and the exporter serves a client what that node names only.
 ///
-/// Bit `n` is pin `n` (the BCM2711 has 58); bit 63 marks the badge as a pin
-/// set, so a client that names no pin still has a nonzero badge (zero is an
-/// unbadged key) and owns nothing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct PinSet(u64);
+/// The node is the offset of its `FDT_BEGIN_NODE` token in the device tree
+/// blob, the same in Kickstart's tree and in every component's copy
+/// (`libdevicetree::Tree::offset`). Bit 63 marks the badge, so a client
+/// without a node still has a nonzero badge (zero is an unbadged key) and
+/// names nothing.
+pub struct NodeBadge;
 
-impl PinSet {
-    /// The badge bit that marks a pin set.
+impl NodeBadge {
+    /// The badge bit that marks a node badge.
     const MARK: u64 = 1 << 63;
-    /// Pins a set can hold: bits 0 to 62.
-    pub const MAX_PINS: u32 = 63;
 
-    /// The set without pins.
-    pub const EMPTY: Self = Self(0);
-
-    /// The pins of `mask` (bit `n` is pin `n`); bit 63 is not a pin and is
-    /// dropped.
+    /// The badge of a client with the node at `offset`, or without a node.
     #[must_use]
-    pub const fn from_mask(mask: u64) -> Self {
-        Self(mask & !Self::MARK)
-    }
-
-    /// This set with `pin` added; `None` for a pin above [`Self::MAX_PINS`].
-    #[must_use]
-    pub const fn with(self, pin: u32) -> Option<Self> {
-        if pin < Self::MAX_PINS {
-            Some(Self(self.0 | (1 << pin)))
-        } else {
-            None
+    pub const fn badge(offset: Option<u32>) -> u64 {
+        match offset {
+            Some(offset) => Self::MARK | offset as u64,
+            None => Self::MARK,
         }
     }
 
-    /// Whether the set holds `pin`.
+    /// The node offset a key's `badge` carries; `None` for a client without
+    /// a node and for a badge that is not a node badge (zero, an unbadged
+    /// key, among them). Offset zero is the blob's header, never a node.
     #[must_use]
-    pub const fn contains(self, pin: u32) -> bool {
-        pin < Self::MAX_PINS && self.0 & (1 << pin) != 0
-    }
-
-    /// The set as a key's badge: never zero.
-    #[must_use]
-    pub const fn badge(self) -> u64 {
-        self.0 | Self::MARK
-    }
-
-    /// The set a key's `badge` carries; `None` for a badge that is not a pin
-    /// set (zero, an unbadged key, among them).
-    #[must_use]
-    pub const fn from_badge(badge: u64) -> Option<Self> {
-        if badge & Self::MARK != 0 {
-            Some(Self(badge & !Self::MARK))
-        } else {
-            None
+    pub fn offset(badge: u64) -> Option<u32> {
+        if badge & Self::MARK == 0 || badge == Self::MARK {
+            return None;
         }
-    }
-
-    /// The pins, as a mask (bit `n` is pin `n`).
-    #[must_use]
-    pub const fn mask(self) -> u64 {
-        self.0
+        u32::try_from(badge & !Self::MARK).ok()
     }
 }
 
@@ -462,27 +431,6 @@ pub const MAX_IMPORTS: usize = 28;
 
 /// Most interrupts of one node: one Notification bit each.
 pub const MAX_INTERRUPTS: usize = 16;
-
-/// Most pins of one node's default pin state.
-pub const MAX_PINS: usize = 16;
-
-/// One pin of the node's default pin state (`pinctrl-0`), which the driver
-/// sets up through the gpio component.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct PinSetting {
-    /// The GPIO pin
-    pub pin: u32,
-    /// Its function select code, as the device tree's `brcm,function` gives
-    /// it (`gpio_v1::PinFunction::from_select_code`)
-    pub function: u32,
-    /// Its pull code, as the device tree's `brcm,pull` gives it
-    /// (`gpio_v1::PinPull::from_code`), or [`NO_PULL`] to leave it as it is
-    pub pull: u32,
-}
-
-/// [`PinSetting::pull`]: the pin group sets no pull.
-pub const NO_PULL: u32 = u32::MAX;
 
 /// One `reg` range of the node, as a CPU physical address range.
 #[repr(C)]
@@ -949,12 +897,6 @@ pub struct DriverInit {
     pub regions: [Region; MAX_REGIONS],
     pub pages: [DevicePage; MAX_DEVICE_PAGES],
     pub interrupts: [Interrupt; MAX_INTERRUPTS],
-    pub pin_count: u64,
-    /// The node's default pin state, from its device tree pin group
-    pub pins: [PinSetting; MAX_PINS],
-    /// The DMA channels a DMA controller node leaves to the ARM, one bit
-    /// per channel (`brcm,dma-channel-mask`); zero for every other node
-    pub dma_channel_mask: u64,
     /// The rate of the node's first clock in Hz, when the device tree gives it
     /// as a `fixed-clock`; zero for a clock another provider runs (the
     /// firmware, through the mailbox) and for a node without clocks
@@ -1000,6 +942,10 @@ pub struct DriverInit {
     /// Bytes of the device tree copy mapped read-only at [`DEVICE_TREE_VA`],
     /// if the manifest entry says `device-tree #true` (zero: none)
     pub device_tree_len: u64,
+    /// The key of the copy's first page Frame, which holds that page's
+    /// mapping; the further pages' keys follow it in consecutive slots
+    /// ([`DriverInit::read_device_tree`] unmaps them)
+    pub device_tree_key: u64,
     /// The full path of the component's node (`/soc/spi@7e204000/panel@0`),
     /// NUL-padded; empty for a program, which has no node
     pub node_path: [u8; NODE_PATH_BYTES],
@@ -1069,13 +1015,6 @@ impl DriverInit {
             bits: 0,
             line: 0,
         }; MAX_INTERRUPTS],
-        pin_count: 0,
-        pins: [PinSetting {
-            pin: 0,
-            function: 0,
-            pull: NO_PULL,
-        }; MAX_PINS],
-        dma_channel_mask: 0,
         clock_hz: 0,
         primecell_id: 0,
         video_count: 0,
@@ -1134,19 +1073,39 @@ impl DriverInit {
         thread_stacks: [StackSpan { bottom: 0, top: 0 }; 1 + MAX_FURTHER_THREADS],
         pci: PciHost::EMPTY,
         device_tree_len: 0,
+        device_tree_key: 0,
         node_path: [0; NODE_PATH_BYTES],
     };
 
-    /// The device tree, as bytes, if the component asked for it
-    /// (`device-tree #true`): Kickstart maps a copy read-only at
-    /// [`DEVICE_TREE_VA`] for the component's lifetime.
-    pub fn device_tree(&self) -> Option<&'static [u8]> {
+    /// Run `read` on the device tree, as bytes, if the component asked for it
+    /// (`device-tree #true`), then unmap the copy: a component reads what it
+    /// needs at start and keeps none of the tree. Kickstart maps one shared
+    /// copy read-only at [`DEVICE_TREE_VA`] into every such component; call
+    /// this once (the copy is gone afterwards). `None` without a copy.
+    ///
+    /// # Panics
+    ///
+    /// If a page of the copy does not unmap: Kickstart handed its keys wrong.
+    pub fn read_device_tree<R>(&self, read: impl FnOnce(&[u8]) -> R) -> Option<R> {
         let len = usize::try_from(self.device_tree_len)
             .ok()
             .filter(|&len| len != 0)?;
         // SAFETY: mapped read-only by Kickstart at `DEVICE_TREE_VA` for `len`
-        // bytes.
-        Some(unsafe { core::slice::from_raw_parts(DEVICE_TREE_VA as *const u8, len) })
+        // bytes until the unmap below; `read` cannot keep the borrow.
+        let result = read(unsafe { core::slice::from_raw_parts(DEVICE_TREE_VA as *const u8, len) });
+        let first = RawKey::from_wire(self.device_tree_key);
+        for page in 0..self.device_tree_len.div_ceil(libmeddle_runtime::PAGE_BYTES) {
+            let slot = KeySlot(first.slot().0 + u32::try_from(page).unwrap_or(u32::MAX));
+            FrameKey::from_key(RawKey::new(slot, first.incarnation()))
+                .unmap()
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "device tree page {page}: Frame.Unmap failed: {:?}",
+                        error.code()
+                    )
+                });
+        }
+        Some(result)
     }
 
     /// The full path of the component's node, if it has one (and it is UTF-8).
@@ -1250,11 +1209,6 @@ impl DriverInit {
     /// the node lists again later keeps only its first position.
     pub fn interrupts(&self) -> &[Interrupt] {
         &self.interrupts[..clamp(self.interrupt_count, MAX_INTERRUPTS)]
-    }
-
-    /// The node's default pin state.
-    pub fn pins(&self) -> &[PinSetting] {
-        &self.pins[..clamp(self.pin_count, MAX_PINS)]
     }
 }
 

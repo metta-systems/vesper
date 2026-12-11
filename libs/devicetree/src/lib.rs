@@ -1,6 +1,8 @@
 #![no_std]
 
-//! Device tree helpers on top of the `fdt-rs` index.
+//! Device tree helpers on top of the `fdt-rs` index, and [`FlatTree`], which
+//! reads a tree in place without one (a driver's copy). The binding decoders
+//! ([`brcm_pins`], [`gpio_specifier`], [`gpio_pins`]) read either ([`Tree`]).
 //!
 //! - cell sizes follow `DTSpec` v0.3 §2.3.5: a node's `reg` is encoded with the
 //!   `#address-cells`/`#size-cells` of its **parent** (defaults 2 and 1);
@@ -17,6 +19,7 @@
 mod board;
 pub mod cpus;
 mod dump;
+mod flat;
 pub mod interrupts;
 pub mod pci;
 mod tree;
@@ -27,6 +30,7 @@ pub use {
         Soc, UartClock,
     },
     dump::dump,
+    flat::{FlatNode, FlatTree},
     tree::{Device, DeviceTree, INDEX_BUFFER_BYTES},
 };
 
@@ -41,6 +45,79 @@ pub use fdt_rs::{
 pub type Node<'a, 'i, 'dt> = DevTreeIndexNode<'a, 'i, 'dt>;
 /// An indexed device tree property.
 pub type Prop<'a, 'i, 'dt> = DevTreeIndexProp<'a, 'i, 'dt>;
+
+/// What the binding decoders ([`brcm_pins`], [`gpio_specifier`], ...) read
+/// from a tree: the `fdt-rs` index Kickstart builds, or a driver's copy read
+/// in place ([`FlatTree`]).
+pub trait Tree<'dt>: Copy {
+    type Node: Clone;
+
+    /// The value of `node`'s property `name`.
+    fn value(self, node: &Self::Node, name: &str) -> Option<&'dt [u8]>;
+    /// Every property of `node`, by name and value.
+    fn values(self, node: Self::Node) -> impl Iterator<Item = (&'dt str, &'dt [u8])>;
+    /// The children of `node`, in order.
+    fn children(self, node: Self::Node) -> impl Iterator<Item = Self::Node>;
+    /// The node whose `phandle` is `phandle`.
+    fn by_phandle(self, phandle: u32) -> Option<Self::Node>;
+    /// Where `node` starts: the offset of its `FDT_BEGIN_NODE` token in the
+    /// blob, the same for every reader of the same blob.
+    fn offset(self, node: &Self::Node) -> Option<u32>;
+}
+
+impl<'a, 'i: 'a, 'dt: 'i> Tree<'dt> for &'a DevTreeIndex<'i, 'dt> {
+    type Node = Node<'a, 'i, 'dt>;
+
+    fn value(self, node: &Self::Node, name: &str) -> Option<&'dt [u8]> {
+        property(node, name).map(|prop| prop.raw())
+    }
+
+    fn values(self, node: Self::Node) -> impl Iterator<Item = (&'dt str, &'dt [u8])> {
+        node.props()
+            .filter_map(|prop| Some((prop.name().ok()?, prop.raw())))
+    }
+
+    fn children(self, node: Self::Node) -> impl Iterator<Item = Self::Node> {
+        node.children()
+    }
+
+    fn by_phandle(self, phandle: u32) -> Option<Self::Node> {
+        node_by_phandle(self, phandle)
+    }
+
+    fn offset(self, node: &Self::Node) -> Option<u32> {
+        // The index keeps each node's name as a slice of the blob, right
+        // after its token.
+        let name = node.name().ok()?.as_ptr() as usize;
+        let blob = self.fdt().buf().as_ptr() as usize;
+        u32::try_from(name.checked_sub(blob)?.checked_sub(4)?).ok()
+    }
+}
+
+/// The big-endian cell at `index` of a property's `value`.
+#[must_use]
+pub fn cell(value: &[u8], index: usize) -> Option<u32> {
+    value
+        .get(index * size_of::<u32>()..)?
+        .first_chunk()
+        .map(|bytes| u32::from_be_bytes(*bytes))
+}
+
+/// Every cell of a property's `value`.
+pub fn cells(value: &[u8]) -> impl Iterator<Item = u32> + '_ {
+    value
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|bytes| u32::from_be_bytes(*bytes))
+}
+
+/// The strings of a string-list property's `value` (`compatible`, `pins`).
+pub fn strings(value: &[u8]) -> impl Iterator<Item = &str> {
+    value
+        .split_inclusive(|&byte| byte == 0)
+        .filter_map(|string| core::str::from_utf8(string.strip_suffix(&[0])?).ok())
+}
 
 /// Default `#address-cells` when a bus does not specify it (`DTSpec` §2.3.5).
 pub(crate) const DEFAULT_ADDRESS_CELLS: u32 = 2;
@@ -414,8 +491,8 @@ pub fn fixed_clock_rate(tree: &DevTreeIndex<'_, '_>, node: &Node<'_, '_, '_>) ->
 /// The DMA channels a Broadcom DMA controller node (`brcm,bcm2835-dma`)
 /// leaves to the ARM, one bit per channel: its `brcm,dma-channel-mask`. The
 /// firmware may change it at boot, so it is read from the tree it hands over.
-pub fn brcm_dma_channel_mask(node: &Node<'_, '_, '_>) -> Option<u32> {
-    property(node, "brcm,dma-channel-mask").and_then(|prop| prop.u32(0).ok())
+pub fn brcm_dma_channel_mask<'dt, T: Tree<'dt>>(tree: T, node: &T::Node) -> Option<u32> {
+    cell(tree.value(node, "brcm,dma-channel-mask")?, 0)
 }
 
 /// The AMBA peripheral ID a `PrimeCell` node states in place of its ID
@@ -446,18 +523,13 @@ pub struct BrcmPin {
 /// - the generic pin configuration (the BCM2711 trees): the group node and
 ///   each of its children may name `pins` (`"gpio40"`, ...) with a `function`
 ///   (`"alt0"`, ...) and a `bias-disable`, `bias-pull-down` or `bias-pull-up`.
-pub fn brcm_pins<'a, 'i: 'a, 'dt: 'i>(
-    tree: &'a DevTreeIndex<'i, 'dt>,
-    node: &Node<'a, 'i, 'dt>,
-) -> impl Iterator<Item = BrcmPin> + 'a {
-    let groups = property(node, "pinctrl-0");
-    let group_count = groups
-        .as_ref()
-        .map_or(0, |prop| prop.length() / size_of::<u32>());
-    (0..group_count)
-        .filter_map(move |index| groups.as_ref()?.u32(index).ok())
-        .filter_map(move |group| node_by_phandle(tree, group))
-        .flat_map(|group| brcm_binding_pins(&group).chain(generic_pins(&group)))
+pub fn brcm_pins<'dt, T: Tree<'dt>>(
+    tree: T,
+    node: &T::Node,
+) -> impl Iterator<Item = BrcmPin> + use<'dt, T> {
+    cells(tree.value(node, "pinctrl-0").unwrap_or_default())
+        .filter_map(move |group| tree.by_phandle(group))
+        .flat_map(move |group| brcm_binding_pins(tree, &group).chain(generic_pins(tree, group)))
 }
 
 /// The function select code a generic pin configuration's `function` names
@@ -480,14 +552,16 @@ pub fn generic_function_code(function: &str) -> Option<u32> {
 
 /// The pins of `group` in the generic pin configuration: its own `pins` and
 /// each child's.
-fn generic_pins<'a, 'i: 'a, 'dt: 'i>(
-    group: &Node<'a, 'i, 'dt>,
-) -> impl Iterator<Item = BrcmPin> + use<'a, 'i, 'dt> {
+fn generic_pins<'dt, T: Tree<'dt>>(
+    tree: T,
+    group: T::Node,
+) -> impl Iterator<Item = BrcmPin> + use<'dt, T> {
     core::iter::once(group.clone())
-        .chain(group.children())
-        .flat_map(|config| {
-            let function = property(&config, "function")
-                .and_then(|prop| prop.str().ok())
+        .chain(tree.children(group))
+        .flat_map(move |config| {
+            let function = tree
+                .value(&config, "function")
+                .and_then(|value| strings(value).next())
                 .and_then(generic_function_code);
             let pull = [
                 ("bias-disable", 0),
@@ -495,13 +569,8 @@ fn generic_pins<'a, 'i: 'a, 'dt: 'i>(
                 ("bias-pull-up", 2),
             ]
             .into_iter()
-            .find_map(|(name, code)| property(&config, name).map(|_| code));
-            let pins = property(&config, "pins");
-            let pin_count = pins
-                .as_ref()
-                .map_or(0, |prop| prop.iter_str().count().unwrap_or(0));
-            (0..pin_count).filter_map(move |index| {
-                let name = pins.as_ref()?.iter_str().nth(index).ok()??;
+            .find_map(|(name, code)| tree.value(&config, name).map(|_| code));
+            strings(tree.value(&config, "pins").unwrap_or_default()).filter_map(move |name| {
                 Some(BrcmPin {
                     pin: name.strip_prefix("gpio")?.parse().ok()?,
                     function: function?,
@@ -512,26 +581,24 @@ fn generic_pins<'a, 'i: 'a, 'dt: 'i>(
 }
 
 /// The pins of `group` in the `brcm,pins` binding.
-fn brcm_binding_pins<'a, 'i: 'a, 'dt: 'i>(
-    group: &Node<'a, 'i, 'dt>,
-) -> impl Iterator<Item = BrcmPin> + use<'a, 'i, 'dt> {
-    let pins = property(group, "brcm,pins");
-    let functions = property(group, "brcm,function");
-    let pulls = property(group, "brcm,pull");
-    let pin_count = pins
-        .as_ref()
-        .map_or(0, |prop| prop.length() / size_of::<u32>());
+fn brcm_binding_pins<'dt, T: Tree<'dt>>(
+    tree: T,
+    group: &T::Node,
+) -> impl Iterator<Item = BrcmPin> + use<'dt, T> {
+    let pins = tree.value(group, "brcm,pins").unwrap_or_default();
+    let functions = tree.value(group, "brcm,function");
+    let pulls = tree.value(group, "brcm,pull");
     // A per-pin property with a single value applies it to every pin.
-    let value_of = |prop: &Option<Prop<'a, 'i, 'dt>>, index: usize| {
-        let prop = prop.as_ref()?;
-        let shared = prop.length() == size_of::<u32>();
-        prop.u32(if shared { 0 } else { index }).ok()
+    let value_of = |value: Option<&[u8]>, index: usize| {
+        let value = value?;
+        let shared = value.len() == size_of::<u32>();
+        cell(value, if shared { 0 } else { index })
     };
-    (0..pin_count).filter_map(move |index| {
+    cells(pins).enumerate().filter_map(move |(index, pin)| {
         Some(BrcmPin {
-            pin: pins.as_ref()?.u32(index).ok()?,
-            function: value_of(&functions, index)?,
-            pull: value_of(&pulls, index),
+            pin,
+            function: value_of(functions, index)?,
+            pull: value_of(pulls, index),
         })
     })
 }
@@ -546,13 +613,15 @@ fn brcm_binding_pins<'a, 'i: 'a, 'dt: 'i>(
 ///   first the pin;
 /// - the same of the node its `backlight` property links to
 ///   (`gpio-backlight`, whose `gpios` name the LED pin).
-pub fn gpio_pins(tree: &DevTreeIndex<'_, '_>, node: &Node<'_, '_, '_>, controller: u32) -> u64 {
+pub fn gpio_pins<'dt, T: Tree<'dt>>(tree: T, node: &T::Node, controller: u32) -> u64 {
     let mut mask = brcm_pins(tree, node).fold(0, |mask, pin| with_pin(mask, pin.pin));
-    mask |= gpio_specifier_pins(tree, node, controller);
-    if let Some(backlight) =
-        linked_phandle(node, "backlight").and_then(|linked| node_by_phandle(tree, linked))
+    mask |= gpio_specifier_pins(tree, node.clone(), controller);
+    if let Some(backlight) = tree
+        .value(node, "backlight")
+        .and_then(|value| cell(value, 0))
+        .and_then(|linked| tree.by_phandle(linked))
     {
-        mask |= gpio_specifier_pins(tree, &backlight, controller);
+        mask |= gpio_specifier_pins(tree, backlight, controller);
     }
     mask
 }
@@ -564,34 +633,33 @@ const fn with_pin(mask: u64, pin: u32) -> u64 {
 
 /// The pins of `controller` that `node`'s `gpios` and `<name>-gpios`
 /// specifiers name.
-fn gpio_specifier_pins(
-    tree: &DevTreeIndex<'_, '_>,
-    node: &Node<'_, '_, '_>,
-    controller: u32,
-) -> u64 {
+fn gpio_specifier_pins<'dt, T: Tree<'dt>>(tree: T, node: T::Node, controller: u32) -> u64 {
     let mut mask = 0;
-    for prop in node.props() {
-        let Ok(name) = prop.name() else { continue };
+    for (name, value) in tree.values(node) {
         if name != "gpios" && !name.ends_with("-gpios") {
             continue;
         }
-        let words = prop.length() / size_of::<u32>();
+        let words = value.len() / size_of::<u32>();
         let mut at = 0;
         while at < words {
-            let Ok(target) = prop.u32(at) else { break };
-            let cells = node_by_phandle(tree, target)
-                .and_then(|provider| property(&provider, "#gpio-cells"))
-                .and_then(|cells| cells.u32(0).ok())
-                .map_or(2, |cells| cells as usize);
+            let Some(target) = cell(value, at) else { break };
             if target == controller
-                && let Ok(pin) = prop.u32(at + 1)
+                && let Some(pin) = cell(value, at + 1)
             {
                 mask = with_pin(mask, pin);
             }
-            at += 1 + cells;
+            at += 1 + gpio_cells(tree, target);
         }
     }
     mask
+}
+
+/// The `#gpio-cells` of the GPIO controller `phandle` names: 2 when absent.
+fn gpio_cells<'dt, T: Tree<'dt>>(tree: T, phandle: u32) -> usize {
+    tree.by_phandle(phandle)
+        .and_then(|provider| tree.value(&provider, "#gpio-cells"))
+        .and_then(|value| cell(value, 0))
+        .map_or(2, |cells| cells as usize)
 }
 
 /// One GPIO a `<name>-gpios` property names: the controller's phandle, the
@@ -614,31 +682,24 @@ impl GpioSpecifier {
 /// The `index`-th specifier of `node`'s `property` (`cs-gpios`, `dc-gpios`,
 /// ...), each one phandle and the controller's `#gpio-cells` (2 when absent)
 /// cells: the pin, then the flags.
-pub fn gpio_specifier(
-    tree: &DevTreeIndex<'_, '_>,
-    node: &Node<'_, '_, '_>,
+pub fn gpio_specifier<'dt, T: Tree<'dt>>(
+    tree: T,
+    node: &T::Node,
     property_name: &str,
     index: usize,
 ) -> Option<GpioSpecifier> {
-    let prop = property(node, property_name)?;
-    let words = prop.length() / size_of::<u32>();
+    let value = tree.value(node, property_name)?;
+    let words = value.len() / size_of::<u32>();
     let mut at = 0;
     let mut position = 0;
     while at < words {
-        let controller = prop.u32(at).ok()?;
-        let cells = node_by_phandle(tree, controller)
-            .and_then(|provider| property(&provider, "#gpio-cells"))
-            .and_then(|cells| cells.u32(0).ok())
-            .map_or(2, |cells| cells as usize);
+        let controller = cell(value, at)?;
+        let cells = gpio_cells(tree, controller);
         if position == index {
             return Some(GpioSpecifier {
                 controller,
-                pin: prop.u32(at + 1).ok()?,
-                flags: if cells >= 2 {
-                    prop.u32(at + 2).ok()?
-                } else {
-                    0
-                },
+                pin: cell(value, at + 1)?,
+                flags: if cells >= 2 { cell(value, at + 2)? } else { 0 },
             });
         }
         at += 1 + cells;

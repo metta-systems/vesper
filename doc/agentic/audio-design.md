@@ -421,8 +421,8 @@ The decided options are drawn; each box below names the decision it rests on.
 
 - **`audio` driver** (`drivers/audio-pwm-bcm2835`, written in P-AUDIO-3). Binds to the PWM node
   (`brcm,bcm2835-pwm`, AUDIO-3). Owns the PWM register page. Sets its pins through
-  `gpio_v1` from the node's `pinctrl-0` (as `sdhost-bcm2835` does; Kickstart passes the
-  pins in `DriverInit::pins`). Gets the PWM clock through `clock_v1` (AUDIO-2). Owns the ring
+  `gpio_v1` from the node's `pinctrl-0` (as `sdhost-bcm2835` does), read from its copy of
+  the device tree (`device-tree #true`). Gets the PWM clock through `clock_v1` (AUDIO-2). Owns the ring
   memory, carved from its own `DriverInit.memory`, so it knows each period's bus address
   (`memory_bus` plus offset) without asking the kernel. Configures `RNG1 = RNG2`,
   `CTL = PWEN1|USEF1|PWEN2|USEF2` with `MSEN` per AUDIO-4, `CLRF1` first, `DMAC = ENAB | PANIC 7 |
@@ -433,8 +433,8 @@ The decided options are drawn; each box below names the decision it rests on.
   Because the BCM2837 has no IOMMU, any DMA programmer can write all of RAM: the `dma`
   driver is in the trusted base like the USB host controller; clients name memory by
   bus address for now (AUDIO-1). As written:
-  - *Channels.* Kickstart passes the node's `brcm,dma-channel-mask` in
-    `DriverInit::dma_channel_mask`; `claim` hands out the lowest granted, unclaimed
+  - *Channels.* The driver reads the node's `brcm,dma-channel-mask` from its copy of the
+    device tree (`device-tree #true`); `claim` hands out the lowest granted, unclaimed
     channel whose interrupt the driver holds, resets it (`CS.RESET`), clears its `DEBUG`
     error flags, sets its `ENABLE` bit and reads `DEBUG.LITE`, which caps a block at
     65 532 bytes (16-bit length, whole words) instead of 30 bits.

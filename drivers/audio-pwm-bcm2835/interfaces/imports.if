@@ -11,7 +11,7 @@ uses clock_v1 via device clocks { set_rate, enable, rate, status }
 # GPIO block.
 uses gpio_v1 via device compatible "brcm,bcm2835-gpio" or device compatible "brcm,bcm2711-gpio"
 {
-    set_function
+    route_pins
 }
 # The DMA controller feeds the PWM FIFO from a ring in the driver's memory
 # (AUDIO-1). The PWM node names no `dmas`, so the chain starts from the

@@ -50,6 +50,7 @@ driver "sdhci" {
 // The gpio component, through which the audio driver routes the jack's pins.
 driver "gpio" {
     binary "gpio-bcm2835"
+    device-tree #true
 }
 
 // The clock manager, which sets the PWM clock for the audio driver.
@@ -61,6 +62,7 @@ driver "cprman" {
 // audio driver for its ring on the board, or its capture copies under QEMU).
 driver "dma" {
     binary "dma-bcm2835"
+    device-tree #true
 }
 
 // ─── Buses ───────────────────────────────────────────────────────────────

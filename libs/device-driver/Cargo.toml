@@ -40,7 +40,7 @@ name = "carving"
 required-features = ["host-tests"]
 
 [[test]]
-name = "pins"
+name = "node_badge"
 required-features = ["host-tests"]
 
 [[test]]

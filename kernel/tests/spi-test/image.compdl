@@ -19,6 +19,7 @@ driver "mailbox" {
 
 driver "gpio" {
     binary "gpio-bcm2835"
+    device-tree #true
 }
 
 // The SPI0 bus: reads its chip selects (`cs-gpios`) from its device tree copy.

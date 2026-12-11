@@ -18,7 +18,7 @@
 use {
     driver_protocol::report,
     libdevice_driver::driver_init,
-    libdevicetree::{DeviceTree, INDEX_BUFFER_BYTES, PropReader, property},
+    libdevicetree::{FlatTree, cell},
     libobject::{NotificationKey, RawKey},
     libuser::semihosting as semi,
     spi_client::spi_v1::{Bindings, Client, Error, Exception, Mode},
@@ -30,9 +30,6 @@ libuser::entry!(main);
 include!(concat!(env!("OUT_DIR"), "/imports.rs"));
 
 libdevice_driver::driver_compatible!("ilitek,ili9341", "ili9341");
-
-/// The device tree index (`libdevicetree`).
-static mut INDEX: [u8; INDEX_BUFFER_BYTES] = [0; INDEX_BUFFER_BYTES];
 
 /// The panel's node in the test tree.
 const PANEL_PATH: &str = "/soc/spi@7e204000/panel@0";
@@ -47,24 +44,19 @@ fn main(init_va: u64) -> ! {
     );
 
     // Its chip select and the fastest clock it takes, from its own node.
-    let blob = init
-        .device_tree()
+    let (chip_select, max_hz) = init
+        .read_device_tree(|blob| {
+            let tree = FlatTree::new(blob)
+                .unwrap_or_else(|error| panic!("spi-test-probe: the device tree copy: {error:?}"));
+            let node = tree.node(PANEL_PATH).expect("the probe's node in its copy");
+            let number = |name: &str| {
+                node.property(name)
+                    .and_then(|value| cell(value, 0))
+                    .unwrap_or_else(|| panic!("spi-test-probe: {name}"))
+            };
+            (number("reg"), number("spi-max-frequency"))
+        })
         .expect("spi-test-probe: a device tree copy");
-    // SAFETY: Kickstart mapped the copy read-only for good; the index buffer
-    // is used here once.
-    let tree = unsafe {
-        DeviceTree::blob_from_raw(blob.as_ptr())
-            .and_then(|raw| DeviceTree::new(raw, &mut *core::ptr::addr_of_mut!(INDEX)))
-    }
-    .unwrap_or_else(|error| panic!("spi-test-probe: the device tree copy: {error:?}"));
-    let node = tree.node(PANEL_PATH).expect("the probe's node in its copy");
-    let number = |name: &str| {
-        property(&node, name)
-            .and_then(|prop| prop.u32(0).ok())
-            .unwrap_or_else(|| panic!("spi-test-probe: {name}"))
-    };
-    let chip_select = number("reg");
-    let max_hz = number("spi-max-frequency");
     assert_eq!((chip_select, max_hz), (0, 32_000_000));
 
     let spi = Client::new(Bindings::from_imports(init.imports()));

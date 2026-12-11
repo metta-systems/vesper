@@ -144,26 +144,17 @@ audio::audio_v1_export!(Jack);
 
 // ── Set-up ─────────────────────────────────────────────────────────────────
 
-/// Route the pins of the node's pin group.
+/// Route the pins of the node's pin group, through the gpio component.
 fn route_pins(init: &DriverInit) {
     let gpio = gpio_v1::Client::new(gpio_v1::Bindings::from_imports(init.imports()));
-    if init.pins().is_empty() {
-        log_println!(
+    match gpio.route_pins() {
+        Ok(0) => log_println!(
             "audio: the node has no pin group; GPIO {} and {} stay as they are",
             JACK_PINS[0],
             JACK_PINS[1]
-        );
-    }
-    for setting in init.pins() {
-        let function = gpio_v1::PinFunction::from_select_code(setting.function);
-        let routed =
-            function.is_some_and(|function| gpio.set_function(setting.pin, function).is_ok());
-        log_println!(
-            "audio: GPIO {} to {:?}: {}",
-            setting.pin,
-            function,
-            if routed { "routed" } else { "FAILED" }
-        );
+        ),
+        Ok(count) => log_println!("audio: {count} pins routed"),
+        Err(error) => log_println!("audio: routing the pins FAILED: {error:?}"),
     }
 }
 

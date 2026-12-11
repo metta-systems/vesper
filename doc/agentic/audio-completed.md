@@ -10,7 +10,7 @@ decision and the alternatives weighed, is in [audio-design.md](audio-design.md).
 
 ## P-AUDIO-2: DMA
 
-- [x] `drivers/dma-bcm2835` exports `dma_v1` (AUDIO-1: `claim`, `release`, `copy`, `start_ring`, `position`, `stop`, `errors`, an io-channel per client advancing once per finished control block), channels from `brcm,dma-channel-mask` (`DriverInit::dma_channel_mask`), host tests `tests/dma.rs`; Kickstart issues a repeated interrupt line once (`distinct_interrupts`); the audio driver imports `dma_v1`. `just _test-dma` (2026-10-27): mask `0x7f35`, 13 lines, both test copies arrive.
+- [x] `drivers/dma-bcm2835` exports `dma_v1` (AUDIO-1: `claim`, `release`, `copy`, `start_ring`, `position`, `stop`, `errors`, an io-channel per client advancing once per finished control block), channels from `brcm,dma-channel-mask` (its device tree copy), host tests `tests/dma.rs`; Kickstart issues a repeated interrupt line once (`distinct_interrupts`); the audio driver imports `dma_v1`. `just _test-dma` (2026-10-27): mask `0x7f35`, 13 lines, both test copies arrive.
 
 ## P-AUDIO-3: audio driver and `audio_v1`
 

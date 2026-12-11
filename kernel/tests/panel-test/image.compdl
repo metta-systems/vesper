@@ -26,6 +26,7 @@ driver "mailbox" {
 
 driver "gpio" {
     binary "gpio-bcm2835"
+    device-tree #true
 }
 
 driver "spi" {

@@ -1183,7 +1183,7 @@ fn archive_entry(
                             data_bytes: import.data_bytes,
                             placement_slots: import.placement_slots,
                             channel_pages: import.channel_pages,
-                            pin_badged: import.pin_badged,
+                            node_badged: import.node_badged,
                             lends: function.lends,
                             export: function.export.clone(),
                         });
@@ -1397,7 +1397,7 @@ mod tests {
             data_bytes: 0,
             placement_slots: 0,
             channel_pages: 0,
-            pin_badged: false,
+            node_badged: false,
             functions: vec![ImportedFunction {
                 index: 0,
                 lends: false,
