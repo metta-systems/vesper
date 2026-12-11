@@ -22,7 +22,15 @@
 //! ```
 //!
 //! A component's interfaces are in its ELF (`libcomponent-metadata`), not in
-//! the list.
+//! the list. A `role` binds the providers its `via role` imports try, in
+//! order, once for the whole image:
+//!
+//! ```kdl
+//! role "usb_host" {
+//!     device compatible "brcm,bcm2708-usb"
+//!     component "xhci"
+//! }
+//! ```
 //!
 //! A path in a list is looked for in the list's own directory, then in the
 //! include directories the build script gives, in order (as `-I` of `meddler`).
@@ -37,6 +45,7 @@ use {
         ResourceEntry, Settings, rerun_if_changed, schema::Schema,
     },
     kdl::{KdlDocument, KdlNode, KdlValue},
+    libcomponent_metadata::{Link, Provider},
     std::{
         fs,
         path::{Component, Path, PathBuf},
@@ -108,6 +117,8 @@ pub struct Manifest {
     pub(crate) resources: Vec<ResourceEntry>,
     /// The `withhold` compatible strings
     pub(crate) withheld: Vec<String>,
+    /// Each `role`'s name and the providers it is bound to, in order
+    pub(crate) roles: Vec<(String, Vec<Provider>)>,
 }
 
 impl Manifest {
@@ -116,41 +127,63 @@ impl Manifest {
     /// `include` directories.
     ///
     /// An included list holds entries several images share (Kickstart's boot
-    /// set, the platform's drivers): its entries come before the including
-    /// list's own, in include order. It cannot include further lists. The
-    /// merged list has at most one `nucleus`, and no two of its entries, nor
-    /// two resources, share a name (the nucleus is named
-    /// [`crate::NUCLEUS_NAME`]).
+    /// set, the platform's drivers, the board's roles): its entries come
+    /// before the including list's own, in include order, and it may include
+    /// further lists. A list included more than once is merged once, where it
+    /// is first included. The merged list has at most one `nucleus`, and no
+    /// two of its entries, two resources or two roles share a name (the
+    /// nucleus is named [`crate::NUCLEUS_NAME`]).
     ///
     /// # Panics
     ///
-    /// If a list cannot be read, breaks the schema or these rules.
+    /// If a list cannot be read, breaks the schema or these rules, or
+    /// includes itself through other lists.
     pub fn read(path: &Path, include: &[PathBuf]) -> Self {
+        let mut manifest = Self::default();
+        manifest.merge(path, include, &mut Vec::new(), &mut Vec::new());
+        manifest.check_unique_names(path);
+        manifest.check_one_serial_holder(path);
+        manifest
+    }
+
+    /// Append the list at `path`, after the lists it includes. `reading` holds
+    /// the lists whose includes are being merged (to refuse a cycle), `merged`
+    /// those already appended.
+    fn merge(
+        &mut self,
+        path: &Path,
+        include: &[PathBuf],
+        reading: &mut Vec<PathBuf>,
+        merged: &mut Vec<PathBuf>,
+    ) {
+        let canonical = path
+            .canonicalize()
+            .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
+        if merged.contains(&canonical) {
+            return;
+        }
+        assert!(
+            !reading.contains(&canonical),
+            "{}: includes itself through {}",
+            path.display(),
+            reading
+                .iter()
+                .map(|list| list.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
         let list = List { path, include };
         let document = parse(path);
-        let mut manifest = Self::default();
+        reading.push(canonical.clone());
         for included_path in document
             .get("include")
             .map_or_default(|node| list.locate_all(node))
         {
-            let included = parse(&included_path);
-            assert!(
-                included.get("include").is_none(),
-                "{}: an included list cannot have `include`",
-                included_path.display()
-            );
-            manifest.append(
-                List {
-                    path: &included_path,
-                    include,
-                },
-                &included,
-            );
+            self.merge(&included_path, include, reading, merged);
         }
-        manifest.append(list, &document);
-        manifest.check_unique_names(path);
-        manifest.check_one_serial_holder(path);
-        manifest
+        reading.pop();
+        self.append(list, &document);
+        merged.push(canonical);
     }
 
     /// Panic if more than one driver or program of the merged list at `path`
@@ -239,7 +272,10 @@ impl Manifest {
                         file: list.find(file).unwrap_or_else(|| file.into()),
                     });
                 }
-                // `include`, read by [`Self::read`].
+                "role" => self
+                    .roles
+                    .push((identifier(list, node), providers(list, node))),
+                // `include`, read by [`Self::merge`].
                 _ => {}
             }
         }
@@ -261,7 +297,8 @@ impl Manifest {
             .iter()
             .map(|resource| resource.name.as_str())
             .collect();
-        for mut names in [components, resources] {
+        let roles = self.roles.iter().map(|(name, _)| name.as_str()).collect();
+        for mut names in [components, resources, roles] {
             let names: &mut Vec<&str> = &mut names;
             names.sort_unstable();
             if let Some([name, _]) = names
@@ -325,6 +362,49 @@ fn identifier(list: List<'_>, node: &KdlNode) -> String {
         node.name().value()
     );
     name
+}
+
+/// The providers of the `role` entry `node` of `list`, in order: each
+/// `device` child a chain spelled as in `imports.if` (`compatible "string"`,
+/// `parent` or a property name per step), each `component` child a component.
+fn providers(list: List<'_>, node: &KdlNode) -> Vec<Provider> {
+    let role = argument(node);
+    let children = node.children().map_or(&[][..], KdlDocument::nodes);
+    assert!(
+        !children.is_empty(),
+        "{}: role `{role}` binds no provider",
+        list.path.display()
+    );
+    children
+        .iter()
+        .map(|child| {
+            if child.name().value() == "component" {
+                return Provider::Component(argument(child));
+            }
+            let mut steps = strings(child).into_iter();
+            let mut links = Vec::new();
+            while let Some(step) = steps.next() {
+                links.push(match step.as_str() {
+                    "compatible" => {
+                        assert!(
+                            links.is_empty(),
+                            "{}: role `{role}`: a `compatible` link can only start a chain",
+                            list.path.display()
+                        );
+                        Link::Compatible(steps.next().unwrap_or_else(|| {
+                            panic!(
+                                "{}: role `{role}`: `compatible` needs a string",
+                                list.path.display()
+                            )
+                        }))
+                    }
+                    "parent" => Link::Parent,
+                    _ => Link::Property(step),
+                });
+            }
+            Provider::Device(links)
+        })
+        .collect()
 }
 
 /// The setting `key` of the entry `node`.
@@ -431,7 +511,7 @@ fn settings_of(list: List<'_>, kind: &str, name: &str, node: &KdlNode) -> Settin
 #[cfg(test)]
 mod tests {
     use {
-        super::{Manifest, SCHEMA},
+        super::{Link, Manifest, Provider, SCHEMA},
         crate::schema::Schema,
         kdl::KdlDocument,
         std::{
@@ -724,18 +804,112 @@ mod tests {
         read_including(&lists("duplicate", &files));
     }
 
+    /// A fragment may include further lists, which come before it; a list
+    /// included twice is merged once, where it is first included.
     #[test]
-    #[should_panic(expected = "cannot have `include`")]
-    fn a_fragment_cannot_include_further() {
+    fn a_fragment_includes_further_lists_once() {
         let directory = lists(
             "nested",
             &[
                 ("inner.compdl", FRAGMENT),
+                (
+                    "platform.compdl",
+                    r#"include "inner.compdl"; program "shell" { binary "shell" }"#,
+                ),
+                (
+                    "image.compdl",
+                    r#"include "platform.compdl" "inner.compdl"; program "own" { binary "own" }"#,
+                ),
+            ],
+        );
+        let manifest = read_including(&directory);
+        assert_eq!(component_names(&manifest), ["dispatcher", "shell", "own"]);
+        assert_eq!(driver_names(&manifest), ["uart", "xhci"]);
+    }
+
+    #[test]
+    #[should_panic(expected = "includes itself")]
+    fn an_include_cycle_fails() {
+        let directory = lists(
+            "cycle",
+            &[
+                ("inner.compdl", r#"include "platform.compdl""#),
                 ("platform.compdl", r#"include "inner.compdl""#),
                 ("image.compdl", r#"include "platform.compdl""#),
             ],
         );
         read_including(&directory);
+    }
+
+    /// A role binds its providers in order: a device chain spelled as in
+    /// `imports.if`, or a component.
+    #[test]
+    fn a_role_binds_its_providers_in_order() {
+        let manifest = manifest(
+            "role",
+            r#"
+                role "firmware" {
+                    device compatible "raspberrypi,bcm2835-firmware" mboxes
+                }
+                role "usb_host" {
+                    device compatible "brcm,bcm2708-usb"
+                    component "xhci"
+                }
+                role "bus" {
+                    device parent clocks
+                }
+            "#,
+        );
+        assert_eq!(
+            manifest.roles,
+            [
+                (
+                    "firmware".to_owned(),
+                    vec![Provider::Device(vec![
+                        Link::Compatible("raspberrypi,bcm2835-firmware".to_owned()),
+                        Link::Property("mboxes".to_owned()),
+                    ])]
+                ),
+                (
+                    "usb_host".to_owned(),
+                    vec![
+                        Provider::Device(vec![Link::Compatible("brcm,bcm2708-usb".to_owned())]),
+                        Provider::Component("xhci".to_owned()),
+                    ]
+                ),
+                (
+                    "bus".to_owned(),
+                    vec![Provider::Device(vec![
+                        Link::Parent,
+                        Link::Property("clocks".to_owned()),
+                    ])]
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "`firmware` is named twice")]
+    fn a_role_is_bound_once() {
+        manifest(
+            "role-twice",
+            r#"role "firmware" { component "mailbox" }; role "firmware" { component "fb" }"#,
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "can only start a chain")]
+    fn a_role_chain_starts_with_compatible_only() {
+        manifest(
+            "role-chain",
+            r#"role "firmware" { device firmware compatible "x" }"#,
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "binds no provider")]
+    fn a_role_binds_something() {
+        manifest("role-empty", r#"role "firmware""#);
     }
 
     /// Kickstart's boot set comes from a fragment every image includes.

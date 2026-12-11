@@ -8,7 +8,7 @@
 // What the language cannot say is checked when the list is read: names are
 // unique identifiers, `memory` is a power of two, paths are relative without
 // `..` (they are looked for in the list's directory, then in the include
-// directories), an included list names no further lists, and the list with
+// directories), includes form no cycle, a role is bound once, and the list with
 // those it includes has at most one nucleus.
 
 document {
@@ -118,6 +118,20 @@ document {
             node active description="Whether the loader may start its Threads (default: it only exports procedures)" {
                 max 1
                 value ref="[id=\"flag\"]"
+            }
+        }
+    }
+    node role description="The providers a `via role` import of this name tries, in order" {
+        value ref="[id=\"text\"]"
+        children {
+            node device description="A device tree chain, as `via device` spells it: `compatible \"string\"`, `parent` or a property name per step" {
+                value {
+                    type string
+                    min 1
+                }
+            }
+            node component description="The image list component of this name" {
+                value ref="[id=\"text\"]"
             }
         }
     }

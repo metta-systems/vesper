@@ -558,6 +558,63 @@ mod tests {
         );
     }
 
+    /// `via role name` leaves the provider to the image list, in order with
+    /// other providers; `role` stays an ordinary identifier elsewhere.
+    #[test]
+    fn a_role_names_what_the_image_binds() {
+        let (file, diagnostics) =
+            parse("uses mailbox_v1 via role firmware or component fb { property }");
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert!(matches!(
+            file.expect("parsed uses").uses[0].providers.as_slice(),
+            [Provider::Role(role), Provider::Component(component)]
+                if role.text == "firmware" && component.text == "fb"
+        ));
+
+        // A role is one name: no chain follows it, and it needs one.
+        for wrong in [
+            "uses mailbox_v1 via role firmware, mboxes { property }",
+            "uses mailbox_v1 via role { property }",
+        ] {
+            let (_, diagnostics) = parse(wrong);
+            assert!(!diagnostics.is_empty(), "{wrong}");
+        }
+
+        let (file, diagnostics) = parse("interface role_v1 { role(card32 role); }");
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert!(file.is_some());
+
+        // The summary and the component's description carry the role's name.
+        let directory = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures"));
+        let imports = std::env::temp_dir().join(format!("meddle-role-{}", std::process::id()));
+        std::fs::create_dir_all(&imports).expect("a scratch directory");
+        let imports_file = imports.join("imports.if");
+        std::fs::write(
+            &imports_file,
+            "uses mailbox_v1 via role firmware { property }",
+        )
+        .expect("the imports file");
+        let summaries =
+            libmeddle::summarize_imports(&imports_file, std::slice::from_ref(&directory))
+                .expect("valid imports");
+        let description =
+            libmeddle::describe_imports(&imports_file, std::slice::from_ref(&directory))
+                .expect("valid imports");
+        std::fs::remove_dir_all(&imports).ok();
+        assert_eq!(
+            summaries[0].providers,
+            [ProviderSummary::Role("firmware".to_owned())]
+        );
+        let decoded = libcomponent_metadata::decode(&description);
+        let Ok([libcomponent_metadata::Description::Imports(imports)]) = decoded.as_deref() else {
+            panic!("one imports record");
+        };
+        assert_eq!(
+            imports[0].providers,
+            [libcomponent_metadata::Provider::Role("firmware".to_owned())]
+        );
+    }
+
     #[test]
     fn providers_after_or_are_tried_in_order() {
         let (file, diagnostics) = parse(
@@ -616,7 +673,7 @@ mod tests {
             assert!(
                 diagnostics[0]
                     .message
-                    .contains("`device`, `component` or `every max <count>`"),
+                    .contains("`device`, `component`, `role` or `every max <count>`"),
                 "{old}: {diagnostics:?}"
             );
         }

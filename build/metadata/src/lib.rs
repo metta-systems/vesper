@@ -104,6 +104,9 @@ pub enum Provider {
     Component(String),
     /// Every loaded instance exporting the interface, at most this many
     Every(u64),
+    /// The role of this name: the image list binds it to providers, which
+    /// assembly puts in its place
+    Role(String),
 }
 
 /// One step of a device tree chain.
@@ -210,6 +213,7 @@ mod tests {
                 ]),
                 Provider::Component("mailbox".to_owned()),
                 Provider::Every(4),
+                Provider::Role("firmware".to_owned()),
             ],
             data_bytes: 4096,
             placement_slots: 2,

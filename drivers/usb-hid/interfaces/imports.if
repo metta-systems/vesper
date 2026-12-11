@@ -4,14 +4,12 @@
 #
 # Functions of other components the USB HID driver calls: the USB core
 # (`usb_v1`) to claim an interface and learn how to open its interrupt pipe, and
-# the host controller (`usb_hcd_v1`) to open that pipe and read its reports. The
-# driver is a program with no device tree node of its own, so the host
-# controller is found as the USB core finds it: the DWC2 node by its compatible
-# string, or else the manifest's `xhci` driver. A pipe is the keys `open_pipe`
-# installs in the driver's table, so the functions of a pipe (`pipe_v1`) are not
-# listed.
+# the host controller (`usb_hcd_v1`) to open that pipe and read its reports.
+# The host controller is the one the USB core calls, which the image binds to
+# the `usb_host` role. A pipe is the keys `open_pipe` installs in the driver's
+# table, so the functions of a pipe (`pipe_v1`) are not listed.
 uses usb_v1 via component usb_core { claim_interface, release, interrupt_pipe }
-uses usb_hcd_v1 via device compatible "brcm,bcm2708-usb" or component xhci
+uses usb_hcd_v1 via role usb_host
 {
     open_pipe
 }

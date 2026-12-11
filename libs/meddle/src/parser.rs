@@ -335,7 +335,7 @@ where
         .or(name.or(text_name).map(Link::Property))
         .labelled("a device tree property");
 
-    // `device` and `component` are contextual: they stay ordinary identifiers
+    // `device`, `component` and `role` are contextual: they stay ordinary identifiers
     // elsewhere (`mailbox_v1` has an enum named `device`).
     let device = select! { Token::Identifier("device") => () }
         .ignore_then(
@@ -347,6 +347,9 @@ where
     let component = select! { Token::Identifier("component") => () }
         .ignore_then(name)
         .map(Provider::Component);
+    let role = select! { Token::Identifier("role") => () }
+        .ignore_then(name)
+        .map(Provider::Role);
     // `every` and `max` are contextual as well.
     let every = select! { Token::Identifier("every") => () }
         .ignore_then(select! { Token::Identifier("max") => () })
@@ -367,8 +370,9 @@ where
         .then(
             device
                 .or(component)
+                .or(role)
                 .or(every)
-                .labelled("`device`, `component` or `every max <count>`")
+                .labelled("`device`, `component`, `role` or `every max <count>`")
                 .separated_by(or)
                 .at_least(1)
                 .collect::<Vec<_>>(),

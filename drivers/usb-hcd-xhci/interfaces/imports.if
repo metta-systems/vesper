@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: BlueOak-1.0.0
 # Copyright (c) Berkus Decker <berkus+vesper@metta.systems>
 #
-# The controller is a function behind the PCIe host bridge, the one loaded
-# `pcie` instance (each board enables one bridge).
-uses pci_v1 via component pcie { address, claim }
+# The controller is a function behind the PCI host bridge the image binds to
+# the `pci_host` role (each board enables one bridge).
+uses pci_v1 via role pci_host { address, claim }
 # The firmware loads the VL805's own firmware when told the controller was
-# reset; its mailbox is found by the firmware node's compatible string.
-uses mailbox_v1 via device compatible "raspberrypi,bcm2835-firmware", mboxes { property }
+# reset, through the mailbox the image binds to the `firmware` role.
+uses mailbox_v1 via role firmware { property }
 # In an image with the log server, the controller's trace goes to it on the
 # interface's io-channel; elsewhere the import stays unlinked and the
 # controller logs nothing.

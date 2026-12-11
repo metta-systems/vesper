@@ -31,7 +31,8 @@
 //! type      = [ name "." ] name [ "&" ] ;
 //! uses      = "uses" name "via" provider { "or" provider }
 //!             "{" name { "," name } [ "," ] "}" ;
-//! provider  = "device" link { "," link } | "component" name ;
+//! provider  = "device" link { "," link } | "component" name | "role" name
+//!           | "every" "max" number ;
 //! link      = name | string | "compatible" string | "parent" ;
 //! ```
 //!
@@ -89,7 +90,7 @@
 //! (`name_vN`); while Meddle interfaces are prototypes, a change edits the
 //! version in place instead of making a new one.
 //!
-//! A `uses` declaration names the instance it calls in one of two ways:
+//! A `uses` declaration names the instance it calls in one of these ways:
 //!
 //! - `via device` followed by a chain of links, read from the device tree node
 //!   of the component that uses it: each property of the current node holds
@@ -97,13 +98,17 @@
 //!   `compatible "string"`, the one enabled node with that compatible string,
 //!   for providers no property leads to.
 //! - `via component name`: the one loaded instance of the manifest component
-//!   `name` that exports the interface.
+//!   `name` that exports the interface, for a client tied to that component
+//!   (its stack, its own protocol, a test of it).
+//! - `via role name`: the providers the image list binds the role to
+//!   (`role "name" { ... }`), for whatever the image chooses to provide it,
+//!   such as a board's device. A generic component names its providers this
+//!   way, never by a board's compatible string.
+//! - `via every max N`: every loaded instance exporting the interface.
 //!
 //! Further providers follow `or`, tried in order: the first that finds a
-//! loaded instance exporting the interface is the exporter, so one component
-//! can call whichever of several controllers the board has (`usb-core` takes
-//! the DWC2 node by its compatible string `or component xhci`). `device`,
-//! `component` and `or` are words only there.
+//! loaded instance exporting the interface is the exporter. `device`,
+//! `component`, `role`, `every` and `or` are words only there.
 //!
 //! A call passes at most six argument words and answers with an outcome word
 //! and five more words, so a function's results, and an exception's fields,
@@ -399,6 +404,8 @@ pub enum ProviderSummary {
     Device(Vec<LinkSummary>),
     /// The manifest component name
     Component(String),
+    /// The role the image list binds to providers
+    Role(String),
     /// Every loaded instance exporting the interface, at most this many
     Every(u64),
 }
@@ -494,6 +501,7 @@ pub fn summarize_imports(
                         ast::Provider::Component(name) => {
                             ProviderSummary::Component(name.text.clone())
                         }
+                        ast::Provider::Role(name) => ProviderSummary::Role(name.text.clone()),
                         ast::Provider::Every { max, .. } => ProviderSummary::Every(*max),
                     })
                     .collect(),
@@ -539,6 +547,7 @@ pub fn describe_imports(
                             .collect(),
                     ),
                     ProviderSummary::Component(name) => metadata::Provider::Component(name.clone()),
+                    ProviderSummary::Role(name) => metadata::Provider::Role(name.clone()),
                     ProviderSummary::Every(max) => metadata::Provider::Every(*max),
                 })
                 .collect(),

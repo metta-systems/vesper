@@ -1,0 +1,68 @@
+// The Raspberry Pi 3, 4 and 5 roles (see vesper-image-build), which the boot
+// set includes, so every image binds them: what a generic component's
+// `uses ... via role <name>` calls. Each lists the providers tried in order, as
+// `imports.if` would spell them; the first that finds a loaded instance
+// exporting the interface is the one called. A provider the image does not
+// bundle, or a node the board does not have, finds nothing.
+
+// The VideoCore firmware's mailbox (mailbox_v1): the firmware node links to
+// the mailbox component's node.
+role "firmware" {
+    device compatible "raspberrypi,bcm2835-firmware" mboxes
+}
+
+// The power control (power_v1): the power management node's component.
+role "power" {
+    device compatible "brcm,bcm2835-pm"
+}
+
+// The GPIO controller (gpio_v1) of the Raspberry Pi 3, or of the Pi 4.
+role "gpio" {
+    device compatible "brcm,bcm2835-gpio"
+    device compatible "brcm,bcm2711-gpio"
+}
+
+// The USB host controller (usb_hcd_v1): the DWC2 of the Raspberry Pi 3, or else
+// the `xhci` driver (the Raspberry Pi 4's VL805, whose node has no compatible
+// string).
+role "usb_host" {
+    device compatible "brcm,bcm2708-usb"
+    component "xhci"
+}
+
+// The PCI host bridge (pci_v1): the one `pcie` instance (each board enables one
+// bridge).
+role "pci_host" {
+    component "pcie"
+}
+
+// The SD card (block_v1): SDHOST, or else the Arasan controller that holds
+// QEMU's card.
+role "sd_card" {
+    device compatible "brcm,bcm2835-sdhost"
+    device compatible "brcm,bcm2835-sdhci"
+}
+
+// The audio output (audio_v1): the PWM block's audio driver.
+role "audio_out" {
+    device compatible "brcm,bcm2835-pwm"
+}
+
+// The framebuffer (fb_v1), and the same component as a display_v1 output.
+role "framebuffer" {
+    device compatible "brcm,bcm2708-fb"
+}
+role "display" {
+    device compatible "brcm,bcm2708-fb"
+}
+
+// The MIDI synthesiser (midi_synth_v1): the `midi_synth` program, whichever
+// of its integer and floating-point builds the image bundles.
+role "midi_synth" {
+    component "midi_synth"
+}
+
+// The input source (input_v1): the USB HID component.
+role "input" {
+    component "usb_hid"
+}

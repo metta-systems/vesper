@@ -196,7 +196,8 @@ mod write {
         pub data: Vec<u8>,
     }
 
-    /// One imported function (as `libimage::Import`).
+    /// One imported function (as `libimage::Import`). Its providers hold no
+    /// `Role`: assembly puts each role's bound providers in its place.
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct ImportEntry {
         pub interface: String,
@@ -584,6 +585,9 @@ mod write {
                     record.extend_from_slice(&2_u32.to_le_bytes());
                     record.extend_from_slice(&[0; 4]);
                     record.extend_from_slice(&max.to_le_bytes());
+                }
+                crate::Provider::Role(name) => {
+                    panic!("role `{name}` reached the archive: assembly binds roles before writing")
                 }
             }
             writer.push(Table::Providers, &record);

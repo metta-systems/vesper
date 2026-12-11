@@ -13,19 +13,18 @@ The repos are split only after the boundaries between the parts hold inside this
 
 ## What is left
 
-Each open item has a label (`3b`, `6a`, ...); work and prompts refer to it by that label. Everything up to step 7 happens inside this repo.
+Each open item has a label (`3c`, `6a`, ...); work and prompts refer to it by that label. Everything up to step 7 happens inside this repo.
 
 ### Next steps, in order
 
 | Order | Item | State |
 |---|---|---|
-| 1 | **3b** Board names out of generic components' imports | next |
-| 2 | **3c** Kickstart and the nucleus record their target | ready |
-| 3 | **4** Prove the boundaries | after 3b and 3c |
-| 4 | **5** Assembly in `alruna` | after 4 |
-| 5 | **6a–6e** Boot set and system volume | can start any time, beside 3–5 |
-| 6 | **2a** The archive as a separate boot file | with 6 |
-| 7 | **7a, 7b**, then **8** The split | after 5 and 6 |
+| 1 | **3c** Kickstart and the nucleus record their target | next |
+| 2 | **4** Prove the boundaries | after 3c |
+| 3 | **5** Assembly in `alruna` | after 4 |
+| 4 | **6a–6e** Boot set and system volume | can start any time, beside 3–5 |
+| 5 | **2a** The archive as a separate boot file | with 6 |
+| 6 | **7a, 7b**, then **8** The split | after 5 and 6 |
 | — | **2b** SDK version check at assembly | waits for an SDK repo (step 8) |
 
 ### Step 2: components describe themselves
@@ -35,7 +34,6 @@ Each open item has a label (`3b`, `6a`, ...); work and prompts refer to it by th
 
 ### Step 3: components that do not depend on the board
 
-- **3b Generic components name Raspberry Pi hardware.** Eleven `imports.if` files name the device that provides an interface by its device tree name (`brcm,…` or `raspberrypi,…`). They include those of `sdhci`, xHCI, the USB core, HID, the panel and the shell. A generic component should ask for a role instead ("the SD card"), and the device tree or the image list should say which device fills it. Imports are written into the binary when it is built (decision 9), so today an image cannot change them ([N-COMPONENTS-8](agentic/components-decisions.md#future-work)).
 - **3c** Kickstart and the nucleus do not yet record which CPU they were built for, as components do ([Build configuration](#build-configuration)).
 
 ### Step 4: prove the boundaries
@@ -150,7 +148,7 @@ A component has the same format in both places: the same ELF, carrying its own d
 | `vesper-interfaces` | every shared `.if` with its generated client and server crates, and the protocol crates that go with them (block-channel, serial-channel, input-event, USB protocol, log-client) | sdk |
 | `vesper-nucleus` | the nucleus, Kickstart, the kernel-side libraries, the `irqchip` and `cpu-start` ABIs, kickstart-loader and component wiring, kicktest, kernel tests | sdk |
 | `vesper-drivers` | generic drivers: `uart-pl011`, `sdhci`, the USB core, HID, DWC2, xHCI, panels, `irqchip-gicv2`, `cpu-start-psci` | sdk, interfaces; nucleus for the privileged ABIs |
-| `vesper-bsp-bcm` | the Raspberry Pi: mailbox, power, fb, cprman, dma, gpio, spi, audio-pwm, pcie-brcmstb, sdhost, `irqchip-bcm2836`, `cpu-start-spin-table`, device trees, firmware, board settings, the chips and their baseline flags (CPU and features) | as `vesper-drivers` |
+| `vesper-bsp-bcm` | the Raspberry Pi: mailbox, power, fb, cprman, dma, gpio, spi, audio-pwm, pcie-brcmstb, sdhost, `irqchip-bcm2836`, `cpu-start-spin-table`, device trees, firmware, board settings, the roles its devices fill (`roles.compdl`), the chips and their baseline flags (CPU and features) | as `vesper-drivers` |
 | `vesper-system` | the root dispatcher, the log server, the shell, and later the filesystem server and the component loader | sdk, interfaces |
 | `vesper-gui` | the compositor, compositor-core, framebuffer, graphics | sdk, interfaces |
 | `vesper-synth`, `vesper-doom` | the synthesiser and midi-synth; Wood | sdk, interfaces; doom also needs synth |

@@ -389,7 +389,9 @@ pub fn check_uses(uses: &[Uses], interfaces: &[&Interface]) -> Vec<Diagnostic> {
             .iter()
             .filter_map(|provider| match provider {
                 ast::Provider::Device(links) => Some(links),
-                ast::Provider::Component(_) | ast::Provider::Every { .. } => None,
+                ast::Provider::Component(_)
+                | ast::Provider::Role(_)
+                | ast::Provider::Every { .. } => None,
             })
         {
             for link in links.iter().skip(1) {

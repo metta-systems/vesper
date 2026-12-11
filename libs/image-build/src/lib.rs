@@ -876,6 +876,51 @@ const DEFAULT_DRIVER_BUDGET_NS: u64 = u64::MAX;
 /// Default size of a driver's RAM Untyped.
 const DEFAULT_DRIVER_MEMORY: u64 = 64 * 1024;
 
+/// Put in place of each `via role` provider of `descriptions` the providers
+/// the image list binds the role to (`roles`), keeping their order among the
+/// import's other providers; returns each import's interface and role that no
+/// `role` entry binds, whose provider is dropped (the import stays unlinked
+/// if nothing else provides it).
+fn bind_roles(
+    descriptions: &mut [Description],
+    roles: &[(String, Vec<Provider>)],
+) -> Vec<(String, String)> {
+    let mut unbound = Vec::new();
+    for description in descriptions {
+        let Description::Imports(imports) = description else {
+            continue;
+        };
+        for import in imports {
+            import.providers = core::mem::take(&mut import.providers)
+                .into_iter()
+                .flat_map(|provider| {
+                    let Provider::Role(role) = provider else {
+                        return vec![provider];
+                    };
+                    roles.iter().find(|(name, _)| *name == role).map_or_else(
+                        || {
+                            unbound.push((import.interface.clone(), role.clone()));
+                            Vec::new()
+                        },
+                        |(_, providers)| providers.clone(),
+                    )
+                })
+                .collect();
+        }
+    }
+    unbound
+}
+
+/// Warn that `binary`'s imports of the `unbound` roles (interface, role) stay
+/// unlinked unless another of their providers finds an exporter.
+fn warn_unbound(unbound: Vec<(String, String)>, binary: &str) {
+    for (interface, role) in unbound {
+        println!(
+            "cargo::warning={binary} imports {interface} via role {role}, which the image list does not bind"
+        );
+    }
+}
+
 /// What is wrong with the imports of an image's components, given each one's
 /// manifest name, binary and description: an import of an interface that a
 /// bundled component exports under another type code (another version), and
@@ -979,6 +1024,7 @@ pub fn bundle_components_replacing(
     }
     let driver_entries = manifest.drivers;
     let resources = manifest.resources;
+    let roles = manifest.roles;
     let fp_components = fp_components();
     // Every bundled entry's name, binary and description, for the import check.
     let mut described = Vec::new();
@@ -1023,8 +1069,12 @@ pub fn bundle_components_replacing(
     }
     for component in &components {
         let path = find_component_artifact(&component.binary, &fp_components);
-        let image = ElfImage::read(&path);
+        let mut image = ElfImage::read(&path);
         check_component_target(&component.binary, &image.target);
+        warn_unbound(
+            bind_roles(&mut image.descriptions, &roles),
+            &component.binary,
+        );
         described.push((
             component.name.clone(),
             component.binary.clone(),
@@ -1051,8 +1101,12 @@ pub fn bundle_components_replacing(
     }
     for driver in &driver_entries {
         let path = find_component_artifact(&driver.component.binary, &fp_components);
-        let image = ElfImage::read(&path);
+        let mut image = ElfImage::read(&path);
         check_component_target(&driver.component.binary, &image.target);
+        warn_unbound(
+            bind_roles(&mut image.descriptions, &roles),
+            &driver.component.binary,
+        );
         described.push((
             driver.component.name.clone(),
             driver.component.binary.clone(),
@@ -1372,8 +1426,8 @@ fn pie_entry(name: &str, binary: &str, kind: PieKind) -> archive::ComponentEntry
 mod tests {
     use {
         super::{
-            DriverThread, built_hard_float, fp_simd_flag, import_problems, parse_threads,
-            target_accepted,
+            DriverThread, bind_roles, built_hard_float, fp_simd_flag, import_problems,
+            parse_threads, target_accepted,
         },
         fp_scan::{FpClass, Hit},
         libcomponent_metadata::{
@@ -1428,6 +1482,33 @@ mod tests {
             ])
             .is_empty()
         );
+    }
+
+    /// A role's bound providers take its place, in order among the import's
+    /// others; an unbound role is reported and dropped.
+    #[test]
+    fn roles_are_replaced_by_their_bound_providers() {
+        let device = Provider::Device(vec![Link::Compatible("brcm,bcm2708-usb".to_owned())]);
+        let xhci = Provider::Component("xhci".to_owned());
+        let roles = [("usb_host".to_owned(), vec![device.clone(), xhci.clone()])];
+        let mut descriptions = vec![
+            imports("usb_hcd_v1", 1, Provider::Role("usb_host".to_owned())),
+            imports("log_v1", 2, Provider::Role("log".to_owned())),
+        ];
+        let Description::Imports(first) = &mut descriptions[0] else {
+            unreachable!()
+        };
+        first[0].providers.push(Provider::Every(1));
+        let unbound = bind_roles(&mut descriptions, &roles);
+        assert_eq!(unbound, [("log_v1".to_owned(), "log".to_owned())]);
+        let providers: Vec<_> = descriptions
+            .iter()
+            .map(|description| match description {
+                Description::Imports(imports) => imports[0].providers.clone(),
+                Description::Export(_) => unreachable!(),
+            })
+            .collect();
+        assert_eq!(providers, [vec![device, xhci, Provider::Every(1)], vec![]]);
     }
 
     /// An exporter of another version, and a named provider that does not export

@@ -2,6 +2,5 @@
 # SPDX-License-Identifier: BlueOak-1.0.0
 # Copyright (c) Berkus Decker <berkus+vesper@metta.systems>
 #
-# The test client has no device tree node, so the chain starts from the node
-# found by its compatible string: the PWM block, which the audio driver serves.
-uses audio_v1 via device compatible "brcm,bcm2835-pwm" { rate, open, close, underruns }
+# The audio output is what the image binds to the `audio_out` role.
+uses audio_v1 via role audio_out { rate, open, close, underruns }

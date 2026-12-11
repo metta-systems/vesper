@@ -1,6 +1,8 @@
 // Kickstart's boot set (see vesper-image-build), which every image Kickstart
 // boots includes: the nucleus, and the position-independent components
-// Kickstart lays out itself. Only Kickstart reads them from the archive.
+// Kickstart lays out itself. Only Kickstart reads them from the archive. The
+// board's roles, which generic components' imports name, come with it.
+include "roles.compdl"
 
 // Built with the nucleus linker script; `binary` is the cargo binary name.
 nucleus {

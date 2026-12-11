@@ -20,7 +20,8 @@ pub struct File {
 }
 
 /// `uses interface via device link, ... { function, ... }` or
-/// `uses interface via component name { function, ... }`, with more
+/// `uses interface via component name { function, ... }` or
+/// `uses interface via role name { function, ... }`, with more
 /// providers after `or`: the functions of `interface` a component calls,
 /// through the instance the first of its `providers` that finds one names.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,6 +41,8 @@ pub enum Provider {
     Device(Vec<Link>),
     /// `via component name`: the loaded manifest component of that name
     Component(Name),
+    /// `via role name`: whatever the image list binds the role to
+    Role(Name),
     /// `via every max N`: every loaded instance that exports the interface,
     /// in load order, at most `max` of them, each linked as an import of its
     /// own; the only provider of its `uses`

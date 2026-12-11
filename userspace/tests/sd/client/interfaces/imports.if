@@ -2,11 +2,10 @@
 # SPDX-License-Identifier: BlueOak-1.0.0
 # Copyright (c) Berkus Decker <berkus+vesper@metta.systems>
 #
-# The test client has no device tree node, so the chain starts from the node
-# found by its compatible string: the SD card controller, SDHOST in sd-test
-# and the Arasan controller that holds QEMU's card in sdhci-test (each image
-# bundles one of the two drivers).
-uses block_v1 via device compatible "brcm,bcm2835-sdhost" or device compatible "brcm,bcm2835-sdhci" { blocks, submitted }
+# The SD card is whatever the image binds to the `sd_card` role: SDHOST in
+# sd-test and the Arasan controller that holds QEMU's card in sdhci-test (each
+# image bundles one of the two drivers).
+uses block_v1 via role sd_card { blocks, submitted }
 # Pull changes, which the card's pin group does not make, are checked here
 # where the image has the gpio component (sd-test).
-uses gpio_v1 via device compatible "brcm,bcm2835-gpio" { set_pull }
+uses gpio_v1 via role gpio { set_pull }

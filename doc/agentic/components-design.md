@@ -30,11 +30,23 @@ Interfaces are Meddle files, one `<name>_vN.if` per interface version. A shared 
 
 #### COMPONENTS-4: providers without a link
 
-Implementation choice. The first step of a chain may instead be `device compatible "string"`, the one enabled node with that compatible string, for exporters no property of the client leads to (the power management node reaching the mailbox through the firmware node, any client reaching `power_v1` or `fb_v1`); later steps follow properties as before.
+Implementation choice. The first step of a chain may instead be `device compatible "string"`, the one enabled node with that compatible string, for exporters no property of the client leads to (the power management node reaching the mailbox through the firmware node, a role binding reaching `power_v1` or `fb_v1`, COMPONENTS-45); later steps follow properties as before.
 
 #### COMPONENTS-5: naming a component
 
 2026-10-18. `via component <name>` names a manifest component, which is the namespace until a namespace entry replaces it. The exporter is the one loaded instance of that component that exports the interface at the same type code: none leaves the import not granted, and more than one is reported by Kickstart and not granted, never resolved to the first. Only `via device` takes a link chain. The spellings without `device` are not accepted.
+
+#### COMPONENTS-45: roles
+
+2026-12-11. `via role <name>` leaves the provider to the image: the image list binds each role once for the whole image (`role "<name>" { ... }`), its children the providers tried in order, each a `device` chain spelled as in `imports.if` or a `component`. Assembly (`vesper-image-build`) puts a role's bound providers in its place in the import before writing the archive, so Kickstart sees only device chains, components and `every`. A role the image list does not bind prints a build warning, and the import stays unlinked unless another of its providers finds an exporter.
+
+Which one an import uses:
+
+- `via component` when the client is tied to that component: its stack (`usb-hid` to `usb_core`), its own protocol (the log server, the compositor's windows), or a test of it (the panel probe).
+- `via role` when the image chooses who provides it: a board's device (the firmware mailbox, the power control, the USB host, the SD card, the audio output, a framebuffer) or one of several implementations (the integer or floating-point synthesiser, the input source, the PCI host bridge).
+- `via device <property>` when the client's own node already names the provider (the panel's `dc-gpios`).
+
+A component that is not built for one SoC names no board compatible string in its `imports.if`; the SoC's own drivers (`*-bcm2835`, `power`, `fb`) keep theirs. The Raspberry Pi roles are in `kernel/kickstart/roles.compdl`, which the boot set includes, so every image binds them. `via every` stays as it is: several outputs (the compositor's displays) are every exporter the image loads, and a role resolves to one provider.
 
 #### COMPONENTS-6: target stacks
 

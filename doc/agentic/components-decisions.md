@@ -54,21 +54,6 @@ Not decisions to make now and not planned work; revisit only if the project need
   switches it through the driver init page: a firmware GPIO to the mailbox
   component, a SoC GPIO to the GPIO component, the Raspberry Pi 5's
   `brcm,brcmstb-gpio` pin to a driver for that block.
-- **N-COMPONENTS-8: providers chosen at assembly, not in the binary.** A
-  component's imports, providers included, are recorded in its ELF when it is
-  built (`doc/split.md`, decision 9), so one binary has one wiring in every
-  image. An image list can no longer point a component at another provider, as
-  it could with its own imports file: the sd-test client, which imported
-  `block_v1` from SDHOST in sd-test and from the Arasan controller in
-  sdhci-test, now tries both in one file (`via device compatible ... or device
-  compatible ...`). A board-specific provider (`brcm,…`) is baked into every
-  image the binary goes into, and different wiring needs a rebuild or another
-  binary. A better way keeps what the component calls in the binary and lets
-  assembly choose who provides it: providers named by role in `imports.if`
-  (`via role sd-card`) and bound by the image list or the device tree, or an
-  image list that overrides a component's providers per import. It is the same
-  work as removing board names from generic components (`doc/split.md`, what
-  is left, step 3).
 - **N-COMPONENTS-9: a namespace built from the device tree once.** Every
   driver with `device-tree #true` maps the whole blob at start and walks it
   for each lookup (`libdevicetree::FlatTree`, COMPONENTS-43). A namespace module, as

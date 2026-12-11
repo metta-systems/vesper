@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: BlueOak-1.0.0
 # Copyright (c) Berkus Decker <berkus+vesper@metta.systems>
 #
-# The probe has no device tree node: it finds the framebuffer node by its
-# compatible string, and calls the fb component as a display_v1 output.
-uses display_v1 via device compatible "brcm,bcm2708-fb"
+# The probe calls the output the image binds to the `display` role (the fb
+# component) as a display_v1 output.
+uses display_v1 via role display
 {
     describe, modes, mode, get_mode, set_mode, rotate, flush
 }

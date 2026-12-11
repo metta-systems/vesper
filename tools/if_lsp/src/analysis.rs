@@ -212,18 +212,19 @@ impl Analysis {
                 ),
                 class: NameClass::Interface,
             });
-            for name in declaration
+            for (kind, name) in declaration
                 .providers
                 .iter()
                 .filter_map(|provider| match provider {
-                    Provider::Component(name) => Some(name),
-                    Provider::Device(_) => None,
+                    Provider::Component(name) => Some(("component", name)),
+                    Provider::Role(name) => Some(("role", name)),
+                    Provider::Device(_) | Provider::Every { .. } => None,
                 })
             {
                 found.push(Occurrence {
                     span: name.span.clone(),
                     definition: None,
-                    hover: format!("component `{}`", name.text),
+                    hover: format!("{kind} `{}`", name.text),
                     class: NameClass::Component,
                 });
             }

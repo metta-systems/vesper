@@ -6,7 +6,8 @@
 uses spi_v1 via device parent { write }
 # Its D/C, reset and backlight lines (`dc-gpios`, `reset-gpios`, the `gpios`
 # of its `backlight` node) are outputs it drives; its key owns those pins only.
-uses gpio_v1 via device compatible "brcm,bcm2835-gpio" or device compatible "brcm,bcm2711-gpio"
+# The controller is the one its `dc-gpios` names.
+uses gpio_v1 via device "dc-gpios"
 {
     set_function, set_level
 }
