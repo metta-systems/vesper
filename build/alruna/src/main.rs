@@ -13,16 +13,22 @@
 //! [`components`]): `build` builds it with its profile's `hard-float`
 //! profile, and every build learns the hard-float binaries in
 //! `VESPER_FP_COMPONENTS`, for image-build.
+//!
+//! `virtual` builds and tests every future repo of the split as a workspace of
+//! its own, from copies of its crates (see [`repos`]).
 
 mod components;
 mod config;
+mod repos;
 
 use {
     anyhow::{Context, Result, bail},
     components::HardFloat,
     config::{Bsp, Profile, Profiles},
     std::{
-        env, fs,
+        env,
+        ffi::OsString,
+        fs,
         path::{Path, PathBuf},
         process::{Command, ExitCode},
     },
@@ -47,6 +53,89 @@ enum Action {
     Build(Build),
     Run(Run),
     HardFloat(HardFloatList),
+    Virtual(Virtual),
+}
+
+/// Build and test every repo of a split list as a workspace of its own, from
+/// copies of its crates; report everything that fails.
+#[derive(argh::FromArgs)]
+#[argh(subcommand, name = "virtual")]
+struct Virtual {
+    /// the boards, joined by +
+    #[argh(option)]
+    boards: String,
+    /// where the workspaces are made (default: the temporary directory's
+    /// `vesper-virtual`)
+    #[argh(option)]
+    dir: Option<PathBuf>,
+    /// keep the build output for the next run
+    #[argh(switch)]
+    keep: bool,
+    /// only check that every crate is in one repo and the dependencies follow
+    /// the repos' graph
+    #[argh(switch)]
+    graph_only: bool,
+    /// remove the workspaces and their build output, and do nothing else
+    #[argh(switch)]
+    clean: bool,
+    /// the list of sources (default: virtual/split.compdl)
+    #[argh(option, default = "PathBuf::from(\"virtual/split.compdl\")")]
+    list: PathBuf,
+    /// the repos to build and test (default: all)
+    #[argh(positional, greedy)]
+    repos: Vec<String>,
+}
+
+/// Where cargo runs, and where a profile's target spec and linker script are
+/// found.
+struct Place {
+    /// The directory cargo runs in
+    root: PathBuf,
+    /// The directories the files are looked for in, in order
+    search: Vec<PathBuf>,
+}
+
+impl Place {
+    /// The directory alruna runs in, the files at the paths the profiles give.
+    fn here() -> Result<Self> {
+        Ok(Self {
+            root: env::current_dir()?,
+            search: vec![PathBuf::new()],
+        })
+    }
+
+    /// Where `file` is: under the first directory that has it, else under the
+    /// first directory (for the tool that opens it to report).
+    fn find(&self, file: &str) -> PathBuf {
+        self.search
+            .iter()
+            .map(|directory| directory.join(file))
+            .find(|path| self.root.join(path).exists())
+            .unwrap_or_else(|| {
+                self.search
+                    .first()
+                    .map_or_else(PathBuf::new, Clone::clone)
+                    .join(file)
+            })
+    }
+
+    /// The absolute path of `profile`'s target spec.
+    fn target(&self, profile: &Profile) -> PathBuf {
+        self.root.join(self.find(&profile.target))
+    }
+
+    /// The include directories of Meddle's build scripts, as the path list of
+    /// `VESPER_INTERFACES`: each of `directories` in every search directory that
+    /// has it.
+    fn interfaces(&self, directories: &[String]) -> Result<OsString> {
+        let found = directories.iter().flat_map(|directory| {
+            self.search
+                .iter()
+                .map(move |search| self.root.join(search).join(directory))
+                .filter(|path| path.is_dir())
+        });
+        Ok(env::join_paths(found)?)
+    }
 }
 
 /// Print the hard-float binaries, or packages, of the workspace, separated by
@@ -86,16 +175,18 @@ struct Build {
     crates: Vec<String>,
 }
 
-/// Run a command with the resolved RUSTFLAGS; its target is its own affair.
+/// Run a command with the tree's shape (the interface directories) and, with a
+/// profile, the resolved RUSTFLAGS; its target is its own affair. Without a
+/// profile it is a host build: no RUSTFLAGS, no target.
 #[derive(argh::FromArgs)]
 #[argh(subcommand, name = "run")]
 struct Run {
-    /// the boards, joined by +
-    #[argh(option)]
+    /// the boards, joined by + (needed with a profile)
+    #[argh(option, default = "String::new()")]
     boards: String,
     /// the build profile
     #[argh(option)]
-    profile: String,
+    profile: Option<String>,
     /// more rustflags, after the resolved ones
     #[argh(option, default = "String::new()")]
     rustflags: String,
@@ -107,12 +198,24 @@ struct Run {
     arguments: Vec<String>,
 }
 
-/// The RUSTFLAGS of `profile` over `baseline`, then `extra`.
-fn rustflags(profiles: &Profiles, baseline: &str, profile: &Profile, extra: &str) -> String {
-    [profiles.rustflags.as_str(), baseline]
+/// The RUSTFLAGS of `profile` over `baseline`, then `extra`; the linker script
+/// is found from `place`.
+fn rustflags(
+    profiles: &Profiles,
+    baseline: &str,
+    profile: &Profile,
+    place: &Place,
+    extra: &str,
+) -> String {
+    let script = profile
+        .linker_script
+        .as_deref()
+        .map(|script| format!("-C link-arg=--script={}", place.find(script).display()));
+    [profiles.rustflags.clone(), baseline.to_owned()]
         .into_iter()
-        .chain(profile.rustflags.iter().map(String::as_str))
-        .chain([extra.trim()])
+        .chain(script)
+        .chain(profile.rustflags.iter().cloned())
+        .chain([extra.trim().to_owned()])
         .filter(|flags| !flags.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
@@ -273,13 +376,17 @@ fn resolve_target(target: &Path, flags: &str) -> Result<String> {
 
 /// What an image for `board_set` accepts of its components, from rustc: each
 /// board's baseline on every target spec of the profiles.
-fn resolve_accepted(bsp: &Bsp, profiles: &Profiles, board_set: &str) -> Result<String> {
-    let root = env::current_dir()?;
+fn resolve_accepted(
+    bsp: &Bsp,
+    profiles: &Profiles,
+    board_set: &str,
+    place: &Place,
+) -> Result<String> {
     let mut cfgs = Vec::new();
     for baseline in bsp.baselines(board_set)? {
         for target in profiles.targets() {
             let flags = format!("{} {baseline}", profiles.rustflags);
-            cfgs.push(rustc_cfg(&root.join(target), &flags)?);
+            cfgs.push(rustc_cfg(&place.root.join(place.find(target)), &flags)?);
         }
     }
     accepted_target(&cfgs)
@@ -293,42 +400,116 @@ fn execute(mut command: Command) -> Result<bool> {
     Ok(status.success())
 }
 
-/// Run cargo for `build` of `crates` with the profile named `profile_name`;
-/// whether it succeeded.
-fn cargo_build(
-    bsp: &Bsp,
-    profiles: &Profiles,
-    profile_name: &str,
-    build: &Build,
-    crates: &[String],
-    hard_float: &HardFloat,
-) -> Result<bool> {
-    let profile = profiles.profile(profile_name)?;
-    let flags = rustflags(
-        profiles,
-        bsp.baseline(&build.boards)?,
-        profile,
-        &build.rustflags,
-    );
-    let target = env::current_dir()?.join(&profile.target);
-    eprintln!(
-        "alruna: {} ({profile_name}, {}): {} {flags}",
-        crates.join(" "),
-        build.boards,
-        profile.target,
-    );
-    let mut command = Command::new("cargo");
-    command
-        .args(build_arguments(profiles, profile, build, crates, &target))
-        .env("CARGO_TARGET_DIR", &build.target_dir)
-        .env("VESPER_TARGET", resolve_target(&target, &flags)?)
-        .env(
-            "VESPER_ACCEPTED_TARGET",
-            resolve_accepted(bsp, profiles, &build.boards)?,
-        )
-        .env("VESPER_FP_COMPONENTS", hard_float.binaries.join(" "))
-        .env("RUSTFLAGS", flags);
-    execute(command)
+/// What the builds of one run share.
+struct Settings<'a> {
+    bsp: &'a Bsp,
+    profiles: &'a Profiles,
+    hard_float: &'a HardFloat,
+    /// The boards, joined by `+`
+    boards: &'a str,
+    /// Print each build's settings
+    verbose: bool,
+}
+
+impl Settings<'_> {
+    /// The RUSTFLAGS of `profile` and `extra`, its linker script found from
+    /// `place`.
+    fn flags(&self, profile: &Profile, extra: &str, place: &Place) -> Result<String> {
+        Ok(rustflags(
+            self.profiles,
+            self.bsp.baseline(self.boards)?,
+            profile,
+            place,
+            extra,
+        ))
+    }
+
+    /// `command` with `flags` as its RUSTFLAGS, the target record of
+    /// `profile`, what an image accepts and the hard-float binaries.
+    fn apply(
+        &self,
+        mut command: Command,
+        profile: &Profile,
+        flags: String,
+        place: &Place,
+    ) -> Result<Command> {
+        command
+            .env(
+                "VESPER_TARGET",
+                resolve_target(&place.target(profile), &flags)?,
+            )
+            .env(
+                "VESPER_ACCEPTED_TARGET",
+                resolve_accepted(self.bsp, self.profiles, self.boards, place)?,
+            )
+            .env("VESPER_FP_COMPONENTS", self.hard_float.binaries.join(" "))
+            .env("RUSTFLAGS", flags);
+        self.shape(command, place)
+    }
+
+    /// `command` with what any build needs to know of the tree's shape: the
+    /// include directories of Meddle's build scripts.
+    fn shape(&self, mut command: Command, place: &Place) -> Result<Command> {
+        // libmeddle::build::INCLUDE_VARIABLE
+        command.env(
+            "VESPER_INTERFACES",
+            place.interfaces(&self.profiles.interfaces)?,
+        );
+        Ok(command)
+    }
+
+    /// The cargo command of `build` of `crates` with the profile named
+    /// `profile_name`, run in `place`.
+    fn cargo_build(
+        &self,
+        profile_name: &str,
+        build: &Build,
+        crates: &[String],
+        place: &Place,
+    ) -> Result<Command> {
+        let profile = self.profiles.profile(profile_name)?;
+        let flags = self.flags(profile, &build.rustflags, place)?;
+        let target = place.target(profile);
+        if self.verbose {
+            eprintln!(
+                "alruna: {} ({profile_name}, {}): {} {flags}",
+                crates.join(" "),
+                self.boards,
+                profile.target,
+            );
+        }
+        let mut command = Command::new("cargo");
+        command
+            .current_dir(&place.root)
+            .args(build_arguments(
+                self.profiles,
+                profile,
+                build,
+                crates,
+                &target,
+            ))
+            .env("CARGO_TARGET_DIR", &build.target_dir);
+        self.apply(command, profile, flags, place)
+    }
+
+    /// The cargo commands of `build`: its crates with its profile, then those
+    /// that need hard float with the profile's hard-float profile.
+    fn cargo_builds(&self, build: &Build, place: &Place) -> Result<Vec<Command>> {
+        let profile = self.profiles.profile(&build.profile)?;
+        let (plain, marked) = split_hard_float(&build.crates, profile, self.hard_float);
+        let mut commands = Vec::new();
+        for (profile_name, crates) in [
+            (Some(build.profile.as_str()), plain),
+            (profile.hard_float.as_deref(), marked),
+        ] {
+            if let Some(profile_name) = profile_name
+                && !crates.is_empty()
+            {
+                commands.push(self.cargo_build(profile_name, build, &crates, place)?);
+            }
+        }
+        Ok(commands)
+    }
 }
 
 fn read(path: &Path) -> Result<String> {
@@ -343,46 +524,37 @@ fn main() -> Result<ExitCode> {
         .with_context(|| format!("in {}", arguments.profiles.display()))?;
 
     let hard_float = HardFloat::read()?;
+    let place = Place::here()?;
+    let settings = |boards, verbose| Settings {
+        bsp: &bsp,
+        profiles: &profiles,
+        hard_float: &hard_float,
+        boards,
+        verbose,
+    };
     let succeeded = match arguments.action {
         Action::Build(build) => {
-            let profile = profiles.profile(&build.profile)?;
-            let (plain, marked) = split_hard_float(&build.crates, profile, &hard_float);
             let mut succeeded = true;
-            for (profile_name, crates) in [
-                (Some(build.profile.as_str()), plain),
-                (profile.hard_float.as_deref(), marked),
-            ] {
-                if let Some(profile_name) = profile_name
-                    && !crates.is_empty()
-                    && succeeded
-                {
-                    succeeded =
-                        cargo_build(&bsp, &profiles, profile_name, &build, &crates, &hard_float)?;
-                }
+            for command in settings(&build.boards, true).cargo_builds(&build, &place)? {
+                succeeded = succeeded && execute(command)?;
             }
             succeeded
         }
         Action::Run(run) => {
-            let profile = profiles.profile(&run.profile)?;
-            let flags = rustflags(
-                &profiles,
-                bsp.baseline(&run.boards)?,
-                profile,
-                &run.rustflags,
-            );
-            let target = env::current_dir()?.join(&profile.target);
+            let settings = settings(&run.boards, true);
             let mut command = Command::new(&run.program);
-            command
-                .args(&run.arguments)
-                .env("VESPER_TARGET", resolve_target(&target, &flags)?)
-                .env(
-                    "VESPER_ACCEPTED_TARGET",
-                    resolve_accepted(&bsp, &profiles, &run.boards)?,
-                )
-                .env("VESPER_FP_COMPONENTS", hard_float.binaries.join(" "))
-                .env("RUSTFLAGS", flags);
+            command.args(&run.arguments);
+            let command = match &run.profile {
+                Some(profile_name) => {
+                    let profile = profiles.profile(profile_name)?;
+                    let flags = settings.flags(profile, &run.rustflags, &place)?;
+                    settings.apply(command, profile, flags, &place)?
+                }
+                None => settings.shape(command, &place)?,
+            };
             execute(command)?
         }
+        Action::Virtual(request) => repos::check(&settings(&request.boards, false), &request)?,
         Action::HardFloat(list) => {
             let names = if list.packages {
                 &hard_float.packages
@@ -404,7 +576,8 @@ fn main() -> Result<ExitCode> {
 mod tests {
     use {
         super::{
-            Build, accepted_target, build_arguments, rustflags, split_hard_float, target_record,
+            Build, Place, accepted_target, build_arguments, rustflags, split_hard_float,
+            target_record,
         },
         crate::{components::HardFloat, config::Profiles},
         std::path::{Path, PathBuf},
@@ -422,12 +595,79 @@ mod tests {
     #[test]
     fn rustflags_go_from_the_general_to_the_builders_own() {
         let profiles = Profiles::parse(PROFILES).unwrap();
-        let flags =
-            |name, extra| rustflags(&profiles, "-C cpu", profiles.profile(name).unwrap(), extra);
-        assert_eq!(flags("plain", ""), "-D x -C cpu");
+        let flags = |name, place: &Place, extra| {
+            rustflags(
+                &profiles,
+                "-C cpu",
+                profiles.profile(name).unwrap(),
+                place,
+                extra,
+            )
+        };
+        let here = Place {
+            root: PathBuf::from("/tree"),
+            search: vec![PathBuf::new()],
+        };
+        assert_eq!(flags("plain", &here, ""), "-D x -C cpu");
         assert_eq!(
-            flags("linked", " --cfg y"),
+            flags("linked", &here, " --cfg y"),
             "-D x -C cpu -C link-arg=--script=l.ld -C pie --cfg y"
+        );
+    }
+
+    /// A virtual workspace finds a profile's files in the first repo that has
+    /// them: its own, then those it depends on.
+    #[test]
+    fn a_profiles_files_are_found_in_the_first_repo_that_has_them() {
+        let scratch = std::env::temp_dir().join(format!("alruna-place-{}", std::process::id()));
+        for repo in ["own", "rig", "build"] {
+            std::fs::create_dir_all(scratch.join(repo).join("linker")).unwrap();
+        }
+        std::fs::write(scratch.join("rig/linker/l.ld"), "").unwrap();
+        std::fs::write(scratch.join("build/linker/l.ld"), "").unwrap();
+        let place = Place {
+            root: scratch.join("own"),
+            search: ["own", "rig", "build"]
+                .map(|repo| scratch.join(repo))
+                .to_vec(),
+        };
+        assert_eq!(place.find("linker/l.ld"), scratch.join("rig/linker/l.ld"));
+        assert_eq!(
+            place.find("linker/none.ld"),
+            scratch.join("own/linker/none.ld")
+        );
+        // The interface directories: every repo that has one, none that lacks it.
+        std::fs::create_dir_all(scratch.join("own/interfaces")).unwrap();
+        std::fs::create_dir_all(scratch.join("build/interfaces")).unwrap();
+        let interfaces = place
+            .interfaces(&["interfaces".to_owned(), "missing".to_owned()])
+            .unwrap();
+        assert_eq!(
+            std::env::split_paths(&interfaces).collect::<Vec<_>>(),
+            [
+                scratch.join("own/interfaces"),
+                scratch.join("build/interfaces")
+            ]
+        );
+        std::fs::remove_dir_all(&scratch).unwrap();
+    }
+
+    #[test]
+    fn the_flags_of_a_virtual_build_name_the_found_script() {
+        let profiles = Profiles::parse(PROFILES).unwrap();
+        let place = Place {
+            root: PathBuf::from("/v/drivers"),
+            search: vec![PathBuf::from("/v/drivers")],
+        };
+        assert_eq!(
+            rustflags(
+                &profiles,
+                "",
+                profiles.profile("linked").unwrap(),
+                &place,
+                ""
+            ),
+            "-D x -C link-arg=--script=/v/drivers/l.ld -C pie"
         );
     }
 

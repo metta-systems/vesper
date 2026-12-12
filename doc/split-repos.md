@@ -7,14 +7,14 @@
 | `vesper-driver-rig` | what drivers add: mmio, address, cpu, device tree, the driver half of device-driver (`driver_compatible!`, device memory, `NodeBadge`) | rig |
 | `vesper-privileged-rig` | the ABIs of privileged components: `irqchip` (nucleus and interrupt controllers), `cpu-start` (Kickstart and start methods) | driver-rig |
 | `vesper-interfaces` | every shared `.if` with its generated client and server crates, and the protocol crates that go with them (block-channel, serial-channel, input-event, USB protocol, log-client) | rig |
-| `vesper-nucleus` | the nucleus, Kickstart, the kernel-side libraries, kickstart-loader and component wiring, kicktest, kernel tests | rig, driver-rig, privileged-rig |
+| `vesper-nucleus` | the nucleus, Kickstart, the kernel-side libraries, kickstart-loader and component wiring, kicktest | rig, driver-rig, privileged-rig |
 | `vesper-drivers` | generic drivers: `uart-pl011`, `sdhci`, the USB core, HID, DWC2, xHCI, panels, `irqchip-gicv2`, `cpu-start-psci` | rig, driver-rig, interfaces; privileged-rig for the privileged components |
 | `vesper-bsp-bcm` | the Raspberry Pi: mailbox, power, fb, cprman, dma, gpio, spi, audio-pwm, pcie-brcmstb, sdhost, `irqchip-bcm2836`, `cpu-start-spin-table`, device trees, firmware, board settings, the roles its devices fill (`roles.compdl`), the chips and their baseline flags (CPU and features) | as `vesper-drivers` |
 | `metta-system` | the root dispatcher, the log server, the shell, and later the filesystem server and the component loader | rig, interfaces |
 | `metta-gui` | the compositor, compositor-core, framebuffer, graphics | rig, interfaces |
 | `metta-synth` | the synthesiser and midi-synth | rig, interfaces |
 | `metta-doom` | Wood | rig, interfaces, synth |
-| `vesper` | platform and image lists, `vesper.lock`, whole-image tests, chainboot and chainofcommand | built packages only |
+| `vesper` | the assembly repo: platform and image lists, `vesper.lock`, the kernel tests and whole-image tests with their programs, chainboot and chainofcommand | nucleus (for the kernel tests); built packages otherwise |
 
 Each arrow is a source dependency. Every repo that builds something also uses `vesper-build` as its build tool; those arrows are left out.
 
@@ -360,10 +360,13 @@ Kernel tests (they stay with the nucleus, [7a](split.md#steps-7-and-8-the-split)
    they would need the source of `vesper-bsp-bcm`. Proposed: move the shared parts into
    `vesper-audio-channel` and the mailbox interface crate, or keep these two programs in
    `vesper-bsp-bcm` as its own tests.
-4. **End-to-end test kernels.** Until [7a](split.md#steps-7-and-8-the-split), every test kernel is
-   built on kicktest and so needs the nucleus's source. The table puts the driver and image tests in
-   `vesper`, where they will be platform images with a test program; during step 4 they would stay in
-   the nucleus workspace.
+4. **Kernel tests.** Every test kernel is built on kicktest and so needs the nucleus's source.
+   Decided 2026-12-13: `vesper`, the assembly repo, depends on `vesper-nucleus` and holds all kernel
+   tests and their programs (`kernel/tests/fp-trap-protocol` stays with the nucleus, which uses it).
+   Apps test themselves: each app repo will have an `alruna` config of its own that pulls in what it
+   builds against (Wood: `vesper-rig`, `vesper-interfaces`, `metta-synth`). Open: which app tests
+   (`wood-test`, `midi-test` and their programs) leave `vesper`, and how an app test kernel is built
+   without the nucleus's source before [7a](split.md#steps-7-and-8-the-split).
 5. **`libs/image-build` and `libs/image`.** Assembly (image-build) goes with `alruna` in
    `vesper-build`. The archive reader and `target_record!` (image) stay in the Rig because the
    runtime and Kickstart use them; the archive format itself is `build/metadata`.

@@ -1,3 +1,3 @@
 fn main() {
-    libmeddle::build::interface_crate("../pci_v1.if", &[]);
+    libmeddle::build::interface_crate("pci_v1.if", &[]);
 }

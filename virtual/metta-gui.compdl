@@ -1,0 +1,14 @@
+// The compositor and drawing.
+repo "metta-gui" {
+    depends "vesper-rig" "vesper-interfaces"
+
+    crate "userspace/gui/compositor"
+    crate "userspace/libs/compositor-core"
+    crate "userspace/libs/framebuffer"
+    crate "libs/graphics"
+
+    build "user" "compositor"
+
+    host-test "metta-compositor-core" "compositor_core"
+    host-test "vesper-graphics" "graphics"
+}

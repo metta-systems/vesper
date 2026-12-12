@@ -1,0 +1,13 @@
+// What drivers add on top of the rig: device memory, registers and the device tree.
+repo "vesper-driver-rig" {
+    depends "vesper-rig"
+
+    crate "libs/mmio"
+    crate "libs/address"
+    crate "libs/cpu"
+    crate "libs/devicetree"
+
+    host-test "vesper-devicetree" "devicetree"
+    host-test "vesper-cpu" "cache"
+    host-test "vesper-cpu" "smp"
+}

@@ -95,7 +95,9 @@ pub struct Profile {
     pub name: String,
     /// The path of the target spec
     pub target: String,
-    /// The profile's own rustflags, the linker script's among them
+    /// The path of the linker script
+    pub linker_script: Option<String>,
+    /// The profile's own rustflags
     pub rustflags: Vec<String>,
     /// Cargo `--config` overrides
     pub cargo_config: Vec<String>,
@@ -111,6 +113,9 @@ pub struct Profiles {
     pub rustflags: String,
     pub build_std: String,
     pub build_std_features: String,
+    /// The directories of shared interface files, given to Meddle's build
+    /// scripts
+    pub interfaces: Vec<String>,
     pub list: Vec<Profile>,
 }
 
@@ -130,10 +135,25 @@ impl Profiles {
                 "target",
                 "build-std",
                 "build-std-features",
+                "interfaces",
                 "profile",
             ],
             &["profile"],
         )?;
+        let interfaces = match nodes
+            .iter()
+            .find(|node| node.name().value() == "interfaces")
+        {
+            Some(node) => node
+                .entries()
+                .iter()
+                .map(|entry| match (entry.name(), entry.value().as_string()) {
+                    (None, Some(directory)) => Ok(directory.to_owned()),
+                    _ => bail!("`interfaces` takes directory names"),
+                })
+                .collect::<Result<_>>()?,
+            None => Vec::new(),
+        };
         let needed =
             |key| setting(nodes, key)?.with_context(|| format!("the profiles need `{key}`"));
         let target = needed("target")?;
@@ -150,6 +170,7 @@ impl Profiles {
             rustflags: needed("rustflags")?,
             build_std: needed("build-std")?,
             build_std_features: needed("build-std-features")?,
+            interfaces,
             list,
         })
     }
@@ -193,15 +214,11 @@ fn profile(node: &KdlNode, default_target: &str) -> Result<Profile> {
         &["cargo-config"],
     )
     .with_context(|| format!("profile `{name}`"))?;
-    let linker_script =
-        setting(settings, "linker-script")?.map(|script| format!("-C link-arg=--script={script}"));
     Ok(Profile {
         name,
         target: setting(settings, "target")?.unwrap_or_else(|| default_target.to_owned()),
-        rustflags: linker_script
-            .into_iter()
-            .chain(setting(settings, "rustflags")?)
-            .collect(),
+        linker_script: setting(settings, "linker-script")?,
+        rustflags: setting(settings, "rustflags")?.into_iter().collect(),
         cargo_config: settings
             .iter()
             .filter(|child| child.name().value() == "cargo-config")
@@ -307,10 +324,8 @@ mod tests {
         let nucleus = profiles.profile("nucleus").unwrap();
         assert_eq!(nucleus.hard_float, None);
         assert_eq!(nucleus.target, "targets/aarch64-metta-none-eabi.json");
-        assert_eq!(
-            nucleus.rustflags,
-            ["-C link-arg=--script=linker/nucleus.ld"]
-        );
+        assert_eq!(nucleus.linker_script.as_deref(), Some("linker/nucleus.ld"));
+        assert!(nucleus.rustflags.is_empty());
         let compositor = profiles.profile("user-fp").unwrap();
         assert_eq!(
             compositor.target,
@@ -324,8 +339,20 @@ mod tests {
                 "targets/aarch64-metta-none-hardfloat.json"
             ]
         );
-        assert!(profiles.profile("lint").unwrap().rustflags.is_empty());
+        let lint = profiles.profile("lint").unwrap();
+        assert!(lint.rustflags.is_empty() && lint.linker_script.is_none());
         profiles.profile("none").unwrap_err();
+        assert_eq!(profiles.interfaces, ["interfaces"]);
+    }
+
+    #[test]
+    fn the_interface_directories_are_names() {
+        let profiles = Profiles::parse(&format!("{COMMON}; interfaces a \"b/c\"")).unwrap();
+        assert_eq!(profiles.interfaces, ["a", "b/c"]);
+        assert!(Profiles::parse(COMMON).unwrap().interfaces.is_empty());
+        for wrong in ["interfaces 1", "interfaces a=b"] {
+            Profiles::parse(&format!("{COMMON}; {wrong}")).unwrap_err();
+        }
     }
 
     #[test]

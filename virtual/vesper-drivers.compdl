@@ -1,0 +1,30 @@
+// Generic drivers.
+repo "vesper-drivers" {
+    depends "vesper-privileged-rig" "vesper-interfaces"
+
+    crate "drivers/uart-pl011"
+    crate "drivers/sdhci"
+    crate "drivers/usb"
+    crate "drivers/usb-hid"
+    crate "drivers/usb-hcd-dwc2"
+    crate "drivers/usb-hcd-xhci"
+    crate "drivers/panel-ili9341"
+    crate "drivers/irqchip-gicv2"
+    crate "drivers/cpu-start-psci"
+    crate "drivers/cpu-start-spin-table"
+
+    build "user" "uart-pl011" "sdhci" "usb-core" "usb-hid" "usb-hcd-dwc2" "usb-hcd-xhci" "panel-ili9341"
+    build "privileged" "irqchip-gicv2"
+    build "cpu-start" "cpu-start-psci" "cpu-start-spin-table"
+
+    host-test "uart-pl011" "pl011"
+    host-test "sdhci" "sdhci"
+    host-test "usb-hcd-dwc2" "dwc2"
+    host-test "usb-hcd-xhci" "xhci"
+    host-test "usb-core" "usb_core"
+    host-test "usb-hid" "hid"
+    host-test "panel-ili9341" "panel"
+    host-test "irqchip-gicv2" "gicv2"
+    host-test "cpu-start-spin-table" "spin_table"
+    host-test "cpu-start-psci" "psci"
+}

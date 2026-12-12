@@ -1,0 +1,13 @@
+// The system services.
+repo "metta-system" {
+    depends "vesper-rig" "vesper-interfaces"
+
+    crate "userspace/dispatcher"
+    crate "userspace/log-server"
+    crate "userspace/shell"
+
+    build "user" "root-dispatcher" "log-server" "shell"
+
+    host-test "root-dispatcher" "policy"
+    host-test "shell" "commands"
+}

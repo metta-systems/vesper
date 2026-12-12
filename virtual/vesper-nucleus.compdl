@@ -1,0 +1,42 @@
+// The nucleus, Kickstart and the kernel-side libraries. The kernel tests are in `vesper`, the
+// assembly repo.
+repo "vesper-nucleus" {
+    depends "vesper-privileged-rig" "vesper-interfaces"
+
+    crate "kernel/nucleus"
+    crate "kernel/kickstart"
+    crate "libs/alloc"
+    crate "libs/boot"
+    crate "libs/boot-uart"
+    crate "libs/console"
+    crate "libs/exception"
+    crate "libs/kernel-state"
+    crate "libs/kickstart-loader"
+    crate "libs/kicktest"
+    crate "libs/local-irq"
+    crate "libs/locking"
+    crate "libs/log"
+    crate "libs/machine"
+    crate "libs/mapping"
+    crate "libs/memory"
+    crate "libs/primitives"
+    crate "libs/time"
+    crate "libs/test"
+    crate "libs/chainboot-protocol"
+    crate "bin/chainboot" device-tests=#false
+    crate "bin/chainofcommand" host=#true
+    // The nucleus's fp_trap_test hook and fp-trap-test share it
+    crate "kernel/tests/fp-trap-protocol"
+
+    file "linker/nucleus.ld"
+    file "linker/kickstart.ld"
+    file "linker/test.ld"
+
+    build "nucleus" "nucleus"
+    build "kickstart" "kickstart"
+    build "chainboot" "chainboot"
+
+    host-test "vesper-locking" "ticket_lock"
+    host-test "vesper-chainboot-protocol" "chainboot_protocol"
+    cargo-test "chainofcommand"
+}

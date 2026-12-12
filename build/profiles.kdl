@@ -5,6 +5,10 @@ rustflags "-D warnings -Z macro-backtrace"
 target "targets/aarch64-metta-none-eabi.json"
 build-std "compiler_builtins,core,alloc"
 build-std-features "compiler-builtins-mem"
+// Where Meddle's build scripts find the interface files of other crates (VESPER_INTERFACES), with
+// their subdirectories; a build script never names a path outside its own crate (crates of one
+// repo share a file through a relative symbolic link)
+interfaces "interfaces"
 
 profile nucleus {
     linker-script "linker/nucleus.ld"

@@ -1,0 +1,16 @@
+// The synthesiser and the MIDI synthesiser component.
+repo "metta-synth" {
+    depends "vesper-rig" "vesper-interfaces"
+
+    crate "userspace/synth" device-tests=#false
+    crate "userspace/synth/float"
+    crate "userspace/midi-synth"
+    crate "userspace/midi-synth/fp"
+    crate "userspace/synth/tools/sf2-trim" host=#true
+
+    build "user" "midi-synth" "midi-synth-fp"
+
+    host-test "vesper-synth" "synth"
+    host-test "midi-synth" "session"
+    cargo-test "sf2-trim"
+}

@@ -15,6 +15,7 @@ anyhow = { workspace = true }
 argh = { workspace = true }
 kdl = { workspace = true }
 serde_json = { workspace = true }
+toml_edit = { workspace = true }
 
 [lints]
 workspace = true

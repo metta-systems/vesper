@@ -1,0 +1,1134 @@
+//! Virtual manifests (`virtual/*.compdl`): the future repos of the split, each
+//! built and tested as a workspace of its own from copies of its crates, before
+//! any crate moves (`doc/virtual-manifests.md`).
+//!
+//! A list names the repos in the order they build:
+//!
+//! ```kdl
+//! source "vesper-rig" rel="virtual/vesper-rig.compdl"
+//! ```
+//!
+//! and each manifest says what the repo holds and how it is built and tested:
+//!
+//! ```kdl
+//! repo "vesper-drivers" {
+//!     depends "vesper-privileged-rig" "vesper-interfaces"
+//!     crate "drivers/sdhci"
+//!     crate "tools/makesd" host=#true          // built and tested on the host only
+//!     crate "bin/chainboot" device-tests=#false
+//!     file "linker/privileged.ld"              // a file or directory that is not a crate
+//!     build "user" "sdhci"                      // a profile and its packages
+//!     host-test "sdhci" "sdhci"                 // package and test; features=, rustflags=
+//!     cargo-test "makesd"                       // `cargo test -p` on the host; features=
+//! }
+//! ```
+//!
+//! A repo may use the crates of the repos it `depends` on, and theirs in turn;
+//! a repo depends only on repos listed before it.
+
+use {
+    crate::{Build, Place, Settings, Virtual},
+    anyhow::{Context, Result, anyhow, bail},
+    kdl::{KdlDocument, KdlNode},
+    serde_json::Value,
+    std::{
+        collections::BTreeMap,
+        env,
+        fs::{self, File},
+        path::{Path, PathBuf},
+        process::Command,
+    },
+    toml_edit::{Array, DocumentMut, Item, Table, value},
+};
+
+/// The target the device builds and tests are made for, under the target
+/// directory.
+const TRIPLE: &str = "aarch64-metta-none-eabi";
+
+/// One step of a run and how it went.
+struct Outcome {
+    repo: String,
+    step: String,
+    log: PathBuf,
+    succeeded: bool,
+}
+
+/// Check the repos of `request`'s list: every crate in one repo, the
+/// dependencies along the repos' graph; then each repo's workspace made from
+/// copies, every build of every repo, and each repo's clippy, device tests and
+/// host tests. Every failure is reported; whether there was none.
+///
+/// # Errors
+///
+/// A malformed list or manifest, or a workspace that cannot be made.
+pub fn check(settings: &Settings, request: &Virtual) -> Result<bool> {
+    let root = env::current_dir()?;
+    let directory = request
+        .dir
+        .clone()
+        .unwrap_or_else(|| env::temp_dir().join("vesper-virtual"));
+    if request.clean {
+        if directory.exists() {
+            fs::remove_dir_all(&directory)
+                .with_context(|| format!("removing {}", directory.display()))?;
+        }
+        eprintln!("alruna: removed {}", directory.display());
+        return Ok(true);
+    }
+
+    let repos = read(&root, &request.list)?;
+    for wanted in &request.repos {
+        if !repos.iter().any(|repo| repo.name == *wanted) {
+            bail!("the list has no repo `{wanted}`");
+        }
+    }
+    let packages = packages(&root, &repos)?;
+    let mut findings = check_coverage(&repos, &packages);
+    findings.extend(check_graph(&repos, &packages));
+    for finding in &findings {
+        eprintln!("alruna: {finding}");
+    }
+    eprintln!(
+        "alruna: {} crates in {} repos: {} outside the repos' graph",
+        packages.len(),
+        repos.len(),
+        findings.len()
+    );
+    if request.graph_only {
+        return Ok(findings.is_empty());
+    }
+
+    let logs = directory.join("logs");
+    if logs.exists() {
+        fs::remove_dir_all(&logs)?;
+    }
+    fs::create_dir_all(&logs)?;
+    for index in 0..repos.len() {
+        materialize(&repos, index, &root, &directory)?;
+    }
+    eprintln!("alruna: workspaces in {}", directory.display());
+
+    let target_dir = directory
+        .join("target")
+        .join(format!("{}-qemu", settings.boards));
+    let host_target_dir = directory.join("target/host");
+    let selected: Vec<usize> = (0..repos.len())
+        .filter(|&index| request.repos.is_empty() || request.repos.contains(&repos[index].name))
+        .collect();
+    let mut outcomes = Vec::new();
+
+    // Every build first: an image bundles what repos listed before and after it build.
+    for &index in &selected {
+        let repo = &repos[index];
+        let place = place(&repos, index, &directory);
+        for step in &repo.builds {
+            let build = Build {
+                boards: settings.boards.to_owned(),
+                profile: step.profile.clone(),
+                target_dir: target_dir.clone(),
+                cargo_profile: "release".to_owned(),
+                features: String::new(),
+                rustflags: format!("--cfg qemu {}", step.rustflags).trim().to_owned(),
+                crates: step.packages.clone(),
+            };
+            for command in settings.cargo_builds(&build, &place)? {
+                let label = format!("build {}", step.profile);
+                outcomes.push(run(&logs, &repo.name, &label, outcomes.len(), command)?);
+            }
+        }
+    }
+
+    for &index in &selected {
+        let repo = &repos[index];
+        let place = place(&repos, index, &directory);
+        let device = |profile_name: &str, arguments: &[&str], excluded: &[&str]| {
+            let profile = settings.profiles.profile(profile_name)?;
+            let mut command = Command::new("cargo");
+            command
+                .current_dir(&place.root)
+                .args(arguments)
+                .arg("-Zjson-target-spec")
+                .arg(format!("--target={}", place.target(profile).display()))
+                .arg(format!("-Zbuild-std={}", settings.profiles.build_std))
+                .arg(format!(
+                    "-Zbuild-std-features={}",
+                    settings.profiles.build_std_features
+                ))
+                .arg("--workspace");
+            for package in excluded {
+                command.args(["--exclude", package]);
+            }
+            command
+                .env("CARGO_TARGET_DIR", &target_dir)
+                .env("VESPER_ARTIFACT_DIR", target_dir.join(TRIPLE));
+            let flags = settings.flags(profile, "--cfg qemu", &place)?;
+            settings.apply(command, profile, flags, &place)
+        };
+
+        if !target_packages(repo, &packages).is_empty() {
+            let mut command = device("lint", &["clippy"], &host_packages(repo, &packages))?;
+            command.args(["--", "--deny", "warnings", "--allow", "deprecated"]);
+            outcomes.push(run(&logs, &repo.name, "clippy", outcomes.len(), command)?);
+        }
+        let untested = untested_packages(repo, &packages);
+        if untested.len() < repo.crates.len() {
+            let command = device("test", &["test", "--tests"], &untested)?;
+            outcomes.push(run(
+                &logs,
+                &repo.name,
+                "device tests",
+                outcomes.len(),
+                command,
+            )?);
+        }
+        for test in &repo.host_tests {
+            let mut command = Command::new("cargo");
+            command
+                .current_dir(&place.root)
+                .args(["test", "-p", &test.package])
+                .arg(format!("--features={}", test.features))
+                .args(["--test", &test.test])
+                .env("CARGO_TARGET_DIR", &host_target_dir)
+                .env(
+                    "RUSTFLAGS",
+                    format!("{} {}", settings.profiles.rustflags, test.rustflags).trim(),
+                );
+            let label = format!("host test {} {}", test.package, test.test);
+            let command = settings.shape(command, &place)?;
+            outcomes.push(run(&logs, &repo.name, &label, outcomes.len(), command)?);
+        }
+        for test in &repo.cargo_tests {
+            let mut command = Command::new("cargo");
+            command.current_dir(&place.root).arg("test");
+            for package in &test.packages {
+                command.args(["-p", package]);
+            }
+            if !test.features.is_empty() {
+                command.arg(format!("--features={}", test.features));
+            }
+            command
+                .env("CARGO_TARGET_DIR", &host_target_dir)
+                .env_remove("RUSTFLAGS");
+            let label = format!("cargo test {}", test.packages.join(" "));
+            let command = settings.shape(command, &place)?;
+            outcomes.push(run(&logs, &repo.name, &label, outcomes.len(), command)?);
+        }
+    }
+
+    let failed: Vec<&Outcome> = outcomes
+        .iter()
+        .filter(|outcome| !outcome.succeeded)
+        .collect();
+    eprintln!(
+        "\nalruna: {} of {} steps failed, {} dependencies outside the repos' graph",
+        failed.len(),
+        outcomes.len(),
+        findings.len()
+    );
+    for outcome in &failed {
+        eprintln!(
+            "alruna:   {}: {} ({})",
+            outcome.repo,
+            outcome.step,
+            outcome.log.display()
+        );
+    }
+    if !request.keep {
+        let output = directory.join("target");
+        if output.exists() {
+            fs::remove_dir_all(&output)
+                .with_context(|| format!("removing {}", output.display()))?;
+        }
+    }
+    Ok(findings.is_empty() && failed.is_empty())
+}
+
+/// Where the repo at `index` builds: its workspace in `directory`, a profile's
+/// files found in it, then in the repos it depends on.
+fn place(repos: &[Repo], index: usize, directory: &Path) -> Place {
+    Place {
+        root: directory.join(&repos[index].name),
+        search: closure(repos, index)
+            .into_iter()
+            .map(|reached| directory.join(&repos[reached].name))
+            .collect(),
+    }
+}
+
+/// Run `command`, step `number` of the run, with its output in a log under
+/// `logs`.
+fn run(
+    logs: &Path,
+    repo: &str,
+    step: &str,
+    number: usize,
+    mut command: Command,
+) -> Result<Outcome> {
+    let log = logs.join(format!(
+        "{number:03}-{repo}-{}.log",
+        step.replace([' ', '/'], "-")
+    ));
+    let file = File::create(&log).with_context(|| format!("creating {}", log.display()))?;
+    command.stdout(file.try_clone()?).stderr(file);
+    eprint!("alruna: {repo}: {step} ... ");
+    let succeeded = command
+        .status()
+        .with_context(|| format!("running {}", command.get_program().display()))?
+        .success();
+    eprintln!("{}", if succeeded { "ok" } else { "FAILED" });
+    Ok(Outcome {
+        repo: repo.to_owned(),
+        step: step.to_owned(),
+        log,
+        succeeded,
+    })
+}
+
+/// A crate of a repo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Crate {
+    /// Its directory, relative to the tree
+    pub path: String,
+    /// Built and tested on the host only
+    pub host: bool,
+    /// Among the device tests (`cargo test` on the target)
+    pub device_tests: bool,
+}
+
+/// Packages built with one profile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildStep {
+    pub profile: String,
+    pub packages: Vec<String>,
+    /// Added to `--cfg qemu` (`--cfg test_image` for test programs)
+    pub rustflags: String,
+}
+
+/// One integration test run on the host: `cargo test -p <package> --test <test>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostTest {
+    pub package: String,
+    pub test: String,
+    pub features: String,
+    /// Added to the profiles' rustflags
+    pub rustflags: String,
+}
+
+/// `cargo test -p <package>...` on the host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CargoTest {
+    pub packages: Vec<String>,
+    pub features: String,
+}
+
+/// A future repo.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Repo {
+    pub name: String,
+    pub depends: Vec<String>,
+    pub crates: Vec<Crate>,
+    /// Files and directories that are not crates
+    pub files: Vec<String>,
+    pub builds: Vec<BuildStep>,
+    pub host_tests: Vec<HostTest>,
+    pub cargo_tests: Vec<CargoTest>,
+}
+
+impl Repo {
+    /// Parse `text`, the contents of a virtual manifest.
+    ///
+    /// # Errors
+    ///
+    /// A KDL syntax error, an unknown node, or a missing or malformed value.
+    pub fn parse(text: &str) -> Result<Self> {
+        let document = document(text)?;
+        let [node] = document.nodes() else {
+            bail!("a virtual manifest holds one `repo`");
+        };
+        if node.name().value() != "repo" {
+            bail!("unknown node `{}` (repo)", node.name().value());
+        }
+        let [name] = exactly(arguments(node)?, "`repo` takes one name")?;
+        let mut repo = Self {
+            name,
+            ..Self::default()
+        };
+        for child in node.children().map_or(&[][..], KdlDocument::nodes) {
+            let values = arguments(child)?;
+            match child.name().value() {
+                "depends" => repo.depends.extend(values),
+                "crate" => {
+                    let [path] = exactly(values, "`crate` takes one path")?;
+                    repo.crates.push(Crate {
+                        path,
+                        host: flag(child, "host", false)?,
+                        device_tests: flag(child, "device-tests", true)?,
+                    });
+                }
+                "file" => repo.files.extend(values),
+                "build" => {
+                    let Some((profile, names)) = values.split_first() else {
+                        bail!("`build` takes a profile and its packages");
+                    };
+                    repo.builds.push(BuildStep {
+                        profile: profile.clone(),
+                        packages: names.to_vec(),
+                        rustflags: text_property(child, "rustflags")?.unwrap_or_default(),
+                    });
+                }
+                "host-test" => {
+                    let [package, test_name] =
+                        exactly(values, "`host-test` takes a package and a test")?;
+                    repo.host_tests.push(HostTest {
+                        package,
+                        test: test_name,
+                        features: text_property(child, "features")?
+                            .unwrap_or_else(|| "host-tests".to_owned()),
+                        rustflags: text_property(child, "rustflags")?.unwrap_or_default(),
+                    });
+                }
+                "cargo-test" => repo.cargo_tests.push(CargoTest {
+                    packages: values,
+                    features: text_property(child, "features")?.unwrap_or_default(),
+                }),
+                other => bail!(
+                    "unknown node `{other}` (depends, crate, file, build, host-test, cargo-test)"
+                ),
+            }
+        }
+        Ok(repo)
+    }
+
+    /// The packages of `packages` that are this repo's crates and pass `filter`.
+    fn package_names<'a>(
+        &self,
+        packages: &'a [Package],
+        filter: impl Fn(&Crate) -> bool,
+    ) -> Vec<&'a str> {
+        self.crates
+            .iter()
+            .filter(|krate| filter(krate))
+            .filter_map(|krate| packages.iter().find(|package| package.dir == krate.path))
+            .map(|package| package.name.as_str())
+            .collect()
+    }
+}
+
+/// The sources of a list: each repo's name and its manifest's path.
+///
+/// # Errors
+///
+/// A KDL syntax error, an unknown node, or a source without `rel`.
+pub fn parse_list(text: &str) -> Result<Vec<(String, String)>> {
+    document(text)?
+        .nodes()
+        .iter()
+        .map(|node| {
+            if node.name().value() != "source" {
+                bail!("unknown node `{}` (source)", node.name().value());
+            }
+            let [name] = exactly(arguments(node)?, "`source` takes one name")?;
+            let rel = text_property(node, "rel")?
+                .with_context(|| format!("source `{name}` needs rel="))?;
+            Ok((name, rel))
+        })
+        .collect()
+}
+
+/// The repos of the list at `list`, whose manifests are relative to `root`.
+///
+/// # Errors
+///
+/// An unreadable or malformed list or manifest, a manifest naming another repo
+/// than its source, or a repo depending on one not listed before it.
+pub fn read(root: &Path, list: &Path) -> Result<Vec<Repo>> {
+    let mut repos: Vec<Repo> = Vec::new();
+    for (name, rel) in parse_list(&read_text(list)?).with_context(|| list.display().to_string())? {
+        let repo = Repo::parse(&read_text(&root.join(&rel))?).with_context(|| rel.clone())?;
+        if repo.name != name {
+            bail!("source `{name}` points at the manifest of `{}`", repo.name);
+        }
+        for depended in &repo.depends {
+            if !repos.iter().any(|earlier| earlier.name == *depended) {
+                bail!("`{name}` depends on `{depended}`, which is not listed before it");
+            }
+        }
+        repos.push(repo);
+    }
+    Ok(repos)
+}
+
+/// A package, from `cargo metadata`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Package {
+    pub name: String,
+    /// Its directory, relative to the tree
+    pub dir: String,
+    /// The directory and kind (`normal`, `build`, `dev`) of each path dependency
+    pub dependencies: Vec<(String, String)>,
+}
+
+/// The packages of `json`, the output of `cargo metadata --format-version 1
+/// --no-deps`, with their paths relative to `root`.
+///
+/// # Errors
+///
+/// Malformed JSON.
+pub fn parse_packages(json: &str, root: &Path) -> Result<Vec<Package>> {
+    let metadata: Value = serde_json::from_str(json).context("reading cargo metadata")?;
+    let relative = |path: &str| {
+        Path::new(path)
+            .strip_prefix(root)
+            .map_or_else(|_| path.to_owned(), |path| path.display().to_string())
+    };
+    Ok(metadata["packages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|package| Package {
+            name: package["name"].as_str().unwrap_or_default().to_owned(),
+            dir: relative(
+                Path::new(package["manifest_path"].as_str().unwrap_or_default())
+                    .parent()
+                    .and_then(Path::to_str)
+                    .unwrap_or_default(),
+            ),
+            dependencies: package["dependencies"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|dependency| {
+                    let path = dependency["path"].as_str()?;
+                    let kind = dependency["kind"].as_str().unwrap_or("normal");
+                    Some((relative(path), kind.to_owned()))
+                })
+                .collect(),
+        })
+        .collect())
+}
+
+/// The packages of the workspace at `root`, and of every listed crate that is
+/// a workspace of its own.
+///
+/// # Errors
+///
+/// When cargo fails.
+pub fn packages(root: &Path, repos: &[Repo]) -> Result<Vec<Package>> {
+    let root = fs::canonicalize(root)?;
+    let mut packages = parse_packages(&metadata(&root.join("Cargo.toml"))?, &root)?;
+    for krate in repos.iter().flat_map(|repo| &repo.crates) {
+        let manifest = root.join(&krate.path).join("Cargo.toml");
+        if packages.iter().any(|package| package.dir == krate.path) || !manifest.exists() {
+            continue;
+        }
+        let own = parse_packages(&metadata(&manifest)?, &root)?;
+        packages.extend(own.into_iter().filter(|package| package.dir == krate.path));
+    }
+    Ok(packages)
+}
+
+fn metadata(manifest: &Path) -> Result<String> {
+    let output = Command::new("cargo")
+        .args([
+            "metadata",
+            "--format-version",
+            "1",
+            "--no-deps",
+            "--offline",
+        ])
+        .arg("--manifest-path")
+        .arg(manifest)
+        .output()
+        .context("running cargo metadata")?;
+    if !output.status.success() {
+        bail!(
+            "cargo metadata of {} failed: {}",
+            manifest.display(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    Ok(String::from_utf8(output.stdout)?)
+}
+
+/// Which repo holds each crate directory.
+fn owners(repos: &[Repo]) -> BTreeMap<&str, usize> {
+    let mut owners = BTreeMap::new();
+    for (index, repo) in repos.iter().enumerate() {
+        for krate in &repo.crates {
+            owners.insert(krate.path.as_str(), index);
+        }
+    }
+    owners
+}
+
+/// The repo at `index` and every repo it depends on, directly or not.
+fn closure(repos: &[Repo], index: usize) -> Vec<usize> {
+    let mut reached = vec![index];
+    let mut next = 0;
+    while let Some(&current) = reached.get(next) {
+        for depended in &repos[current].depends {
+            if let Some(found) = repos.iter().position(|repo| repo.name == *depended)
+                && !reached.contains(&found)
+            {
+                reached.push(found);
+            }
+        }
+        next += 1;
+    }
+    reached
+}
+
+/// Every package of `packages` in exactly one repo, and every listed crate a
+/// package: what is wrong, one line each.
+pub fn check_coverage(repos: &[Repo], packages: &[Package]) -> Vec<String> {
+    let mut findings = Vec::new();
+    let mut seen: BTreeMap<&str, &str> = BTreeMap::new();
+    for repo in repos {
+        for krate in &repo.crates {
+            if let Some(first) = seen.insert(&krate.path, &repo.name) {
+                findings.push(format!(
+                    "{} is listed by both {first} and {}",
+                    krate.path, repo.name
+                ));
+            }
+            if !packages.iter().any(|package| package.dir == krate.path) {
+                findings.push(format!("{}: {} is not a package", repo.name, krate.path));
+            }
+        }
+    }
+    for package in packages {
+        if !seen.contains_key(package.dir.as_str()) {
+            findings.push(format!("{} ({}) is in no repo", package.dir, package.name));
+        }
+    }
+    findings
+}
+
+/// Every path dependency inside its repo or in a repo the repo depends on:
+/// what crosses the graph, one line each.
+pub fn check_graph(repos: &[Repo], packages: &[Package]) -> Vec<String> {
+    let owners = owners(repos);
+    let mut findings = Vec::new();
+    for package in packages {
+        let Some(&from) = owners.get(package.dir.as_str()) else {
+            continue;
+        };
+        let allowed = closure(repos, from);
+        for (dependency, kind) in &package.dependencies {
+            let message = match owners.get(dependency.as_str()) {
+                Some(to) if allowed.contains(to) => continue,
+                Some(&to) => format!(
+                    "is in {}, which {} does not depend on",
+                    repos[to].name, repos[from].name
+                ),
+                None => "is in no repo".to_owned(),
+            };
+            findings.push(format!(
+                "{}: {} -> {dependency} ({kind}) {message}",
+                repos[from].name, package.dir
+            ));
+        }
+    }
+    findings
+}
+
+/// Make the workspace of the repo at `index` in `directory`: copies of its
+/// crates and files from `root` (without what another repo claims inside
+/// them), a root manifest, the lock file and the toolchain and lint settings,
+/// and a cargo config whose test runner is the tree's (`vesper-build`'s CI
+/// recipes).
+///
+/// # Errors
+///
+/// When a file cannot be read or written.
+pub fn materialize(repos: &[Repo], index: usize, root: &Path, directory: &Path) -> Result<()> {
+    let repo = &repos[index];
+    let workspace = directory.join(&repo.name);
+    if workspace.exists() {
+        fs::remove_dir_all(&workspace)
+            .with_context(|| format!("removing {}", workspace.display()))?;
+    }
+    let mut claims: BTreeMap<PathBuf, usize> = BTreeMap::new();
+    for (owner, other) in repos.iter().enumerate() {
+        let paths = other
+            .crates
+            .iter()
+            .map(|krate| &krate.path)
+            .chain(&other.files);
+        for path in paths {
+            claims.insert(PathBuf::from(path), owner);
+        }
+    }
+    let skip = |path: &Path| {
+        let name = path.file_name().and_then(|name| name.to_str());
+        matches!(name, Some("target" | ".git" | ".jj"))
+            || claims.get(path).is_some_and(|&owner| owner != index)
+    };
+    let own: Vec<&Path> = repo
+        .files
+        .iter()
+        .chain(repo.crates.iter().map(|krate| &krate.path))
+        .map(Path::new)
+        .collect();
+    for &path in &own {
+        // A crate inside another of the repo's paths comes with that one.
+        let nested = own
+            .iter()
+            .any(|&outer| outer != path && path.starts_with(outer));
+        if !nested {
+            copy(root, path, &workspace, &skip)
+                .with_context(|| format!("copying {}", path.display()))?;
+        }
+    }
+    // A crate that is a workspace of its own today joins this one.
+    for krate in &repo.crates {
+        let manifest = workspace.join(&krate.path).join("Cargo.toml");
+        let mut document: DocumentMut = read_text(&manifest)?.parse()?;
+        if document.remove("workspace").is_some() {
+            fs::write(&manifest, document.to_string())?;
+        }
+    }
+
+    let tree: DocumentMut = read_text(&root.join("Cargo.toml"))?.parse()?;
+    fs::write(
+        workspace.join("Cargo.toml"),
+        root_manifest(&tree, repos, index)?,
+    )?;
+    for file in ["Cargo.lock", "rust-toolchain.toml", "clippy.toml"] {
+        fs::copy(root.join(file), workspace.join(file))
+            .with_context(|| format!("copying {file}"))?;
+    }
+    fs::create_dir_all(workspace.join(".cargo"))?;
+    fs::write(
+        workspace.join(".cargo/config.toml"),
+        format!(
+            "[build]\npipelining = true\n\n[target.aarch64-metta-none-eabi]\nrunner = \
+             \"just --justfile {justfile} --working-directory {root} _test-runner\"\n",
+            justfile = root.join("Justfile").display(),
+            root = root.display(),
+        ),
+    )?;
+    Ok(())
+}
+
+/// Copy `relative` from `root` into `workspace`, without the paths `skip`
+/// refuses inside it. A symbolic link stays a link to the same relative path,
+/// so one that leaves the repo breaks in the copy as it will after the move.
+fn copy(
+    root: &Path,
+    relative: &Path,
+    workspace: &Path,
+    skip: &dyn Fn(&Path) -> bool,
+) -> Result<()> {
+    let source = root.join(relative);
+    let destination = workspace.join(relative);
+    if fs::symlink_metadata(&source)?.file_type().is_symlink() {
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        std::os::unix::fs::symlink(fs::read_link(&source)?, &destination)
+            .with_context(|| format!("linking {}", destination.display()))?;
+    } else if source.is_dir() {
+        fs::create_dir_all(&destination)?;
+        for entry in fs::read_dir(&source)? {
+            let inner = relative.join(entry?.file_name());
+            if !skip(&inner) {
+                copy(root, &inner, workspace, skip)?;
+            }
+        }
+    } else {
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::copy(&source, &destination).with_context(|| format!("copying {}", source.display()))?;
+    }
+    Ok(())
+}
+
+/// The root manifest of the workspace of the repo at `index`: its crates as
+/// members, the tree's package fields, lints and profiles, and the tree's
+/// dependencies, the crates of other repos at their sibling workspace's copy.
+///
+/// Every repo's crates are there, also those of repos this one does not depend
+/// on: cargo reads the manifest of every path dependency and stops the whole
+/// workspace at the first it cannot resolve, which would hide everything else.
+/// [`check_graph`] reports those dependencies instead.
+///
+/// # Errors
+///
+/// When the tree's manifest lacks a `workspace` table.
+pub fn root_manifest(tree: &DocumentMut, repos: &[Repo], index: usize) -> Result<String> {
+    let owners = owners(repos);
+    let tree_workspace = tree
+        .get("workspace")
+        .and_then(Item::as_table)
+        .context("the tree's Cargo.toml has no [workspace]")?;
+
+    let mut dependencies = Table::new();
+    if let Some(tree_dependencies) = tree_workspace.get("dependencies").and_then(Item::as_table) {
+        for (name, item) in tree_dependencies {
+            let path = item.get("path").and_then(Item::as_str);
+            let Some(path) = path else {
+                dependencies.insert(name, item.clone());
+                continue;
+            };
+            match owners.get(path) {
+                Some(&owner) if owner == index => {
+                    dependencies.insert(name, item.clone());
+                }
+                Some(&owner) => {
+                    let mut moved = item.clone();
+                    moved["path"] = value(format!("../{}/{path}", repos[owner].name));
+                    dependencies.insert(name, moved);
+                }
+                // In no repo: the coverage check reports it.
+                None => {}
+            }
+        }
+    }
+
+    let mut members = Array::new();
+    for krate in &repos[index].crates {
+        members.push(krate.path.as_str());
+    }
+    let mut workspace = Table::new();
+    if let Some(resolver) = tree_workspace.get("resolver") {
+        workspace.insert("resolver", resolver.clone());
+    }
+    workspace.insert("members", value(members));
+    for key in ["package", "lints"] {
+        if let Some(item) = tree_workspace.get(key) {
+            workspace.insert(key, item.clone());
+        }
+    }
+    workspace.insert("dependencies", Item::Table(dependencies));
+
+    let mut document = DocumentMut::new();
+    document.insert("workspace", Item::Table(workspace));
+    if let Some(profiles) = tree.get("profile") {
+        document.insert("profile", profiles.clone());
+    }
+    Ok(document.to_string())
+}
+
+/// The packages of the repo cargo builds for the target: all but the host
+/// crates.
+pub fn target_packages<'a>(repo: &Repo, packages: &'a [Package]) -> Vec<&'a str> {
+    repo.package_names(packages, |krate| !krate.host)
+}
+
+/// The packages left out of the target clippy: the host crates.
+pub fn host_packages<'a>(repo: &Repo, packages: &'a [Package]) -> Vec<&'a str> {
+    repo.package_names(packages, |krate| krate.host)
+}
+
+/// The packages left out of the device tests.
+pub fn untested_packages<'a>(repo: &Repo, packages: &'a [Package]) -> Vec<&'a str> {
+    repo.package_names(packages, |krate| krate.host || !krate.device_tests)
+}
+
+fn read_text(path: &Path) -> Result<String> {
+    fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))
+}
+
+fn document(text: &str) -> Result<KdlDocument> {
+    KdlDocument::parse_v2(text).map_err(|error| anyhow!("{error:?}"))
+}
+
+/// The positional values of `node`, all strings.
+fn arguments(node: &KdlNode) -> Result<Vec<String>> {
+    node.entries()
+        .iter()
+        .filter(|entry| entry.name().is_none())
+        .map(|entry| {
+            entry
+                .value()
+                .as_string()
+                .map(str::to_owned)
+                .with_context(|| format!("`{}` takes strings", node.name().value()))
+        })
+        .collect()
+}
+
+/// The `N` values of `values`; `what` says what is expected.
+fn exactly<const N: usize>(values: Vec<String>, what: &str) -> Result<[String; N]> {
+    <[String; N]>::try_from(values).map_err(|values| anyhow!("{what}, not {} values", values.len()))
+}
+
+/// The string property `key` of `node`, if set.
+fn text_property(node: &KdlNode, key: &str) -> Result<Option<String>> {
+    node.get(key)
+        .map(|found| {
+            found
+                .as_string()
+                .map(str::to_owned)
+                .with_context(|| format!("`{key}` needs a string"))
+        })
+        .transpose()
+}
+
+/// The boolean property `key` of `node`, `default` when unset.
+fn flag(node: &KdlNode, key: &str, default: bool) -> Result<bool> {
+    node.get(key).map_or(Ok(default), |found| {
+        found
+            .as_bool()
+            .with_context(|| format!("`{key}` needs #true or #false"))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use {
+        super::{
+            Package, Repo, check_coverage, check_graph, closure, materialize, parse_list,
+            parse_packages, root_manifest,
+        },
+        std::{fs, path::Path},
+        toml_edit::DocumentMut,
+    };
+
+    fn repo(text: &str) -> Repo {
+        Repo::parse(text).unwrap()
+    }
+
+    fn package(name: &str, dir: &str, dependencies: &[(&str, &str)]) -> Package {
+        Package {
+            name: name.into(),
+            dir: dir.into(),
+            dependencies: dependencies
+                .iter()
+                .map(|(dir, kind)| ((*dir).to_owned(), (*kind).to_owned()))
+                .collect(),
+        }
+    }
+
+    /// Three repos: `low`, `mid` on `low`, and `high` on `mid` (so on `low` too).
+    fn three() -> Vec<Repo> {
+        vec![
+            repo(r#"repo low { crate "libs/a" }"#),
+            repo(r#"repo mid { depends low; crate "libs/b"; crate "tools/t" host=#true }"#),
+            repo(r#"repo high { depends mid; crate "apps/c" device-tests=#false }"#),
+        ]
+    }
+
+    #[test]
+    fn a_manifest_names_its_crates_files_builds_and_tests() {
+        let parsed = repo(
+            r#"repo "drivers" {
+                depends "rig" "interfaces"
+                crate "drivers/sdhci"
+                crate "tools/makesd" host=#true
+                crate "bin/chainboot" device-tests=#false
+                file "linker/privileged.ld" "targets"
+                build "user" "sdhci" "uart"
+                build "user" "probe" rustflags="--cfg test_image"
+                host-test "sdhci" "sdhci"
+                host-test "objects" "object_type" features="extra" rustflags="--cfg debug_kernel"
+                cargo-test "makesd" "fp-scan" features="a/alloc"
+            }"#,
+        );
+        assert_eq!(parsed.name, "drivers");
+        assert_eq!(parsed.depends, ["rig", "interfaces"]);
+        let flags: Vec<_> = parsed
+            .crates
+            .iter()
+            .map(|krate| (krate.path.as_str(), krate.host, krate.device_tests))
+            .collect();
+        assert_eq!(
+            flags,
+            [
+                ("drivers/sdhci", false, true),
+                ("tools/makesd", true, true),
+                ("bin/chainboot", false, false)
+            ]
+        );
+        assert_eq!(parsed.files, ["linker/privileged.ld", "targets"]);
+        assert_eq!(parsed.builds[0].profile, "user");
+        assert_eq!(parsed.builds[0].packages, ["sdhci", "uart"]);
+        assert_eq!(parsed.builds[0].rustflags, "");
+        assert_eq!(parsed.builds[1].packages, ["probe"]);
+        assert_eq!(parsed.builds[1].rustflags, "--cfg test_image");
+        assert_eq!(parsed.host_tests[0].features, "host-tests");
+        assert_eq!(parsed.host_tests[1].features, "extra");
+        assert_eq!(parsed.host_tests[1].rustflags, "--cfg debug_kernel");
+        assert_eq!(parsed.cargo_tests[0].packages, ["makesd", "fp-scan"]);
+        assert_eq!(parsed.cargo_tests[0].features, "a/alloc");
+    }
+
+    #[test]
+    fn mistakes_are_refused() {
+        for text in [
+            "",
+            "crate a",
+            "repo",
+            "repo a b",
+            "repo a; repo b",
+            "repo a { crate }",
+            "repo a { crate x y }",
+            "repo a { crate x host=1 }",
+            "repo a { build }",
+            "repo a { host-test p }",
+            "repo a { colour red }",
+        ] {
+            assert!(Repo::parse(text).is_err(), "{text}");
+        }
+        assert_eq!(
+            parse_list(r#"source a rel="virtual/a.compdl"; source b rel="b""#).unwrap(),
+            [
+                ("a".to_owned(), "virtual/a.compdl".to_owned()),
+                ("b".to_owned(), "b".to_owned())
+            ]
+        );
+        for text in ["source a", "source rel=x", "repo a"] {
+            assert!(parse_list(text).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_repo_reaches_what_it_depends_on_and_theirs() {
+        let repos = three();
+        assert_eq!(closure(&repos, 0), [0]);
+        assert_eq!(closure(&repos, 2), [2, 1, 0]);
+    }
+
+    #[test]
+    fn every_package_is_in_exactly_one_repo() {
+        let mut repos = three();
+        let packages = [
+            package("a", "libs/a", &[]),
+            package("b", "libs/b", &[]),
+            package("t", "tools/t", &[]),
+            package("c", "apps/c", &[]),
+        ];
+        assert!(check_coverage(&repos, &packages).is_empty());
+        let listed_twice = repos[0].crates[0].clone();
+        repos[2].crates.push(listed_twice);
+        repos[2].crates[0].path = "apps/gone".into();
+        let mut extra = packages.to_vec();
+        extra.push(package("lost", "libs/lost", &[]));
+        assert_eq!(
+            check_coverage(&repos, &extra),
+            [
+                "high: apps/gone is not a package",
+                "libs/a is listed by both low and high",
+                "apps/c (c) is in no repo",
+                "libs/lost (lost) is in no repo"
+            ]
+        );
+    }
+
+    #[test]
+    fn dependencies_stay_in_the_graph() {
+        let repos = three();
+        let packages = [
+            package("a", "libs/a", &[("libs/b", "dev")]),
+            package("b", "libs/b", &[("libs/a", "normal")]),
+            package(
+                "c",
+                "apps/c",
+                &[("libs/a", "normal"), ("vendor/x", "build")],
+            ),
+        ];
+        assert_eq!(
+            check_graph(&repos, &packages),
+            [
+                "low: libs/a -> libs/b (dev) is in mid, which low does not depend on",
+                "high: apps/c -> vendor/x (build) is in no repo"
+            ]
+        );
+    }
+
+    #[test]
+    fn cargo_metadata_gives_directories_relative_to_the_tree() {
+        let json = r#"{"packages": [{"name": "b", "manifest_path": "/t/libs/b/Cargo.toml",
+            "dependencies": [{"name": "a", "path": "/t/libs/a", "kind": "dev"},
+                             {"name": "serde", "kind": null}]}]}"#;
+        assert_eq!(
+            parse_packages(json, Path::new("/t")).unwrap(),
+            [package("b", "libs/b", &[("libs/a", "dev")])]
+        );
+    }
+
+    #[test]
+    fn the_root_manifest_holds_what_the_repo_may_use() {
+        let tree: DocumentMut = r#"
+            [workspace]
+            members = ["libs/a", "libs/b", "apps/c"]
+            resolver = "3"
+
+            [workspace.package]
+            edition = "2024"
+
+            [workspace.dependencies]
+            a = { path = "libs/a", package = "lib-a" }
+            b = { path = "libs/b" }
+            c = { path = "apps/c" }
+            serde = { version = "1" }
+
+            [workspace.lints.clippy]
+            absolute_paths = "deny"
+
+            [profile.release]
+            lto = true
+        "#
+        .parse()
+        .unwrap();
+        let manifest: DocumentMut = root_manifest(&tree, &three(), 1).unwrap().parse().unwrap();
+        let workspace = &manifest["workspace"];
+        assert_eq!(workspace["resolver"].as_str(), Some("3"));
+        let members: Vec<_> = workspace["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|member| member.as_str())
+            .collect();
+        assert_eq!(members, ["libs/b", "tools/t"]);
+        assert_eq!(workspace["package"]["edition"].as_str(), Some("2024"));
+        let dependencies = &workspace["dependencies"];
+        assert_eq!(dependencies["a"]["path"].as_str(), Some("../low/libs/a"));
+        assert_eq!(dependencies["a"]["package"].as_str(), Some("lib-a"));
+        assert_eq!(dependencies["b"]["path"].as_str(), Some("libs/b"));
+        // Not mid's to use (the graph check says so), but there for cargo to read.
+        assert_eq!(dependencies["c"]["path"].as_str(), Some("../high/apps/c"));
+        assert_eq!(dependencies["serde"]["version"].as_str(), Some("1"));
+        assert_eq!(
+            workspace["lints"]["clippy"]["absolute_paths"].as_str(),
+            Some("deny")
+        );
+        assert_eq!(manifest["profile"]["release"]["lto"].as_bool(), Some(true));
+    }
+
+    /// A crate inside another comes with it, once; a symbolic link stays a
+    /// link to the same relative path.
+    #[test]
+    fn a_nested_crate_and_its_links_are_copied_once() {
+        let scratch = std::env::temp_dir().join(format!("alruna-copy-{}", std::process::id()));
+        let tree = scratch.join("tree");
+        let crates = ["synth", "synth/fp"];
+        for krate in crates {
+            fs::create_dir_all(tree.join(krate).join("src")).unwrap();
+            fs::write(
+                tree.join(krate).join("Cargo.toml"),
+                format!("[package]\nname = \"{}\"\n", krate.replace('/', "-")),
+            )
+            .unwrap();
+        }
+        fs::write(tree.join("synth/imports.if"), "").unwrap();
+        std::os::unix::fs::symlink("../imports.if", tree.join("synth/fp/imports.if")).unwrap();
+        fs::write(
+            tree.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"synth\", \"synth/fp\"]\n",
+        )
+        .unwrap();
+        for file in ["Cargo.lock", "rust-toolchain.toml", "clippy.toml"] {
+            fs::write(tree.join(file), "").unwrap();
+        }
+        let repos = [repo(r#"repo "music" { crate "synth"; crate "synth/fp" }"#)];
+        let virtual_directory = scratch.join("virtual");
+        materialize(&repos, 0, &tree, &virtual_directory).unwrap();
+        let link = virtual_directory.join("music/synth/fp/imports.if");
+        assert_eq!(fs::read_link(&link).unwrap(), Path::new("../imports.if"));
+        assert!(link.is_file(), "the link resolves inside the copy");
+        fs::remove_dir_all(&scratch).unwrap();
+    }
+}

@@ -389,6 +389,8 @@ fatfs = { version = "0.3", default-features = false, features = ["std", "alloc"]
 kdl = { version = "6.7", default-features = false }
 # alruna reads the components' build settings from `cargo metadata`
 serde_json = { version = "1" }
+# alruna writes the root manifests of the virtual workspaces
+toml_edit = { version = "0.25" }
 futures = { version = "0.3" }
 # futures-util = { version = "0.3", features = ["io"] }
 # serialport = { version = "4.0" }

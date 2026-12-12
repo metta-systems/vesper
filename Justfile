@@ -760,10 +760,24 @@ alias ocd := openocd
 
 # === Testing ===
 
-# The device, nucleus and e2e kernel tests in QEMU (rpi3, some also rpi4), chainboot's, and the host tests.
+# The device, nucleus and e2e kernel tests in QEMU (rpi3, some also rpi4), chainboot's, the host tests, and every
+# future repo of the split built and tested on its own (virtual-check).
 # Run every test
 [group("test")]
-test: _test-device _test-chainboot test-host _test-debug-console _test-key-table _test-untyped _test-capability _test-memory _test-smp _test-smp-rpi4 _test-sync _test-ppc _test-preempt _test-preempt-rpi4 _test-sync-core1 _test-sync-core1-rpi4 _test-ppc-core1 _test-ppc-core1-rpi4 _test-preempt-core1 _test-preempt-core1-rpi4 _test-dispatch _test-dispatch-rpi4 _test-irq _test-irq-rpi4 _test-driver _test-driver-rpi4 _test-mailbox _test-mailbox-rpi4 _test-display _test-every _test-placement _test-placement-rpi4 _test-layout _test-uart _test-uart-rpi4 _test-endpoint _test-fp-trap _test-fp-entry-trap _test-fp _test-fp-bench _test-fault _test-usb _test-usb-core _test-usb-hid _test-compositor _test-sd _test-sdhci _test-sdhci-rpi4 _test-spi _test-board _test-audio _test-dma _test-log
+test: _test-device _test-chainboot test-host _test-debug-console _test-key-table _test-untyped _test-capability _test-memory _test-smp _test-smp-rpi4 _test-sync _test-ppc _test-preempt _test-preempt-rpi4 _test-sync-core1 _test-sync-core1-rpi4 _test-ppc-core1 _test-ppc-core1-rpi4 _test-preempt-core1 _test-preempt-core1-rpi4 _test-dispatch _test-dispatch-rpi4 _test-irq _test-irq-rpi4 _test-driver _test-driver-rpi4 _test-mailbox _test-mailbox-rpi4 _test-display _test-every _test-placement _test-placement-rpi4 _test-layout _test-uart _test-uart-rpi4 _test-endpoint _test-fp-trap _test-fp-entry-trap _test-fp _test-fp-bench _test-fault _test-usb _test-usb-core _test-usb-hid _test-compositor _test-sd _test-sdhci _test-sdhci-rpi4 _test-spi _test-board _test-audio _test-dma _test-log virtual-check
+
+# Build and test every future repo of the split (virtual/split.compdl) as a workspace of its own, from copies of
+# its crates outside the tree: coverage, the repos' dependency graph, builds, clippy, device and host tests
+# (doc/virtual-manifests.md). `just virtual-check --graph-only` checks only the graph, `--keep` keeps the build
+# output for the next run, and repo names after the options build and test only those repos.
+[group("test")]
+virtual-check *options: _alruna
+    {{ alruna }} virtual --boards '{{ boards }}' {{ options }}
+
+# Remove the virtual workspaces and their build output
+[group("test")]
+virtual-clean: _alruna
+    {{ alruna }} virtual --boards '{{ boards }}' --clean
 
 alias t := test
 
@@ -1280,8 +1294,8 @@ _test-runner binary_path:
 test-host: _test-object-host _test-platform-host _test-meddle _test-usb-host _test-input-host _test-compositor-host _test-dispatcher-host _test-log-host _test-vesper-synth _test-chainboot-host _test-alruna-host _test-makesd-host _test-fp-scan-host
 
 # Run one opt-in (`host-tests`) integration test natively (currently AArch64 hosts); the firmware's device trees are pulled first, for the devicetree test
-_host-test package test features='host-tests' cfgs='': _firmware
-    RUSTFLAGS="{{ fixed_rustflags }} {{ cfgs }}" \
+_host-test package test features='host-tests' cfgs='': _firmware _alruna
+    RUSTFLAGS="{{ fixed_rustflags }} {{ cfgs }}" {{ alruna }} run -- \
     cargo test -p {{ package }} --features={{ features }} --test {{ test }}
 
 # Run the opt-in capability ABI tests on the native host
@@ -1375,8 +1389,8 @@ _clippy-pre-push: _clippy-artifacts (_cross-clippy boards '') (_cross-clippy 'rp
 _clippy-host: _clippy-object-host _clippy-platform-host _clippy-meddle _clippy-usb-host _clippy-input-host _clippy-compositor-host _clippy-log-host _clippy-vesper-synth _clippy-coc
 
 # Lint one opt-in (`host-tests`) integration test with its native host harness; the firmware's device trees are pulled first, for the devicetree test
-_host-clippy package test features='host-tests' cfgs='': _firmware
-    RUSTFLAGS="{{ fixed_rustflags }} {{ cfgs }}" \
+_host-clippy package test features='host-tests' cfgs='': _firmware _alruna
+    RUSTFLAGS="{{ fixed_rustflags }} {{ cfgs }}" {{ alruna }} run -- \
     cargo clippy -p {{ package }} --features={{ features }} --test {{ test }} \
       -- --deny warnings --allow deprecated
 
@@ -1632,8 +1646,8 @@ ci: clean lint build test
 
 # Generate and open documentation
 [group("maintenance")]
-doc:
-    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" cargo doc --open --no-deps {{ target_json }} {{ rust_std }}
+doc: _alruna
+    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run -- cargo doc --open --no-deps {{ target_json }} {{ rust_std }}
 
 # Clean project
 [group("maintenance")]

@@ -1,3 +1,4 @@
+// `echo_v1.if` links to the probe's `../probe/interfaces/echo_v1.if`.
 fn main() {
-    libmeddle::build::interface_crate("../probe/interfaces/echo_v1.if", &[]);
+    libmeddle::build::interface_crate("echo_v1.if", &[]);
 }

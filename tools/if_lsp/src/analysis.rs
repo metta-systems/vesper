@@ -100,18 +100,27 @@ pub enum CandidateKind {
 }
 
 /// The interfaces `interface`'s `installs` clauses name, parsed from `<name>.if`
-/// in the first of `include` that has it.
-fn installed_interfaces(interface: &Interface, include: &[PathBuf]) -> Vec<Interface> {
+/// in `include`; a name found twice is reported at the clause.
+fn installed_interfaces(
+    interface: &Interface,
+    include: &[PathBuf],
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Vec<Interface> {
     let mut found: Vec<Interface> = Vec::new();
     for name in interface
         .methods
         .iter()
         .filter_map(|method| method.installs.as_ref())
     {
-        let path = include
-            .iter()
-            .map(|directory| directory.join(format!("{}.if", name.text)))
-            .find(|candidate| candidate.is_file());
+        let path = match libmeddle::find_interface_file(format!("{}.if", name.text), include) {
+            Ok(path) => path,
+            Err(failure) => {
+                diagnostics.extend(failure.diagnostics.into_iter().map(|diagnostic| {
+                    Diagnostic::error(name.span.clone(), diagnostic.message)
+                }));
+                None
+            }
+        };
         let parsed = path
             .and_then(|path| std::fs::read_to_string(path).ok())
             .and_then(|text| parse(&text).0)
@@ -164,7 +173,7 @@ pub fn analyze(source: &str, include: &[PathBuf]) -> Analysis {
         && let Some(file) = &file
     {
         for interface in &file.interfaces {
-            let installed = installed_interfaces(interface, include);
+            let installed = installed_interfaces(interface, include, &mut diagnostics);
             if let Err(found) = check::check(interface, &installed) {
                 diagnostics.extend(found);
             }

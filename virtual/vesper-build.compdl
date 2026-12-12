@@ -1,0 +1,23 @@
+// The build tool, the build settings, assembly and the Meddle compiler.
+repo "vesper-build" {
+    crate "build/alruna" host=#true
+    crate "build/metadata" device-tests=#false
+    crate "libs/image-build" host=#true
+    crate "tools/fp-scan" host=#true
+    crate "tools/makesd" host=#true
+    crate "libs/meddle" host=#true
+    crate "bin/meddler" host=#true
+    crate "tools/if_lsp" host=#true
+
+    file "build/profiles.kdl"
+    file "build/bsp"
+    file "targets/aarch64-metta-none-eabi.json"
+    file "targets/aarch64-metta-none-hardfloat.json"
+    file "schemas/component-list.schema.kdl"
+
+    cargo-test "alruna" "vesper-component-metadata" features="vesper-component-metadata/alloc"
+    cargo-test "makesd"
+    cargo-test "fp-scan" "vesper-image-build"
+    cargo-test "metta-meddle"
+    cargo-test "if_lsp"
+}

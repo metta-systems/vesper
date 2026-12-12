@@ -169,6 +169,49 @@ impl Failure {
     }
 }
 
+/// The file `file_name` (an interface's `<name>.if`) in `directories`, if any.
+///
+/// # Errors
+///
+/// When two directories hold different files of that name: which one is meant
+/// is never left to the order of the directories. Two paths to the same file
+/// (a symbolic link) count once.
+pub fn find_interface_file(
+    file_name: impl AsRef<Path>,
+    directories: &[PathBuf],
+) -> Result<Option<PathBuf>, Failure> {
+    let file_name = file_name.as_ref();
+    let mut found: Option<(PathBuf, PathBuf)> = None;
+    for candidate in directories
+        .iter()
+        .map(|directory| directory.join(file_name))
+    {
+        if !candidate.is_file() {
+            continue;
+        }
+        let real = fs::canonicalize(&candidate).unwrap_or_else(|_| candidate.clone());
+        match &found {
+            None => found = Some((candidate, real)),
+            Some((_, first_real)) if *first_real == real => {}
+            Some((first, _)) => {
+                return Err(Failure::new(
+                    &candidate,
+                    String::new(),
+                    vec![Diagnostic::error(
+                        0..0,
+                        format!(
+                            "`{}` is also {}: a name must be unique in the include directories",
+                            file_name.display(),
+                            first.display()
+                        ),
+                    )],
+                ));
+            }
+        }
+    }
+    Ok(found.map(|(path, _)| path))
+}
+
 /// A source file read from disk.
 #[derive(Debug)]
 pub struct SourceFile {
@@ -274,11 +317,7 @@ impl SourceFile {
         let interface = self.interface()?;
         let mut others = Vec::new();
         for name in check::linked_interfaces(&interface) {
-            let found = include
-                .iter()
-                .map(|directory| directory.join(format!("{name}.if")))
-                .find(|candidate| candidate.is_file());
-            if let Some(path) = found {
+            if let Some(path) = find_interface_file(format!("{name}.if"), include)? {
                 others.push(Self::read(path)?.interface()?);
             }
         }
@@ -306,11 +345,8 @@ impl SourceFile {
             .collect();
         let mut interfaces = Vec::new();
         for uses in &file.uses {
-            let found = interface_directories
-                .iter()
-                .map(|directory| directory.join(format!("{}.if", uses.interface.text)))
-                .find(|candidate| candidate.is_file());
-            if let Some(path) = found {
+            let file_name = format!("{}.if", uses.interface.text);
+            if let Some(path) = find_interface_file(file_name, interface_directories)? {
                 interfaces.push(SourceFile::read(&path)?.interface()?);
             }
         }
@@ -463,11 +499,8 @@ pub fn summarize_imports(
     uses.iter()
         .map(|declaration| {
             // `imports` checked that the file exists and names these functions.
-            let path = interface_directories
-                .iter()
-                .map(|directory| directory.join(format!("{}.if", declaration.interface.text)))
-                .find(|candidate| candidate.is_file())
-                .unwrap_or_default();
+            let file_name = format!("{}.if", declaration.interface.text);
+            let path = find_interface_file(file_name, interface_directories)?.unwrap_or_default();
             let interface = summarize_interface(path, interface_directories)?;
             let functions = declaration
                 .functions

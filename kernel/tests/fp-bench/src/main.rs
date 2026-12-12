@@ -7,7 +7,8 @@
 //!
 //! The kernel loads `fp-bench-worker` twice, each instance in its own FP
 //! `AddressSpace`, and the integer-only `fp-probe` once, then runs the
-//! benchmark in the first instance: Doom's vertex projection over E1M1, in
+//! benchmark in the first instance: Doom's vertex projection over E1M1 (its
+//! vertices copied into `userspace/tests/fp/bench/e1m1.rs`), in
 //! chunks, with nothing, a `Notification.Signal`, a Call into `fp-probe` or a
 //! Call into the second instance per chunk. Both Call targets Return at
 //! once. The boot Thread waits for the report and prints, on the board's

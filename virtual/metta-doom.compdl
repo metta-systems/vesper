@@ -1,0 +1,12 @@
+// Wood: the Room engine as a Vesper program.
+repo "metta-doom" {
+    depends "vesper-rig" "vesper-interfaces" "metta-synth"
+
+    crate "userspace/wood/vesper"
+    crate "userspace/wood/room" host=#true
+    crate "userspace/wood/tools/wad-music" host=#true
+
+    build "user" "wood"
+
+    cargo-test "wad-music"
+}

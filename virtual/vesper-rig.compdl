@@ -1,0 +1,32 @@
+// What every component builds against.
+repo "vesper-rig" {
+    depends "vesper-build"
+
+    crate "libs/object"
+    crate "libs/syscall"
+    crate "libs/print"
+    crate "libs/qemu"
+    crate "libs/stacktrace"
+    crate "libs/heap"
+    crate "libs/io-channel"
+    // Both halves until it splits (doc/split-repos.md, open point 7); the driver half belongs to
+    // vesper-driver-rig.
+    crate "libs/device-driver"
+    crate "libs/image"
+    crate "libs/component-loader"
+    crate "libs/meddle-runtime"
+    crate "userspace/runtime"
+
+    host-test "vesper-objects" "object_type"
+    host-test "vesper-objects" "object_type" rustflags="--cfg debug_kernel"
+    host-test "vesper-objects" "scheduler_record"
+    host-test "vesper-image" "privileged"
+    host-test "vesper-io-channel" "io_channel"
+    host-test "metta-meddle-runtime" "words"
+    host-test "vesper-stacktrace" "stacktrace"
+    host-test "vesper-device-driver" "areas"
+    host-test "vesper-device-driver" "masters"
+    host-test "vesper-device-driver" "carving"
+    host-test "vesper-device-driver" "node_badge"
+    host-test "vesper-device-driver" "cores"
+}

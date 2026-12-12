@@ -37,7 +37,7 @@ Each open item has a label (`2a`, `6a`, ...); work and prompts refer to it by th
 
 ### Step 5: assembly in `alruna`
 
-- **5** Teach `alruna` to fetch sources, write the lock file, check images and pack them ([Assembly](#assembly)). For now its sources are directories of this repo.
+- **5** Teach `alruna` to fetch sources, write the lock file, check images and pack them ([Assembly](#assembly)). For now its sources are directories of this repo. Each component builds with the `interfaces/` of its own source and of the sources it depends on, from the fetched checkouts ([virtual-manifests.md](virtual-manifests.md#decisions)).
 
 ### Step 6: boot set and system volume
 

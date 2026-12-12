@@ -1,0 +1,12 @@
+// The ABIs between the kernel and the components Kickstart lays out at EL1 or EL2.
+repo "vesper-privileged-rig" {
+    depends "vesper-driver-rig"
+
+    crate "libs/irqchip"
+    crate "libs/cpu-start"
+
+    file "linker/privileged.ld"
+    file "linker/cpu-start.ld"
+
+    host-test "vesper-cpu-start" "cpu_start"
+}

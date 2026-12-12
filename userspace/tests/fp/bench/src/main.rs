@@ -3,7 +3,7 @@
 
 //! `fp-bench`'s FP component: Doom's view transform and perspective
 //! projection, the core of the renderer's `R_AddLine`, done in `f32` over
-//! E1M1's vertices (from `doom1.wad`, see `build.rs`). Each frame moves
+//! E1M1's vertices (`e1m1.rs`, see `build.rs`). Each frame moves
 //! every vertex into the view space of one viewpoint, projects it to a
 //! screen column, and sums the visible columns. Vertices are independent:
 //! the projection runs four vertices per NEON vector.
