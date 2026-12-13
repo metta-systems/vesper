@@ -17,11 +17,13 @@
 //! the client.
 //!
 //! At start it reads the display's EDID base block through the mailbox (the
-//! firmware's `Get EDID block`): the modes are the sizes it names, preferred
-//! first, and its image size the display's millimetres. It then configures
-//! the first mode the firmware takes, so the display has a mode before any
-//! client asks. Without an EDID (nothing attached, or an emulator that does
-//! not know the tag) the one mode is 1024x768, of unknown size.
+//! firmware's `Get EDID block`) and the framebuffer size the firmware set up
+//! at boot, which its display signal keeps: the modes are that size, then the
+//! sizes the EDID names no larger than it, preferred first, and the EDID's
+//! image size is the display's millimetres. It then configures the first mode
+//! the firmware takes, so the display has a mode before any client asks.
+//! Without an EDID (nothing attached, or an emulator that does not know the
+//! tag) the one mode is 1024x768, of unknown size.
 //! `fb_v1.configure` still sets any size, and `display_v1.set_mode` one of
 //! the modes, until the memory is handed out.
 
@@ -102,11 +104,11 @@ mod component {
         display::display_v1::{DisplayV1, Exception as DisplayException, Format, Rotation},
         fb::fb_v1::PixelOrder,
         fb_impl::{
-            ATTRIBUTE_WORDS, CONFIGURE_WORDS, EDID_WORDS, FramePlan, PAGE_BYTES,
+            ATTRIBUTE_WORDS, CONFIGURE_WORDS, EDID_WORDS, FramePlan, PAGE_BYTES, SIZE_WORDS,
             attributes_request, configure_request, covered_by,
             edid::{Edid, Modes, Timing},
             edid_request, fits_window, page_range, physical_address, pixel_bytes, read_allocation,
-            read_attributes, read_edid,
+            read_attributes, read_edid, read_size, size_request, within_boot_size,
         },
         libdevice_driver::{
             DriverInit, FB_WINDOW_SPANS, INIT_VA, MAX_VIDEO_BLOCKS, NO_BUS_ADDRESS, Turnstile,
@@ -650,12 +652,50 @@ mod component {
             edid.timing_size_mm(),
             edid.screen_size_mm()
         );
-        let modes = fitting(&edid.modes());
+        let boot = boot_size(&mailbox);
+        let (offered, left_out) = within_boot_size(&edid.modes(), boot);
+        for mode in left_out.as_slice() {
+            log_println!(
+                "fb: mode {}x{} left out: larger than the {:?} the firmware drives the display at",
+                mode.width,
+                mode.height,
+                boot
+            );
+        }
+        let modes = fitting(&offered);
         if modes.as_slice().is_empty() {
             log_println!("fb: the EDID names no mode that fits");
             return (Modes::fallback(FALLBACK_MODE), edid.image_size_mm());
         }
         (modes, edid.image_size_mm())
+    }
+
+    /// The framebuffer size the firmware set up at boot, which its display
+    /// signal keeps (MULTI-DISPLAY-20), or `None` when it does not tell.
+    fn boot_size(mailbox: &Client) -> Option<(u32, u32)> {
+        let answer: Result<[u32; SIZE_WORDS], _> = exchange(mailbox, &size_request());
+        match answer.map(|answer| read_size(&answer)) {
+            Ok(Ok(Some(size))) => {
+                log_println!(
+                    "fb: the firmware drives the display at {}x{}",
+                    size.0,
+                    size.1
+                );
+                Some(size)
+            }
+            Ok(Ok(None)) => {
+                log_println!("fb: the firmware set up no framebuffer at boot");
+                None
+            }
+            Ok(Err(code)) => {
+                log_println!("fb: the firmware did not tell its framebuffer size: {code:#x}");
+                None
+            }
+            Err(error) => {
+                log_println!("fb: the firmware's framebuffer size: the mailbox failed: {error:?}");
+                None
+            }
+        }
     }
 
     /// `modes` without those whose framebuffer would not fit the window its

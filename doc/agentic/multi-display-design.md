@@ -148,6 +148,22 @@ first, then by pixel area, largest first, with import order breaking ties. So
 the biggest scanout output is output 0, the desktop origin. On the first board
 run, Kickstart loaded the panel before fb, which made the panel output 0.
 
+## MULTI-DISPLAY-20: an HDMI output starts at the firmware's boot size
+
+2026-12-13. Before it configures anything, the fb component asks the firmware
+for its framebuffer's physical size (property tag `0x0004_0003`). At boot that
+is the size of the signal the firmware drives the display at:
+`framebuffer_width` and `framebuffer_height` default to the display's size,
+and `config.txt` may set them. The output's modes are that size first, then the
+EDID's modes no larger than it in either direction. Each mode it leaves out is
+logged. Without an EDID the one mode stays 1024×768; without an answer the
+EDID's modes stay as they are.
+
+The firmware keeps the signal at its boot mode when a larger framebuffer is
+configured and shows only that framebuffer's top-left part. On a Raspberry Pi 3
+with a 2560×1440 monitor, the EDID-preferred mode put the desktop's right
+640 columns, and the panel to its right, off the glass.
+
 ## Shape
 
 ```mermaid
@@ -324,7 +340,8 @@ exceptions there take precedence over this sketch.
   `not_present`, when its memory cannot be mapped, or when its mode does not
   fit its data area; at least one output must remain. Each output keeps the
   mode it chose for itself (MULTI-DISPLAY-12): the fb component's
-  EDID-preferred mode, or 1024×768 without an EDID. The outputs are ordered as
+  firmware boot size (MULTI-DISPLAY-20), or 1024×768 without an EDID. The
+  outputs are ordered as
   MULTI-DISPLAY-19 says, and the default layout places them left to right at
   y = 0, in that order, unrotated. The first output's top-left corner is the
   desktop origin.

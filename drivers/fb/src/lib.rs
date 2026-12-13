@@ -54,6 +54,69 @@ pub fn read_edid(answer: &[u32; EDID_WORDS]) -> Result<[u8; edid::BLOCK_BYTES], 
     Ok(block)
 }
 
+/// Words of the size request and of its answer: the header, the tag's three
+/// words, its two values and the end tag.
+pub const SIZE_WORDS: usize = 2 + 3 + 2 + 1;
+
+/// The request for the framebuffer's current physical size. Before anything
+/// is configured it is the size the firmware set up at boot, which is the
+/// display's own unless `config.txt` sets `framebuffer_width` and
+/// `framebuffer_height` (their default is the display's size, in the
+/// Raspberry Pi's `config.txt` documentation).
+pub fn size_request() -> [u32; SIZE_WORDS] {
+    let mut words = [0; SIZE_WORDS];
+    words[0] = byte_size(SIZE_WORDS);
+    words[2..7].copy_from_slice(&[tag::GET_PHYSICAL_SIZE, 8, 0, 0, 0]);
+    // Word 7 is the end tag.
+    words
+}
+
+/// The width and height the firmware answered `answer` with, or the tag's
+/// code word when it did not answer. A zero size is no size: `None`.
+pub fn read_size(answer: &[u32; SIZE_WORDS]) -> Result<Option<(u32, u32)>, u32> {
+    if answer[4] & TAG_ANSWERED == 0 {
+        return Err(answer[4]);
+    }
+    let (width, height) = (answer[5], answer[6]);
+    Ok((width != 0 && height != 0).then_some((width, height)))
+}
+
+/// The modes to offer for a display that names `modes` in its EDID when the
+/// firmware drives it at `boot` (its framebuffer's size at boot): the boot size
+/// first, then the EDID's modes no larger than it in either direction. The
+/// firmware keeps the display's signal at the boot size, so a larger
+/// framebuffer would show only its top-left part. Without a boot size the
+/// EDID's modes stay as they are. The modes left out are returned too.
+pub fn within_boot_size(
+    modes: &edid::Modes,
+    boot: Option<(u32, u32)>,
+) -> (edid::Modes, edid::Modes) {
+    let Some((width, height)) = boot else {
+        return (*modes, edid::Modes::empty());
+    };
+    let mut kept = edid::Modes::empty();
+    let mut left_out = edid::Modes::empty();
+    // The EDID's timing of that size, if it names one, keeps its refresh.
+    let refresh_mhz = modes
+        .as_slice()
+        .iter()
+        .find(|mode| (mode.width, mode.height) == (width, height))
+        .map_or(0, |mode| mode.refresh_mhz);
+    kept.push(edid::Timing {
+        width,
+        height,
+        refresh_mhz,
+    });
+    for &mode in modes.as_slice() {
+        if mode.width <= width && mode.height <= height {
+            kept.push(mode);
+        } else {
+            left_out.push(mode);
+        }
+    }
+    (kept, left_out)
+}
+
 /// Words of the configuring request and of its answer.
 pub const CONFIGURE_WORDS: usize = 22;
 
