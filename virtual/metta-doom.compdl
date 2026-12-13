@@ -5,6 +5,8 @@ repo "metta-doom" {
     crate "userspace/wood/vesper"
     crate "userspace/wood/room" host=#true
     crate "userspace/wood/tools/wad-music" host=#true
+    // The shareware IWAD: Wood's bundled resource, and what wad-music's tests read
+    file "userspace/wood/wad"
 
     build "user" "wood"
 

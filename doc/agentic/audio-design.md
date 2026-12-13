@@ -133,9 +133,10 @@ GeneralUser GS.
 renderer, the new synthesiser is for Vesper only. So the synthesiser is not part of
 Room's engine: it is its own `no_std` crate on the Vesper side (`userspace/synth`,
 `vesper-synth`), used by the music component; Room's `mus2midi` stays the source of
-the MIDI. Clarified the same day: the new synthesiser may be plugged into Room's host
-build for testing (listening checks, comparison with `rustysynth`) behind an opt-in
-switch, `rustysynth` staying the default (Room's `vesper-synth` feature).
+the MIDI. 2026-12-13: Room has no host build; it targets Metta only, and Wood reaches
+the synthesiser only through `midi_synth_v1` and `midi-synth-protocol`. The tests on
+the shareware music are the synthesiser's own (`userspace/synth/tests/doom_music.rs`),
+on the songs `wad-music` exports.
 
 ### AUDIO-20: an f64 engine in a crate and a component of its own
 
@@ -944,11 +945,6 @@ in P-AUDIO-9 and P-AUDIO-10.
   of each 100 ms window in dB): correlation 0.94 (`D_E1M1`), 0.96 (`D_E1M2`), 0.88
   (`D_INTER`); overall level 1.4 to 2.5 dB below `rustysynth`. The first 10 s of
   `D_E1M1` peak at 7 600 (about -12.7 dBFS), so there is headroom for the effects on top.
-- **On the host, opt-in** (AUDIO-19's clarification): Room's feature `vesper-synth`
-  (`cd userspace/wood/room && cargo run --release --features vesper-synth -- -iwad
-  ../wad/doom1.wad`) renders the host's music with this synthesiser instead of
-  `rustysynth`, from the same SoundFont the host loads, for listening checks; the
-  default build is unchanged.
 - **Not measured yet:** the CPU cost on the Cortex-A53 (P-AUDIO-9).
 
 ### `midi_synth_v1` and the synthesiser component

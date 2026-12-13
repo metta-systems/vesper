@@ -22,6 +22,7 @@ host-tests = []
 
 [dependencies]
 libio-channel = { workspace = true }
+midi-synth-protocol = { workspace = true }
 vesper-synth = { workspace = true }
 
 # The component itself only builds for Vesper; host tests use the library.

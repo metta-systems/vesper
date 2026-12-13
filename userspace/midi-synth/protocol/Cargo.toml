@@ -1,0 +1,25 @@
+[package]
+name = "midi-synth-protocol"
+
+description = "What the MIDI synthesiser and its clients agree on: midi_synth_v1's packets, the io-channel's layout and the data pages' layout."
+
+authors = { workspace = true }
+categories = { workspace = true }
+documentation = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+readme = { workspace = true }
+repository = { workspace = true }
+version = { workspace = true }
+
+publish = false
+
+[dependencies]
+libio-channel = { workspace = true }
+
+[lib]
+test = false
+harness = false
+
+[lints]
+workspace = true

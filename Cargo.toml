@@ -219,6 +219,7 @@ members = [
   # The MIDI synthesiser component, and with the f64 engine
   "userspace/midi-synth",
   "userspace/midi-synth/fp",
+  "userspace/midi-synth/protocol",
   # The log server component and the client library
   "userspace/log-server",
   "libs/heap",
@@ -368,6 +369,7 @@ vesper-synth = { path = "userspace/synth" }
 vesper-synth-float = { path = "userspace/synth/float" }
 midi-synth = { path = "userspace/midi-synth" }
 midi-synth-client = { path = "interfaces/midi_synth/client" }
+midi-synth-protocol = { path = "userspace/midi-synth/protocol" }
 midi-synth-server = { path = "interfaces/midi_synth/server" }
 log-interface = { path = "interfaces/log/server" }
 log-interface-client = { path = "interfaces/log/client" }

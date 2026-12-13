@@ -6,6 +6,8 @@ repo "metta-synth" {
     crate "userspace/synth/float"
     crate "userspace/midi-synth"
     crate "userspace/midi-synth/fp"
+    // What clients (Wood, the MIDI test's player) build against
+    crate "userspace/midi-synth/protocol"
     crate "userspace/synth/tools/sf2-trim" host=#true
 
     build "user" "midi-synth" "midi-synth-fp"

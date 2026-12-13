@@ -98,10 +98,12 @@ qemu_test_artifacts := target_root / (boards + '-qemu+test_image' + profile_suff
 hw_artifacts    := target_root / boards_hw / target
 # The SC-55 bank trimmed to the shareware IWAD's music (`_wood-soundfont`, AUDIO-17)
 wood_soundfont      := target_root / 'wood' / 'sc55-doom1.sf2'
+# The untrimmed SC-55 bank, in the userspace/wood submodule
+sc55_soundfont      := justfile_directory() / 'userspace/wood/room/soundfonts/SC55Soundfont-1.2b/SC-55 SoundFont v1.2b.sf2'
 # `bytes:looping:hash` of the songs `_test-wood` hears first (the title's D_INTROA once, the
 # first demo's D_E1M5 looping, at volume 64): the hash of their first 64 rendered periods as
-# the MIDI synthesiser logs it and Room's host test computes it (`start_hashes_of_the_first_songs`
-# in userspace/wood/room/tests/doom_music.rs)
+# the MIDI synthesiser logs it and the synthesiser's host test computes it
+# (`start_hashes_of_the_first_songs` in userspace/synth/tests/doom_music.rs)
 wood_music_hashes   := '878:false:0x40f16e7eae7a5f45 13101:true:0x4f0a9ddf3a4a14be'
 # The IWAD's songs as Standard MIDI Files, which `_wood-soundfont` trims the SC-55 bank to
 wood_music          := target_root / 'wood' / 'music'
@@ -1342,14 +1344,16 @@ _test-fp-scan-host:
 _test-chainboot-host: (_host-test 'vesper-chainboot-protocol' 'chainboot_protocol')
     cargo test -p chainofcommand
 
-# Run the music synthesiser's host tests: tables, zones, envelope, pitch, loops, controllers, sequencer timing, render-split independence, no floating point; and the MIDI synthesiser component's midi_synth_v1 session (packets, chunked songs, controls, refusals, the start hashes _test-wood and _test-midi check, the peak voice count, and with vesper-synth-float's f64 engine the engine packet, the f64 engine against the integer one on the test song and on single notes, the start hash _test-midi-fp checks); midi-test's player library (the song's timing and first notes, the position, the level meter); sf2-trim's check of the test bank and wad-music's song export; and, in the userspace/wood submodule, Room's tests on the shareware IWAD's music with the trimmed SC-55 bank (what it keeps, rustysynth loading it, golden hashes, loudness against rustysynth)
-_test-vesper-synth: (_host-test 'vesper-synth' 'synth') (_host-test 'midi-synth' 'session') (_host-test 'midi-player' 'song')
+# Run the music synthesiser's host tests: tables, zones, envelope, pitch, loops, controllers, sequencer timing, render-split independence, no floating point; and the MIDI synthesiser component's midi_synth_v1 session (packets, chunked songs, controls, refusals, the start hashes _test-wood and _test-midi check, the peak voice count, and with vesper-synth-float's f64 engine the engine packet, the f64 engine against the integer one on the test song and on single notes, the start hash _test-midi-fp checks); midi-test's player library (the song's timing and first notes, the position, the level meter); sf2-trim's check of the test bank and wad-music's song export; and the synthesiser on the shareware IWAD's music with the trimmed SC-55 bank (what it keeps, golden hashes, the start hashes _test-wood checks)
+_test-vesper-synth: (_host-test 'vesper-synth' 'synth') (_host-test 'midi-synth' 'session') (_host-test 'midi-player' 'song') _wood-soundfont _alruna
     cargo test -p sf2-trim -p wad-music
-    just --justfile userspace/wood/room/Justfile test-music
+    WAD_MUSIC="{{ wood_music }}" SC55_SOUNDFONT="{{ sc55_soundfont }}" RUSTFLAGS="{{ fixed_rustflags }}" {{ alruna }} run -- \
+    cargo test -p vesper-synth --features=host-tests --test doom_music
 
-# Time the synthesiser on the host in release mode: every shareware song for 60 s in 512-frame periods, ns per frame and per voice-frame (doc/agentic/audio-profiling.md); the benchmark is Room's, in the userspace/wood submodule
-_profile-synth:
-    just --justfile userspace/wood/room/Justfile profile-music
+# Time the synthesiser on the host in release mode: every shareware song for 60 s in 512-frame periods, ns per frame and per voice-frame (doc/agentic/audio-profiling.md)
+_profile-synth: _wood-soundfont _alruna
+    WAD_MUSIC="{{ wood_music }}" SC55_SOUNDFONT="{{ sc55_soundfont }}" RUSTFLAGS="{{ fixed_rustflags }}" {{ alruna }} run -- \
+    cargo test --release -p vesper-synth --features=host-tests --test doom_music -- --ignored --nocapture --test-threads=1 profile_render
 
 # === Lints ===
 
@@ -1475,9 +1479,9 @@ _cross-clippy-audio board=boards features='': _alruna
 _clippy-audio: (_cross-clippy-audio boards '') (_cross-clippy-audio boards 'qemu') (_host-clippy 'cprman-bcm2835' 'cprman') (_host-clippy 'dma-bcm2835' 'dma') (_host-clippy 'spi-bcm2835' 'spi') (_host-clippy 'audio-pwm-bcm2835' 'pwm') (_host-clippy 'audio-pwm-bcm2835' 'stream')
 
 # Lint Wood's music synthesiser: the library, the MIDI synthesiser component and midi-test's player (with and without `qemu`) for the target, the f64 engine and midi-synth-fp for the hard-float target, their host tests, the bank-trimming tool (sf2-trim) and Wood's song export (wad-music)
-_clippy-vesper-synth: _alruna (_host-clippy 'vesper-synth' 'synth') (_host-clippy 'midi-synth' 'session') (_host-clippy 'midi-player' 'song')
+_clippy-vesper-synth: _alruna (_host-clippy 'vesper-synth' 'synth') (_host-clippy 'vesper-synth' 'doom_music') (_host-clippy 'midi-synth' 'session') (_host-clippy 'midi-player' 'song')
     {{ alruna }} run --boards '{{ boards }}' --profile lint --rustflags '--cfg test_image' -- \
-    cargo clippy {{ target_json }} {{ rust_std }} -p vesper-synth -p midi-synth -p midi-synth-server -p midi-synth-client -p midi-player \
+    cargo clippy {{ target_json }} {{ rust_std }} -p vesper-synth -p midi-synth -p midi-synth-protocol -p midi-synth-server -p midi-synth-client -p midi-player \
       -- --deny warnings --allow deprecated
     {{ alruna }} run --boards '{{ boards }}' --profile lint --rustflags '--cfg qemu --cfg test_image' -- \
     cargo clippy {{ target_json }} {{ rust_std }} -p midi-synth -p midi-player \
@@ -1536,7 +1540,7 @@ _wood-soundfont:
     rm -rf "{{ wood_music }}"
     cargo run -q -p wad-music -- --wad userspace/wood/wad/doom1.wad --out-dir "{{ wood_music }}"
     cargo run -q -p sf2-trim -- \
-      --soundfont "userspace/wood/room/soundfonts/SC55Soundfont-1.2b/SC-55 SoundFont v1.2b.sf2" \
+      --soundfont "{{ sc55_soundfont }}" \
       --output "{{ wood_soundfont }}" "{{ wood_music }}"/*.mid
 
 # Trim GeneralUser GS to the programs and drum notes of the MIDI synthesiser's test song (AUDIO-17), into the committed test bank (userspace/midi-synth/fixtures/wtk1-prelude1.sf2): run it after changing the song (a MIDI file given as `song` replaces it first, e.g. `just _midi-test-soundfont new.mid`). GeneralUser GS is downloaded once, from the pinned commit, and checked by SHA-256

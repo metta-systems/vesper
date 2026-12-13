@@ -49,13 +49,12 @@ The sections before them describe the code as it was before those changes.
 
 ### 1. Host benchmark: `just _profile-synth`
 
-`profile_render` is an `#[ignore]` test in Room's `tests/doom_music.rs`, in the
-vesper-doom submodule (`userspace/wood/room/tests/doom_music.rs`).
+`profile_render` is an `#[ignore]` test in `userspace/synth/tests/doom_music.rs`.
 
 - It renders each of the 13 shareware songs for 60 s at the Pi 3 rate (100 MHz / 2268), in 512-frame
   periods, as the playback Thread does.
 - It uses the same trimmed SC-55 bank that `just _wood-soundfont` writes, built in
-  memory from `userspace/wood/wad/doom1.wad` and the SC-55 file, as the golden-hash
+  memory from the songs that recipe exports and the SC-55 file, as the golden-hash
   tests do.
 - It prints:
   - ns per frame;
@@ -65,9 +64,9 @@ vesper-doom submodule (`userspace/wood/room/tests/doom_music.rs`).
 
 ```sh
 just _profile-synth
-# = just --justfile userspace/wood/room/Justfile profile-music
-# = (in userspace/wood/room) cargo test --release --features vesper-synth \
-#     --test doom_music -- --ignored --nocapture --test-threads=1 profile_render
+# = WAD_MUSIC=target/wood/music SC55_SOUNDFONT=<the SC-55 file> alruna run -- \
+#     cargo test --release -p vesper-synth --features=host-tests --test doom_music \
+#     -- --ignored --nocapture --test-threads=1 profile_render
 ```
 
 `perf` is installed but unusable: `kernel.perf_event_paranoid` is 4 and changing
@@ -620,8 +619,7 @@ All three ran 5 187–5 195 tics (35 per second).
   `userspace/wood/room/src/engine/sound/mixer.rs`: proposal 5;
   `userspace/shell/src/display.rs`: the lamp's pause.
 - `userspace/synth/src/voice.rs`, `sf2.rs` and `synth.rs`: proposal 4.
-- `userspace/synth/tests/doom_music.rs` (now Room's `tests/doom_music.rs` in
-  the vesper-doom submodule): `profile_render` (ignored test),
+- `userspace/synth/tests/doom_music.rs`: `profile_render` (ignored test),
   `unaligned_bank_renders_the_same`.
 - `Justfile`: `profile-synth`.
 - Throwaway, not in the repository: `/tmp/profile-plugin/{hotpc.c,percall.c,attribute.py}`;
