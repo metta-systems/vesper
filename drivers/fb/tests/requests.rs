@@ -4,9 +4,11 @@
 mod tests {
     use {
         fb_impl::{
-            ATTRIBUTE_WORDS, Allocation, Attributes, CONFIGURE_WORDS, attributes_request,
-            configure_request, covered_by, fits_window, physical_address, pixel_bytes,
-            read_allocation, read_attributes,
+            ATTRIBUTE_WORDS, Allocation, Attributes, CONFIGURE_WORDS, SIZE_WORDS,
+            attributes_request, configure_request, covered_by,
+            edid::{Modes, Timing},
+            fits_window, physical_address, pixel_bytes, read_allocation, read_attributes,
+            read_size, size_request, within_boot_size,
         },
         mailbox_impl::{check_request, tag},
     };
@@ -15,6 +17,73 @@ mod tests {
     fn both_requests_pass_the_mailbox_whitelist() {
         assert_eq!(check_request(&configure_request(640, 480, 32)), Ok(()));
         assert_eq!(check_request(&attributes_request()), Ok(()));
+        assert_eq!(check_request(&size_request()), Ok(()));
+    }
+
+    #[test]
+    fn the_size_request_lays_out_its_tag_and_reads_its_answer() {
+        let request = size_request();
+        assert_eq!(request[0], 32);
+        assert_eq!(request[2..7], [tag::GET_PHYSICAL_SIZE, 8, 0, 0, 0]);
+        assert_eq!(request[7], 0, "the end tag");
+        assert_eq!(request.len(), SIZE_WORDS);
+
+        let mut answer = request;
+        answer[4] = 0x8000_0008;
+        answer[5] = 1920;
+        answer[6] = 1080;
+        assert_eq!(read_size(&answer), Ok(Some((1920, 1080))));
+        // No framebuffer at boot is no size.
+        answer[5] = 0;
+        assert_eq!(read_size(&answer), Ok(None));
+        // A tag the firmware did not answer is reported with its code word.
+        answer[4] = 8;
+        assert_eq!(read_size(&answer), Err(8));
+    }
+
+    fn timing(width: u32, height: u32, refresh_mhz: u32) -> Timing {
+        Timing {
+            width,
+            height,
+            refresh_mhz,
+        }
+    }
+
+    fn sizes(modes: &Modes) -> Vec<(u32, u32)> {
+        modes
+            .as_slice()
+            .iter()
+            .map(|mode| (mode.width, mode.height))
+            .collect()
+    }
+
+    /// The Raspberry Pi 3 with a 2560x1440 monitor: the firmware drives it at
+    /// 1920x1080, so that comes first and the larger modes are left out.
+    #[test]
+    fn the_boot_size_leads_and_larger_modes_are_left_out() {
+        let mut edid = Modes::empty();
+        for mode in [
+            timing(2560, 1440, 59_951),
+            timing(1920, 1080, 60_000),
+            timing(1920, 1200, 60_000),
+            timing(1280, 720, 60_000),
+        ] {
+            edid.push(mode);
+        }
+        let (kept, left_out) = within_boot_size(&edid, Some((1920, 1080)));
+        assert_eq!(sizes(&kept), [(1920, 1080), (1280, 720)]);
+        assert_eq!(kept.as_slice()[0].refresh_mhz, 60_000, "the EDID's timing");
+        assert_eq!(sizes(&left_out), [(2560, 1440), (1920, 1200)]);
+
+        // A boot size the EDID does not name is still the first mode.
+        let (kept, _left_out) = within_boot_size(&edid, Some((1600, 900)));
+        assert_eq!(sizes(&kept), [(1600, 900), (1280, 720)]);
+        assert_eq!(kept.as_slice()[0].refresh_mhz, 0);
+
+        // Without a boot size the EDID's modes stay as they are.
+        let (kept, left_out) = within_boot_size(&edid, None);
+        assert_eq!(kept, edid);
+        assert!(left_out.as_slice().is_empty());
     }
 
     #[test]
