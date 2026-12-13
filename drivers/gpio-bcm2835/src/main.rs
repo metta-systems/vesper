@@ -40,6 +40,7 @@ impl GpioV1 for Gpio {
     #[cfg(target_os = "vesper")]
     fn enter(_badge: u64) {
         component::record_return_key();
+        component::wait_ready();
     }
 
     fn route_pins(badge: u64) -> u32 {
@@ -127,7 +128,8 @@ mod component {
     /// The nodes that use the controller, recorded at start: their offsets
     /// in the device tree, the pins each owns and the pins of each one's
     /// default pin state, as masks (bit `n` is pin `n`), and how many there
-    /// are. Written once before the first call, read only afterwards.
+    /// are. Written once before the component is ready, read only afterwards
+    /// (every call waits for readiness first, [`wait_ready`]).
     static NODE_OFFSETS: [AtomicU32; MAX_NODES] = [const { AtomicU32::new(0) }; MAX_NODES];
     static NODE_OWNED: [AtomicU64; MAX_NODES] = [const { AtomicU64::new(0) }; MAX_NODES];
     static NODE_DEFAULT: [AtomicU64; MAX_NODES] = [const { AtomicU64::new(0) }; MAX_NODES];
@@ -137,6 +139,15 @@ mod component {
     /// one (bits 15:8, zero: the group sets no pull), from the first enabled
     /// node whose default pin state names it.
     static DEFAULTS: [AtomicU32; 64] = [const { AtomicU32::new(0) }; 64];
+
+    /// Wait until `main` has recorded the nodes: a client's call can come
+    /// before the component's own Thread finished setting up, and every
+    /// function reads the nodes.
+    pub fn wait_ready() {
+        EventCountKey::from_key(RawKey::from_wire(init().event_count))
+            .await_ge(1, EventCountKey::WAIT_INFINITE)
+            .unwrap_or_else(|error| panic!("gpio: ready wait failed: {:?}", error.code()));
+    }
 
     /// The recorded node of the client with `badge`, by its position.
     fn node_of(badge: u64) -> Option<usize> {
@@ -303,8 +314,7 @@ mod component {
             device_address(init, init.regions()[0].start).expect("gpio: registers mapped"),
             Ordering::Release,
         );
-        // Before the turnstile opens: no call is served until the nodes are
-        // recorded.
+        // Before the ready advance below, which every call waits for.
         record_nodes(init);
         let table = KeyTableKey::from_key(RawKey::from_wire(init.table));
         let turns = UntypedKey::from_key(RawKey::from_wire(init.memory))
