@@ -128,7 +128,7 @@ const PAGE: u64 = 4096;
 const PAGE_BITS: u8 = 12;
 
 /// The tables of a framebuffer window.
-const FB_WINDOW_TABLES: u32 = 6;
+const FB_WINDOW_TABLES: u32 = 9;
 const _: () = assert!(FB_WINDOW_TABLES as usize == FB_WINDOW_SPANS);
 
 /// The interfaces whose importers get a framebuffer window: the mailbox

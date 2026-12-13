@@ -21,7 +21,7 @@ driver "audio" {
 
 program "compositor" {
     binary "compositor"
-    memory 33554432
+    memory 67108864
 }
 
 // The log server: the one holder of the PL011's serial channel. The

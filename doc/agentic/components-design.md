@@ -176,7 +176,7 @@ Kickstart ports the uart test builder's attachment of a client to a PL011 driver
 
 Kickstart gives the component that owns the display (the compositor) the page tables and table entries it needs to map the framebuffer's Frames when it wires the component up. A 1024 by 768 display fits in about two 2 MiB Frames.
 
-A component that imports `fb_v1` receives, in `DriverInit::map_window`, its second-level `PageTable` and four uninstalled last-level `PageTable`s, and the 8 MiB span at `FB_WINDOW_VA` to map in. It lends a table of its own to `fb_v1.frames`, copies each Frame out of it (with `GRANT`, to learn its extent) and maps it at `FB_WINDOW_VA` plus the Frame's physical offset from the 2 MiB boundary below the framebuffer, so every Frame is aligned for its size: a 2 MiB Frame is a block in the second-level table, and a last-level table is installed (`PageTable.Map`) only for a span holding 4 KiB Frames. The mapping is write-combining (`libframebuffer`, used by the compositor).
+A component that imports `fb_v1` receives, in `DriverInit::map_window`, its second-level `PageTable` and nine uninstalled last-level `PageTable`s, and the 18 MiB span at `FB_WINDOW_VA` (`FB_WINDOW_SPANS`) to map in. It lends a table of its own to `fb_v1.frames`, copies each Frame out of it (with `GRANT`, to learn its extent) and maps it at `FB_WINDOW_VA` plus the Frame's physical offset from the 2 MiB boundary below the framebuffer, so every Frame is aligned for its size: a 2 MiB Frame is a block in the second-level table, and a last-level table is installed (`PageTable.Map`) only for a span holding 4 KiB Frames. The mapping is write-combining (`libframebuffer`, used by the compositor).
 
 #### COMPONENTS-31: fonts as resources
 

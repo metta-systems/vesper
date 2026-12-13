@@ -44,7 +44,7 @@ program "log_server" {
 
 program "compositor" {
     binary "compositor"
-    memory 33554432
+    memory 67108864
 }
 
 // The shell's `draw` started by itself: a window of the compositor with the

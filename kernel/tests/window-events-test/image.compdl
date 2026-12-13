@@ -40,7 +40,7 @@ program "log_server" {
 
 program "compositor" {
     binary "compositor"
-    memory 33554432
+    memory 67108864
 }
 
 // Two windows, A and B, whose events the program checks. `memory` leaves room

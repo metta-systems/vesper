@@ -336,8 +336,14 @@ exceptions there take precedence over this sketch.
   through `display_v1.frames` instead of `fb_v1`. `frames` also returns the
   byte offset of the first pixel inside the first Frame, because `display_v1`
   has no `address`. Kickstart gives the map window to `display_v1` importers
-  too, and the window has 6 spans, so a 1920×1200 framebuffer fits at any
-  alignment.
+  too, and the window has 9 spans, so a 2560×1440 framebuffer fits at any
+  alignment. The fb driver leaves out of its mode list, with a log line,
+  every mode whose framebuffer would not fit (2026-12-13).
+- **Back buffers.** The outputs' back buffers sit one after another in
+  `BACK_BUFFER_SPANS` (16) Frames of 2 MiB from `BACK_BUFFER_VA`: two
+  2560×1440 outputs. An output whose back buffer does not fit is left out with
+  a log line. The compositor has 64 MiB for these, its Frame tables and the
+  surfaces (2026-12-13).
 - **Damage.** Each output keeps its own damage set, in desktop coordinates
   clipped to its viewport. Damaging a desktop rectangle adds it to every
   output that shows part of it.
