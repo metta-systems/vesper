@@ -4,18 +4,24 @@
 //! A client keeps one [`Mover`] per window, made with the place it put the
 //! window at (a client knows its window's place only if it placed the window
 //! itself). Each event the window receives goes to [`Mover::feed`]. While Alt
-//! is held, a left-button press starts a move; at the end of each producer
-//! frame (`Sync`) during the move, `feed` returns the window's new place
-//! whenever the pointer moved from where the press grabbed the window. The
-//! client calls `move_window` with it. Releasing the button ends the move.
+//! is held, a left-button press starts a move. Once the client has read every
+//! record waiting on its event channel, [`Mover::take_move`] returns the
+//! window's new place whenever the pointer moved from where the press grabbed
+//! the window, and the client calls `move_window` with it. Releasing the
+//! button ends the move.
 //!
 //! The pointer reaches a window in the window's own coordinates, so during a
 //! move the grabbed point stays under the pointer: the new place is the old
-//! one plus how far the pointer is from the grabbed point. Records routed
-//! before the compositor applied a move but read after it are measured from
-//! the old place, so a client that falls behind lets the window lag a little
-//! behind the pointer; the protocol that replaces this (the compositor moving
-//! windows itself) will not.
+//! one plus how far the pointer is from the grabbed point. Every record the
+//! client reads before it moves the window is measured from the same place,
+//! the one of the last move, so the last pointer position read gives the
+//! whole offset. Moving once per producer frame instead would add the offset
+//! of a batch read together once per frame in it, and the window would swing
+//! ever further from the pointer. A record routed while the client was
+//! moving the window is measured from the old place and, when it is the last
+//! one read, puts the window one move too far until the pointer moves again;
+//! the protocol that replaces this (the compositor moving windows itself)
+//! will not.
 //!
 //! The press, motion and release of a move are the client's to ignore:
 //! [`Mover::is_moving`] says whether the window is being moved, and
@@ -42,8 +48,6 @@ pub enum Fed {
     Pass,
     /// Part of a move (its press, motion or release): the client ignores it.
     Moving,
-    /// The end of a frame of a move: put the window's top left corner here.
-    MoveTo(i32, i32),
 }
 
 /// One window's Alt-drag state.
@@ -125,7 +129,6 @@ impl Mover {
                 }
                 _ => self.during_move(),
             },
-            Kind::Sync => self.step(),
             _ => self.during_move(),
         }
     }
@@ -139,16 +142,17 @@ impl Mover {
         }
     }
 
-    /// At the end of a frame: during a move, the window's new place if the
-    /// pointer left the grabbed point.
-    const fn step(&mut self) -> Fed {
+    /// Once the client has read every record waiting for the window: during
+    /// a move, the place to move the window to if the pointer left the
+    /// grabbed point. The mover counts the window as there from now on.
+    pub const fn take_move(&mut self) -> Option<(i32, i32)> {
         let Some(grab) = self.grab else {
-            return Fed::Pass;
+            return None;
         };
         let dx = self.pointer.0.saturating_sub(grab.0);
         let dy = self.pointer.1.saturating_sub(grab.1);
         if dx == 0 && dy == 0 {
-            return Fed::Moving;
+            return None;
         }
         self.place = (
             self.place.0.saturating_add(dx),
@@ -156,6 +160,6 @@ impl Mover {
         );
         // After the move the grabbed point is under the pointer again.
         self.pointer = grab;
-        Fed::MoveTo(self.place.0, self.place.1)
+        Some(self.place)
     }
 }

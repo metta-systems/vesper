@@ -27,7 +27,7 @@ use {
     },
     core::sync::atomic::{AtomicU64, Ordering},
     libcompositor_core::{
-        drag::{Fed, Mover},
+        drag::Mover,
         events::{EventChannel, Receiver, data_area},
         surface::{FRAME_BYTES, frames, pitch_bytes},
     },
@@ -38,7 +38,6 @@ use {
         RawKey, Rights, UntypedKey,
     },
     shell::Failure,
-    vesper_input_event::record::Event,
 };
 
 /// The size of the window `draw` asks for. A surface is whole 2 MiB Frames and
@@ -340,26 +339,24 @@ impl WindowEvents {
         }
     }
 
-    /// Follow one record of the channel.
-    fn handle(&mut self, event: &Event) {
-        if event.subject == window_id()
-            && let Some(mover) = self.mover.as_mut()
-            && let Fed::MoveTo(x, y) = mover.feed(event)
-        {
-            // A refused move leaves the window where it was; the mover
-            // follows the compositor's answer from the next press.
-            if self.placement.move_window(window_id(), x, y).is_err()
-                && let Ok(place) = self.placement.position(window_id())
-            {
-                mover.moved_to(place);
+    /// Follow what arrived, without waiting, then move the window as an
+    /// Alt-drag goes.
+    fn follow(&mut self) {
+        let Some(mover) = self.mover.as_mut() else {
+            return;
+        };
+        while let Some(event) = self.receiver.as_mut().and_then(Receiver::next_event) {
+            if event.subject == window_id() {
+                let _fed = mover.feed(&event);
             }
         }
-    }
-
-    /// Follow what arrived, without waiting.
-    fn follow(&mut self) {
-        while let Some(event) = self.receiver.as_mut().and_then(Receiver::next_event) {
-            self.handle(&event);
+        // A refused move leaves the window where it was; the mover follows
+        // the compositor's answer from the next press.
+        if let Some((x, y)) = mover.take_move()
+            && self.placement.move_window(window_id(), x, y).is_err()
+            && let Ok(place) = self.placement.position(window_id())
+        {
+            mover.moved_to(place);
         }
     }
 }

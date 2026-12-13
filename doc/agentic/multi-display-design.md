@@ -400,15 +400,17 @@ exceptions there take precedence over this sketch.
 - **Moving windows (interim).** The compositor does not move windows itself
   yet. A client moves its own window with an Alt + left drag, using
   `compositor_core::drag::Mover`. The client feeds the Mover its window's
-  events, and the Mover answers with places to `move_window` to. It starts
-  from the window's `position` (both now in `window_placement_v1`,
-  UI-COMPOSITOR-14). Supporting changes:
+  events and, once its event channel is empty, asks it for the place to
+  `move_window` to: one move per batch read, since every record of a batch is
+  measured from the place of the last move. Moving once per producer frame
+  made the window swing ever further from the pointer when a client read
+  several frames at once. The Mover starts from the window's `position` (both
+  now in `window_placement_v1`, UI-COMPOSITOR-14). Supporting changes:
   - The router now sends a window that gains the focus a `Key` down for every
     key already held, so a click made with Alt held starts a move.
-  - draw-demo and the shell use the Mover.
+  - draw-demo, the shell and Wood use the Mover.
   - window-events-test feeds every record to a Mover and checks that a drag
     without Alt never moves its windows.
-  - Wood (a submodule) is not wired up yet.
 
   The maintainer's words, 2026-11-25: "we will refactor this later into a
   protocol".

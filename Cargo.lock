@@ -2962,7 +2962,6 @@ dependencies = [
  "power-client",
  "vesper-device-driver",
  "vesper-graphics",
- "vesper-input-event",
  "vesper-io-channel",
  "vesper-objects",
  "vesper-print",

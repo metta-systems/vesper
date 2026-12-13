@@ -1446,23 +1446,56 @@ mod drag {
             "the press starts a move, and nothing moved yet"
         );
         assert!(mover.is_moving());
+        assert_eq!(
+            mover.take_move(),
+            None,
+            "the pointer is on the grabbed point"
+        );
         // The pointer 30 right and 20 down of the grabbed point.
         assert_eq!(
             frame(&mut mover, &at(40, 30)),
-            [Fed::Moving, Fed::Moving, Fed::MoveTo(130, 70)]
+            [Fed::Moving, Fed::Moving, Fed::Moving]
         );
+        assert_eq!(mover.take_move(), Some((130, 70)));
+        assert_eq!(mover.take_move(), None, "once per batch");
         // After the move the router measures from the new place: the
         // pointer 5 left of the grabbed point.
-        assert_eq!(
-            frame(&mut mover, &at(5, 10)),
-            [Fed::Moving, Fed::Moving, Fed::MoveTo(125, 70)]
-        );
+        frame(&mut mover, &at(5, 10));
+        assert_eq!(mover.take_move(), Some((125, 70)));
         // Releasing Alt does not end the move; releasing the button does.
         assert_eq!(frame(&mut mover, &[key(LEFT_ALT, KEY_UP)])[1], Fed::Moving);
         assert_eq!(frame(&mut mover, &[key(LEFT, KEY_UP)])[0], Fed::Moving);
         assert!(!mover.is_moving());
         assert_eq!(frame(&mut mover, &at(50, 50))[2], Fed::Pass);
+        assert_eq!(mover.take_move(), None);
         assert_eq!(mover.place(), (125, 70));
+    }
+
+    /// The board's Wood read three frames per game tic, all routed before
+    /// its last move; the window must follow the pointer, not swing away.
+    #[test]
+    fn a_batch_of_frames_measured_from_one_place_moves_once() {
+        // The window at 370 as the compositor routes; the pointer grabbed it
+        // 91 in, and moves 3 right per frame, three frames per batch.
+        let mut compositor_place = 370;
+        let mut mover = Mover::new((compositor_place, 0));
+        let mut pointer = 461;
+        frame(&mut mover, &at(pointer - compositor_place, 5));
+        frame(&mut mover, &[key(LEFT_ALT, KEY_DOWN), key(LEFT, KEY_DOWN)]);
+        for _batch in 0..40 {
+            for _frame in 0..3 {
+                pointer += 3;
+                frame(&mut mover, &at(pointer - compositor_place, 5));
+            }
+            if let Some((x, _y)) = mover.take_move() {
+                compositor_place = x;
+            }
+            assert_eq!(
+                compositor_place,
+                pointer - 91,
+                "the grabbed point under the pointer"
+            );
+        }
     }
 
     #[test]
@@ -1484,7 +1517,8 @@ mod drag {
         mover.moved_to((300, 200));
         frame(&mut mover, &at(10, 10));
         frame(&mut mover, &[key(LEFT_ALT, KEY_DOWN), key(LEFT, KEY_DOWN)]);
-        assert_eq!(frame(&mut mover, &at(11, 12))[2], Fed::MoveTo(301, 202));
+        frame(&mut mover, &at(11, 12));
+        assert_eq!(mover.take_move(), Some((301, 202)));
     }
 }
 
