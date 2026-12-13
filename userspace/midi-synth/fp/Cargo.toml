@@ -24,6 +24,7 @@ libmeddle-runtime = { workspace = true }
 libobject = { workspace = true }
 libuser = { workspace = true }
 midi-synth = { workspace = true }
+midi-synth-protocol = { workspace = true }
 midi-synth-server = { workspace = true }
 vesper-synth = { workspace = true }
 vesper-synth-float = { workspace = true }

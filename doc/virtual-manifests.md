@@ -121,7 +121,6 @@ the rig's device tests using the nucleus's test harness, are new.
 
 | Who | Reaches | Why it breaks |
 |---|---|---|
-| Room (`userspace/wood/room/Cargo.toml`) | `vesper-synth = { path = "../../synth" }` | A relative path out of `metta-doom`; Room is a workspace of its own |
 | The device tests of `libs/print`, `libs/address`, `libs/locking`, `libs/exception`, `kernel/nucleus` | the top-level `tests/common/mod.rs` | It is in no repo |
 | `libs/image-build`'s schema test | every `.compdl` under `../../kernel` | The kernel's lists are in the nucleus |
 | Kickstart and every test kernel (`bundle_components("image.compdl", &["../.."])`) | the whole tree, to find component crates of image lists | The components are in other repos; this is step 5's fetch |

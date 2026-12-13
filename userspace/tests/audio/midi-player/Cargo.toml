@@ -22,7 +22,7 @@ host-tests = []
 [dependencies]
 # The midi_synth_v1 packet protocol, the data pages' layout and the service
 # summary.
-midi-synth = { workspace = true }
+midi-synth-protocol = { workspace = true }
 # The song's parser and the sequencer's timing, for the start-up lines and the
 # position.
 vesper-synth = { workspace = true }

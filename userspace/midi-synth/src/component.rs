@@ -13,7 +13,8 @@ use {
     liblog_client::{Level, line},
     libmeddle_runtime::PAGE_BYTES,
     libobject::{EventCountKey, RawKey, export::init_return_key, thread::ThreadReturnKey},
-    midi_synth::{Handled, Memory, Session, channel_at, supported_rate},
+    midi_synth::{Handled, Memory, Session, supported_rate},
+    midi_synth_protocol::channel_at,
     midi_synth_server::midi_synth_v1::{CHANNEL_PAGES, Exception, MidiSynthV1},
     vesper_synth::{Bank, Rate},
 };

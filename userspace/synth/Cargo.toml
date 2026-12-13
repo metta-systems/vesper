@@ -17,13 +17,21 @@ build = "build.rs"
 
 [features]
 default = []
-# Opt in to the host integration tests. The tests on Doom's music (the IWAD
-# and the SC-55 bank) are in vesper-doom's Room: `just test-music` there.
+# Opt in to the host integration tests.
 host-tests = []
 
 [[test]]
 name = "synth"
 required-features = ["host-tests"]
+
+# On Doom's music: the songs and the SC-55 bank come from `just _wood-soundfont`.
+[[test]]
+name = "doom_music"
+required-features = ["host-tests"]
+
+[dev-dependencies]
+# Golden hashes of the renders in doom_music.
+seahash = { workspace = true }
 
 [lints]
 workspace = true

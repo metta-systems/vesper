@@ -6,10 +6,10 @@
 mod tests {
     use {
         libio_channel::{DataArea, IoRec, Packet},
-        midi_synth::{
-            Command, ENGINE_FLOAT, ENGINE_INTEGER, Fnv, HASH_FRAMES, Handled, Memory, PERIOD_BYTES,
-            PERIOD_FRAMES, RENDER_AREA_BYTES, SONG_FIRST, SONG_LAST, SONG_LOOPING, Session,
-            engine_value, volume_value,
+        midi_synth::{Fnv, HASH_FRAMES, Handled, Memory, Session},
+        midi_synth_protocol::{
+            Command, ENGINE_FLOAT, ENGINE_INTEGER, PERIOD_BYTES, PERIOD_FRAMES, RENDER_AREA_BYTES,
+            SONG_FIRST, SONG_LAST, SONG_LOOPING, engine_value, volume_value,
         },
         std::{fs, path::Path, sync::OnceLock},
         vesper_synth::{Bank, Engine, ExtraSound, NoExtra, Rate, Sequencer, Song, Synth},
@@ -322,11 +322,11 @@ mod tests {
 
     /// The start hash of the song `just _test-midi` plays: the test song
     /// (4 676 bytes), looping, at the MIDI test player's volume, 64
-    /// (`MUSIC_VOLUME` in userspace/tests/audio/midi-player). `just _test-midi`
+    /// (`MUSIC_VOLUME` in `userspace/tests/audio/midi-player`). `just _test-midi`
     /// checks the synthesiser's log line against it (`midi_test_hash` in the
     /// Justfile); change both together, and only for an intended change of
-    /// the output. Wood's songs' start hashes are checked in vesper-doom's
-    /// Room (`tests/doom_music.rs`).
+    /// the output. Wood's songs' start hashes are checked in
+    /// `userspace/synth/tests/doom_music.rs`.
     #[test]
     fn start_hash_of_the_midi_test_song() {
         assert_eq!(PRELUDE.len(), 4_676);

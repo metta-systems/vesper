@@ -17,14 +17,14 @@ use {
     log::LevelFilter,
     mailbox_client::mailbox_v1::{Bindings as MailboxBindings, Client as MailboxClient, Clock},
     midi_player::{LevelMeter, NoteList, SongInfo},
-    midi_synth::{
-        CHANNEL_SLOTS as SYNTH_SLOTS, Command, PERIOD_BYTES, PERIOD_FRAMES, RENDER_AREA_BYTES,
-        SONG_FIRST, SONG_LAST, SONG_LOOPING, ServiceWindow, channel_at as synth_channel_at,
-        volume_value,
-    },
     midi_synth_client::midi_synth_v1::{
         Bindings as SynthBindings, CHANNEL_PAGES as SYNTH_PAGES, Client as SynthClient,
         Error as SynthError, Exception as SynthException,
+    },
+    midi_synth_protocol::{
+        CHANNEL_SLOTS as SYNTH_SLOTS, Command, PERIOD_BYTES, PERIOD_FRAMES, RENDER_AREA_BYTES,
+        SONG_FIRST, SONG_LAST, SONG_LOOPING, ServiceWindow, channel_at as synth_channel_at,
+        volume_value,
     },
     vesper_synth::{Rate, Song},
 };

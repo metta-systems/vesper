@@ -83,7 +83,8 @@ Not needed for any exit.
 - **N-AUDIO-2: other IWADs.** A registered or Doom II IWAD: `just _wood-soundfont` with
   that IWAD (the tool takes `--wad`); GeneralUser GS trimmed the same way if images are
   to be published (AUDIO-17's alternative).
-- **N-AUDIO-3: a listening comparison** on the host with Room's `vesper-synth` feature.
+- **N-AUDIO-3: a listening comparison** of the synthesiser against `rustysynth`. Room has no
+  host build, so it needs a host renderer of its own.
 - **N-AUDIO-4: the remaining performance proposals** of
   [audio-profiling.md](audio-profiling.md) (2026-10-29): Wood pre-filling its queue
   before `open` and a deeper queue (since done as AUDIO-14 and AUDIO-15), dispatcher
