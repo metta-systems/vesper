@@ -13,11 +13,12 @@ include "boot.compdl" "platform.compdl"
 // The compositor: an EL0 program that owns the display and the input. It maps
 // the framebuffer through the fb component, reads the HID component's events
 // and draws the windows that clients make through `compositor_v1`, whose
-// surfaces it carves from its own memory: the back buffer, the table of the
-// framebuffer's Frames and a few surfaces of 2 MiB Frames fit in 32 MiB.
+// surfaces it carves from its own memory: the back buffers of two outputs (up
+// to 2560x1440, 16 MiB each), the tables of the framebuffers' Frames and a few
+// surfaces of 2 MiB Frames fit in 64 MiB.
 program "compositor" {
     binary "compositor"
-    memory 33554432
+    memory 67108864
 }
 
 // The shell: an EL0 program, loaded once without a device tree node. It has a

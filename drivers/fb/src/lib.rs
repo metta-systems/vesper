@@ -205,6 +205,18 @@ pub const LARGE_FRAME_BITS: u8 = 21;
 /// Most objects one Retype creates.
 pub const MAX_RETYPE_COUNT: u32 = 256;
 
+/// Whether a `width` x `height` framebuffer of `depth`-bit pixels fits a
+/// window of `spans` 2 MiB spans, where `display_v1` importers map it,
+/// wherever the firmware puts it: the window starts at the span boundary
+/// below the first pixel, which may be up to a span less one byte above it.
+/// A row is taken as `width` pixels, the firmware's pitch for 32-bit pixels.
+#[must_use]
+pub fn fits_window(width: u32, height: u32, depth: u32, spans: usize) -> bool {
+    const SPAN_BYTES: u64 = 1 << LARGE_FRAME_BITS;
+    let bytes = u64::from(width) * u64::from(height) * u64::from(depth).div_ceil(8);
+    (bytes + SPAN_BYTES - 1).div_ceil(SPAN_BYTES) <= spans as u64
+}
+
 /// The pages the bytes `[address, address + bytes)` occupy, as the range
 /// `[start, end)` of whole pages, or `None` if it is empty or overflows.
 pub fn page_range(address: u64, bytes: u64) -> Option<(u64, u64)> {

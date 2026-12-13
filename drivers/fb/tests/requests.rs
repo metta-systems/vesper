@@ -5,8 +5,8 @@ mod tests {
     use {
         fb_impl::{
             ATTRIBUTE_WORDS, Allocation, Attributes, CONFIGURE_WORDS, attributes_request,
-            configure_request, covered_by, physical_address, pixel_bytes, read_allocation,
-            read_attributes,
+            configure_request, covered_by, fits_window, physical_address, pixel_bytes,
+            read_allocation, read_attributes,
         },
         mailbox_impl::{check_request, tag},
     };
@@ -40,6 +40,24 @@ mod tests {
         assert_eq!(request[14..18], [tag::GET_DEPTH, 4, 0, 0]);
         assert_eq!(request[18], 0, "the end tag");
         assert_eq!(request.len(), ATTRIBUTE_WORDS);
+    }
+
+    /// A mode fits when its framebuffer, at the worst offset into its first
+    /// span, ends within the window.
+    #[test]
+    fn a_mode_fits_the_window_at_any_alignment() {
+        // 14,745,600 bytes plus up to a span less one byte: nine spans.
+        assert!(fits_window(2560, 1440, 32, 9));
+        assert!(!fits_window(2560, 1440, 32, 8));
+        // 9,216,000 bytes: six spans, the window's size before.
+        assert!(fits_window(1920, 1200, 32, 6));
+        assert!(!fits_window(1920, 1200, 32, 5));
+        // A 4K display does not fit nine spans; 16-bit pixels take half.
+        assert!(!fits_window(3840, 2160, 32, 9));
+        assert!(fits_window(2560, 1440, 16, 5));
+        // Exactly one span of pixels can still straddle two.
+        assert!(!fits_window(1024, 512, 32, 1));
+        assert!(fits_window(1024, 512, 32, 2));
     }
 
     #[test]

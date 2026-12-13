@@ -36,9 +36,9 @@ use {
     libcompositor_core::{
         blit::Format,
         layout::{Layout, MAX_OUTPUTS},
-        surface::{FRAME_BITS, FRAME_BYTES, frames},
+        surface::{FRAME_BITS, FRAME_BYTES, MAX_FRAMES, frames},
     },
-    libdevice_driver::{BACK_BUFFER_VA, DriverInit, SURFACE_SPANS, local_key},
+    libdevice_driver::{BACK_BUFFER_SPANS, BACK_BUFFER_VA, DriverInit, local_key},
     libframebuffer::{Framebuffer, SLOTS_USED},
     liblog_client::log_println,
     libobject::{
@@ -236,7 +236,7 @@ fn open_display(init: &DriverInit, index: usize, cursor: &mut Cursor) -> Option<
             pitch,
         }
     };
-    let back_buffer = map_back_buffer(init, width, height, cursor)?;
+    let back_buffer = map_back_buffer(init, index, width, height, cursor)?;
     log_println!(
         "compositor: display_v1 instance {index}: {width}x{height} {format:?}, {}, {width_mm}x{height_mm} mm",
         if scanout { "scanout" } else { "flush" }
@@ -262,10 +262,26 @@ fn open_display(init: &DriverInit, index: usize, cursor: &mut Cursor) -> Option<
 /// Make and map a back buffer of `width` by `height` pixels: memory the
 /// compositor draws in before it converts to an output, cacheable and its own.
 /// The back buffers sit one after another from `BACK_BUFFER_VA`, in at most
-/// `SURFACE_SPANS` Frames together.
-fn map_back_buffer(init: &DriverInit, width: u32, height: u32, cursor: &mut Cursor) -> Option<u64> {
-    let count = frames(width, height)?;
-    if (cursor.back_frames + count) as usize > SURFACE_SPANS {
+/// `BACK_BUFFER_SPANS` Frames together. Without room, output `index` is left
+/// out, with a log line.
+fn map_back_buffer(
+    init: &DriverInit,
+    index: usize,
+    width: u32,
+    height: u32,
+    cursor: &mut Cursor,
+) -> Option<u64> {
+    let Some(count) = frames(width, height) else {
+        log_println!(
+            "compositor: display_v1 instance {index} left out: a {width}x{height} back buffer is more than {MAX_FRAMES} Frames"
+        );
+        return None;
+    };
+    if (cursor.back_frames + count) as usize > BACK_BUFFER_SPANS {
+        log_println!(
+            "compositor: display_v1 instance {index} left out: its {width}x{height} back buffer needs {count} Frames, {} of {BACK_BUFFER_SPANS} are left",
+            BACK_BUFFER_SPANS.saturating_sub(cursor.back_frames as usize)
+        );
         return None;
     }
     let own = KeyTableKey::from_key(RawKey::from_wire(init.table));

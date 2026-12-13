@@ -406,14 +406,18 @@ pub const SURFACE_SLOT_BYTES: u64 = SURFACE_SPANS as u64 * (2 << 20);
 /// Surface windows a component has.
 pub const SURFACE_SLOTS: usize = 8;
 
-/// Where the compositor maps its back buffer, `SURFACE_SPANS` spans, below the
-/// surface windows' end.
+/// Where the compositor maps its back buffers, one per output, one after
+/// another in `BACK_BUFFER_SPANS` spans, from the surface windows' end.
 pub const BACK_BUFFER_VA: u64 = SURFACE_WINDOW_VA + SURFACE_SLOTS as u64 * SURFACE_SLOT_BYTES;
 
+/// 2 MiB spans, and so Frames, of the back buffers together: two outputs of
+/// 2560x1440 (eight each), the largest the framebuffer window holds.
+pub const BACK_BUFFER_SPANS: usize = 16;
+
 /// Spans of 2 MiB in the framebuffer window, and so the spare page tables a
-/// component receives: a 1920x1200 framebuffer (9,216,000 bytes) at any
-/// alignment touches six.
-pub const FB_WINDOW_SPANS: usize = 6;
+/// component receives: a 2560x1440 framebuffer (14,745,600 bytes) at any
+/// alignment touches nine. The fb driver leaves out modes that do not fit.
+pub const FB_WINDOW_SPANS: usize = 9;
 
 /// Most register ranges of one node.
 pub const MAX_REGIONS: usize = 4;

@@ -105,12 +105,12 @@ mod component {
             ATTRIBUTE_WORDS, CONFIGURE_WORDS, EDID_WORDS, FramePlan, PAGE_BYTES,
             attributes_request, configure_request, covered_by,
             edid::{Edid, Modes, Timing},
-            edid_request, page_range, physical_address, pixel_bytes, read_allocation,
+            edid_request, fits_window, page_range, physical_address, pixel_bytes, read_allocation,
             read_attributes, read_edid,
         },
         libdevice_driver::{
-            DriverInit, INIT_VA, MAX_VIDEO_BLOCKS, NO_BUS_ADDRESS, Turnstile, driver_compatible,
-            driver_init, skip_chunks,
+            DriverInit, FB_WINDOW_SPANS, INIT_VA, MAX_VIDEO_BLOCKS, NO_BUS_ADDRESS, Turnstile,
+            driver_compatible, driver_init, skip_chunks,
         },
         liblog_client::log_println,
         libmeddle_runtime::IoRec,
@@ -650,12 +650,30 @@ mod component {
             edid.timing_size_mm(),
             edid.screen_size_mm()
         );
-        let modes = edid.modes();
+        let modes = fitting(&edid.modes());
         if modes.as_slice().is_empty() {
-            log_println!("fb: the EDID names no mode");
+            log_println!("fb: the EDID names no mode that fits");
             return (Modes::fallback(FALLBACK_MODE), edid.image_size_mm());
         }
         (modes, edid.image_size_mm())
+    }
+
+    /// `modes` without those whose framebuffer would not fit the window its
+    /// importers map it in, each one left out logged.
+    fn fitting(modes: &Modes) -> Modes {
+        let mut kept = Modes::empty();
+        for &mode in modes.as_slice() {
+            if fits_window(mode.width, mode.height, DEPTH, FB_WINDOW_SPANS) {
+                kept.push(mode);
+            } else {
+                log_println!(
+                    "fb: mode {}x{} left out: its framebuffer does not fit the {FB_WINDOW_SPANS} spans of 2 MiB its importers map it in",
+                    mode.width,
+                    mode.height
+                );
+            }
+        }
+        kept
     }
 
     /// Configure the first of the display's modes the firmware takes, and
