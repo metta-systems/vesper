@@ -21,8 +21,15 @@ start_x=1
 gpu_mem=128
 dtoverlay=pwm-2chan,pin=40,func=4,pin2=41,func2=4
 
-# Set jtag debug pins to alt4, uses GPIO26 for TDI
-gpio=22-27=a4
+# Set jtag debug pins to alt4, uses GPIO26 for TDI. Off: the panel below uses
+# GPIO 23 (backlight), 24 (RESET) and 25 (D/C), which JTAG's ALT4 takes (RTCK,
+# TDO and TCK); enable it only with the panel unplugged and its lines removed.
+#gpio=22-27=a4
+# The MSP2202 ILI9341 SPI panel, wired and described as on the Pi 4 below.
+dtoverlay=mipi-dbi-spi,spi0-0,speed=32000000,write-only
+dtparam=compatible=ili9341\0panel-mipi-dbi-spi
+dtparam=width=240,height=320,width-mm=34,height-mm=45
+dtparam=reset-gpio=24,dc-gpio=25,backlight-gpio=23
 
 [pi4]
 start_x=1
