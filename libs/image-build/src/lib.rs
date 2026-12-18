@@ -282,7 +282,8 @@ fn built_hard_float(record: &str) -> bool {
 
 /// Whether a component's target `record` is among what an image `accepted`:
 /// the same architecture, and each of its features among the accepted ones.
-/// The CPU and the flags are only shown.
+/// The CPU and the flags are only shown. No record a component reads depends
+/// on the system's core count, so the core limit is not part of it (SMP-40).
 ///
 /// # Errors
 ///

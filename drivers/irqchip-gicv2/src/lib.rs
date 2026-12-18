@@ -41,10 +41,16 @@ use {
         },
     },
     libirqchip::{
-        INVALID_LINE, IrqChipConfig, MAX_CPUS, MmioRegion, SPURIOUS, TRIGGER_EDGE, TRIGGER_FIXED,
+        INVALID_LINE, IrqChipConfig, MmioRegion, SPURIOUS, TRIGGER_EDGE, TRIGGER_FIXED,
         TRIGGER_LEVEL,
     },
 };
+
+/// CPU interfaces a `GICv2` routes to at most: the CPU targets field of
+/// `GICD_ITARGETSR<n>` and the target list of `GICD_SGIR` have eight bits
+/// (`GICv2` architecture specification, 4.3.12 and 4.3.15). Logical CPUs are
+/// numbered below it.
+pub const MAX_CPU_INTERFACES: usize = 8;
 
 /// Number of INTIDs a `GICv2` can deliver; 1020-1023 are special.
 pub const LINE_COUNT: u32 = 1020;
@@ -83,7 +89,7 @@ pub enum ConfigError {
     BadRegion,
     /// The line is not a configurable interrupt
     BadLine,
-    /// A logical CPU at least [`MAX_CPUS`]
+    /// A logical CPU at least [`MAX_CPU_INTERFACES`]
     BadCpu,
     /// The calling core reads no CPU interface of its own (a uniprocessor GIC)
     NoCpuInterface,
@@ -98,7 +104,7 @@ pub struct Gic400 {
     distributor: *mut Gicd,
     /// The CPU interface bit of each logical CPU that ran
     /// [`Gic400::init_cpu`], zero for one that has not
-    interfaces: [u8; MAX_CPUS],
+    interfaces: [u8; MAX_CPU_INTERFACES],
 }
 
 /// The CPU interface of the core running this, as the bit `GICD_ITARGETSR0`-`7`
@@ -200,7 +206,7 @@ impl Gic400 {
         Ok(Self {
             gic,
             distributor,
-            interfaces: [0; MAX_CPUS],
+            interfaces: [0; MAX_CPU_INTERFACES],
         })
     }
 
@@ -237,7 +243,7 @@ impl Gic400 {
     ///
     /// # Errors
     ///
-    /// If `cpu` is at least [`MAX_CPUS`], or the GIC reports no CPU interface
+    /// If `cpu` is at least [`MAX_CPU_INTERFACES`], or the GIC reports no CPU interface
     /// for this core.
     pub fn init_cpu(&mut self, cpu: u32) -> Result<(), ConfigError> {
         // SAFETY: `new` checked the distributor mapping, which is `'static`.
@@ -267,7 +273,7 @@ impl Gic400 {
     /// If the mask names a CPU that has not run [`Self::init_cpu`]; then no
     /// core is signalled.
     pub fn send_ipi(&mut self, cpu_mask: u32) -> Result<(), ConfigError> {
-        if cpu_mask >> MAX_CPUS != 0 {
+        if cpu_mask >> MAX_CPU_INTERFACES != 0 {
             return Err(ConfigError::UnknownCpu);
         }
         let mut target_list = 0_u16;

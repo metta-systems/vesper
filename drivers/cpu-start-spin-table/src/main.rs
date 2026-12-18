@@ -18,7 +18,7 @@ use {
 
 /// The table `init` accepted. Kickstart calls the component on the boot core alone, so
 /// accesses never overlap.
-struct TableCell(UnsafeCell<Option<SpinTable>>);
+struct TableCell(UnsafeCell<Option<SpinTable<'static>>>);
 
 // SAFETY: see `TableCell`: one core calls the component.
 unsafe impl Sync for TableCell {}
@@ -47,8 +47,9 @@ impl ReleaseWord for Machine {
 }
 
 unsafe extern "C" fn init(config: *const CpuStartConfig) -> i32 {
-    // SAFETY: Kickstart passes a valid configuration.
-    match SpinTable::new(unsafe { &*config }) {
+    // SAFETY: Kickstart passes a valid configuration and keeps it in place until its last
+    // `start`, after which the component is never called again.
+    match SpinTable::new(unsafe { CpuStartConfig::view(config) }) {
         Ok(table) => {
             // SAFETY: see `TableCell`.
             unsafe {

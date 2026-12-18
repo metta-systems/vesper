@@ -44,11 +44,6 @@ pub const TRIGGER_EDGE: u32 = 1;
 /// [`IrqChipOps::xlate`] trigger: level triggered.
 pub const TRIGGER_LEVEL: u32 = 2;
 
-/// The CPUs a component tracks are the system's logical cores (SMP-31): an
-/// [`IrqChipOps::send_ipi`] mask names CPUs below [`MAX_CPUS`], within
-/// [`MAX_CPUS_MASK`].
-pub use libcpu::smp::{MAX_CPUS, MAX_CPUS_MASK};
-
 /// Maximum controllers (device tree nodes) one component drives.
 pub const MAX_CONTROLLERS: usize = 4;
 
@@ -177,8 +172,11 @@ pub struct IrqChipOps {
     /// record its hardware identity for [`send_ipi`](Self::send_ipi), enable
     /// its CPU interface where it has one, and unmask
     /// [`ipi_line`](Self::ipi_line) on it. Called on every core once,
-    /// after [`init`](Self::init). Returns 0 on success, nonzero if `cpu` is
-    /// at least [`MAX_CPUS`] or the core cannot be told apart.
+    /// after [`init`](Self::init). The CPUs are the system's logical cores;
+    /// a component sizes its own table of them by what its controller can
+    /// route, whatever the system's core limit. Returns 0 on success, nonzero
+    /// if `cpu` is beyond what the controller routes or the core cannot be
+    /// told apart.
     pub init_cpu: unsafe extern "C" fn(cpu: u32) -> i32,
     /// Raise [`ipi_line`](Self::ipi_line) on every CPU of `cpu_mask` (bit
     /// `n` is logical CPU `n`). Returns 0 on success, nonzero if the mask

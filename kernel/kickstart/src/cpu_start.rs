@@ -13,7 +13,10 @@
 
 use {
     crate::memory::{Alloc, BootAllocator},
-    libcpu_start::{ABI_VERSION, Conduit, CpuEntry, CpuStartConfig, CpuStartOps, StartStatus},
+    libcpu::smp::MAX_CPUS,
+    libcpu_start::{
+        ABI_VERSION, Conduit, CpuEntry, CpuStartConfig, CpuStartOps, CpuStartRecord, StartStatus,
+    },
     libdevicetree::{
         DeviceTree,
         cpus::{PsciConduit, common_enable_method, cpus, psci},
@@ -25,8 +28,11 @@ use {
 /// What the device tree asks for, decided while its index is live.
 pub struct CpuStartPlan {
     image: Component<'static>,
-    config: CpuStartConfig,
+    record: Record,
 }
+
+/// The configuration, with room for every core Kickstart can run.
+type Record = CpuStartRecord<MAX_CPUS>;
 
 /// Pick the start-method component for the device tree's `/cpus`.
 ///
@@ -50,45 +56,45 @@ pub fn plan(
         })
         .ok_or("no bundled component implements the enable-method")?;
 
-    let mut config = CpuStartConfig::default();
+    let mut record = Record::default();
     for cpu in cpus(tree) {
-        let entry = config
+        let entry = record
             .cpus
             .get_mut(cpu.index)
-            .ok_or("more CPUs than the start-method ABI describes")?;
+            .ok_or("more CPUs than the core limit")?;
         *entry = CpuEntry {
             affinity: cpu.affinity,
             release_address: cpu.release_address.unwrap_or(0),
         };
-        config.cpu_count += 1;
+        record.config.cpu_count += 1;
     }
     if let Some(found) = psci(tree) {
-        config.conduit = match found.conduit {
+        record.config.conduit = match found.conduit {
             PsciConduit::Smc => Conduit::Smc,
             PsciConduit::Hvc => Conduit::Hvc,
         };
-        config.psci_cpu_on = found.cpu_on;
+        record.config.psci_cpu_on = found.cpu_on;
     }
 
     semi::println!(
         "🥾 Start method: {method} ({}), {} CPUs",
         image.name(),
-        config.cpu_count
+        record.config.cpu_count
     );
-    Ok(CpuStartPlan { image, config })
+    Ok(CpuStartPlan { image, record })
 }
 
 /// The loaded component: its table and the configuration it accepted.
 pub struct LoadedCpuStart {
     ops: *const CpuStartOps,
-    config: CpuStartConfig,
+    record: Record,
 }
 
 impl LoadedCpuStart {
     /// Release core `cpu` (its logical index) to start at the physical address `entry`,
     /// with `context` the physical address of its boot parameters.
     pub fn start(&self, cpu: u32, entry: u64, context: u64) -> StartStatus {
-        let Some(found) = self.config.cpu(cpu) else {
+        let Some(found) = self.record.view().cpu(cpu).copied() else {
             return StartStatus::NoSuchCpu;
         };
         // SAFETY: `ops` is the relocated table `load` checked; Kickstart calls it on the
@@ -137,8 +143,24 @@ pub fn load(
     if table.abi_version != ABI_VERSION {
         return Err("the start-method component has another ABI version");
     }
-    // SAFETY: the table is relocated and the configuration outlives the call.
-    let status = StartStatus::from_raw(unsafe { (table.init)(&raw const plan.config) });
+    // The component reads the configuration in place until the last `start`: a copy in
+    // pages of Kickstart's own, which stay put until Kickstart's memory is reclaimed.
+    let record_pages = size_of::<Record>().div_ceil(PAGE_BYTES);
+    let record_phys = allocator
+        .alloc_pages(
+            record_pages,
+            ("⚡ Start-method configuration", Alloc::Droppable),
+        )
+        .ok_or("cannot allocate the start-method configuration")?;
+    let record = record_phys.as_mut_ptr::<Record>();
+    // SAFETY: the freshly allocated pages are identity-accessible with the MMU off,
+    // exclusively ours and large enough for the record.
+    unsafe {
+        record.write(plan.record);
+    }
+    // SAFETY: the table is relocated, and the configuration is a header followed by its
+    // entries, which stay in place and unchanged until the last `start`.
+    let status = StartStatus::from_raw(unsafe { (table.init)(record.cast::<CpuStartConfig>()) });
     if status != StartStatus::Success {
         semi::println!("🥾 {} refused its configuration: {status:?}", image.name());
         return Err("the start-method component refused its configuration");
@@ -152,6 +174,6 @@ pub fn load(
     );
     Ok(LoadedCpuStart {
         ops,
-        config: plan.config,
+        record: plan.record,
     })
 }

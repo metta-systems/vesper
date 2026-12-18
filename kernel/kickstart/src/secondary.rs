@@ -30,6 +30,7 @@ use {
         smp::{CoreAffinity, LOW_AFFINITY_MASK, MAX_CPUS},
     },
     libcpu_start::StartStatus,
+    libobject::cache::CACHE_PADDING,
 };
 
 /// One secondary core's boot parameters. `el2_stack_top` is physical, for its EL2 code
@@ -87,16 +88,37 @@ pub static SECONDARY_BOOT: SecondaryBootTable =
 /// Bit `index` is set by core `index` once it is at EL1 with its MMU and caches on.
 /// Zeroed with Kickstart's BSS by the boot core.
 ///
-/// Alone in its cache line (64 bytes, the writeback granule of the Cortex-A53, A72 and
-/// A76): a secondary holds the line dirty in its cache, and its writeback would overwrite
-/// whatever the boot core stored in the same line with its caches off after the release
-/// ([`RELEASED`], `RUN_ENTRY`).
-#[repr(C, align(64))]
+/// Alone in its cache writeback granule: a secondary holds the line dirty in its cache,
+/// and its writeback would overwrite whatever the boot core stored in the same granule
+/// with its caches off after the release ([`RELEASED`], `RUN_ENTRY`). It is padded to
+/// [`CACHE_PADDING`] bytes, twice the 64-byte granule of the Cortex-A53, A72 and A76, and
+/// every core checks its own granule (`CTR_EL0.CWG`) against that before it is released
+/// or writes here ([`check_writeback_granule`]).
+#[repr(C, align(128))]
 struct OnlineCores {
     /// Bit `index` set by core `index`.
     mask: AtomicU64,
     /// The affinity core `index` read from its own `MPIDR_EL1`, stored before its bit.
     affinity: [AtomicU64; MAX_CPUS],
+}
+
+const _: () = assert!(align_of::<OnlineCores>() == CACHE_PADDING);
+
+/// Whether a writeback of the running core's caches stays within [`CACHE_PADDING`] bytes,
+/// the granule [`OnlineCores`] is padded to.
+fn writeback_granule_fits() -> bool {
+    libcpu::cache::writeback_granule_bytes() <= CACHE_PADDING as u64
+}
+
+/// Stop the boot, loudly, if a writeback of the boot core's caches can reach past
+/// [`OnlineCores`]: the handshake with the secondary cores would lose stores.
+fn check_writeback_granule() {
+    assert!(
+        writeback_granule_fits(),
+        "🥾 the cache writeback granule is {} bytes, above the {CACHE_PADDING} bytes the \
+         secondary-core handshake is padded to",
+        libcpu::cache::writeback_granule_bytes()
+    );
 }
 
 static ONLINE: OnlineCores = OnlineCores {
@@ -167,6 +189,7 @@ pub fn release(
     shared: SharedBoot,
     trap_stack_top: impl Fn(usize) -> u64,
 ) {
+    check_writeback_granule();
     publish(cores, shared, trap_stack_top);
     let mut released = 0_u64;
     for index in 0..cores.affinities().len() {
@@ -355,10 +378,12 @@ extern "C" fn secondary_el2(boot: &SecondaryBoot) -> ! {
 /// A secondary core's first code at EL1 (`EL1h`, on its trap stack, interrupts masked):
 /// check its record, report online, then wait in the nucleus, out of Kickstart's
 /// memory. It prints nothing: the console is the boot core's. A core whose record names
-/// another core stays here.
+/// another core stays here, and so does a core whose cache writeback granule is above
+/// [`CACHE_PADDING`]: it never reports online, which the boot core reports
+/// ([`wait_online`]).
 extern "C" fn secondary_el1() -> ! {
     let record = nucleus::core_record::current();
-    if record.affinity != CoreAffinity::current().bits() {
+    if record.affinity != CoreAffinity::current().bits() || !writeback_granule_fits() {
         endless_sleep()
     }
     let index = record.index as usize;

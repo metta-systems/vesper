@@ -4,7 +4,7 @@
 mod tests {
     use {
         cpu_start_spin_table::{ReleaseWord, SpinTable},
-        libcpu_start::{CpuEntry, CpuStartConfig, StartStatus},
+        libcpu_start::{CpuEntry, CpuStartRecord, StartStatus},
     };
 
     /// Records every release instead of touching memory.
@@ -20,25 +20,24 @@ mod tests {
     }
 
     /// The Raspberry Pi 3 and 4: Aff0 0..3, release words 0xd8, 0xe0, 0xe8, 0xf0.
-    fn raspberry_pi() -> CpuStartConfig {
-        let mut config = CpuStartConfig {
-            cpu_count: 4,
-            ..CpuStartConfig::default()
-        };
+    fn raspberry_pi() -> CpuStartRecord<4> {
+        let mut record = CpuStartRecord::<4>::default();
+        record.config.cpu_count = 4;
         for (index, word) in [0xd8, 0xe0, 0xe8, 0xf0].into_iter().enumerate() {
-            config.cpus[index] = CpuEntry {
+            record.cpus[index] = CpuEntry {
                 affinity: index as u64,
                 release_address: word,
             };
         }
-        config
+        record
     }
 
     const ENTRY: u64 = 0x8_0000;
 
     #[test]
     fn releases_each_core_through_its_own_word() {
-        let table = SpinTable::new(&raspberry_pi()).expect("valid table");
+        let record = raspberry_pi();
+        let table = SpinTable::new(record.view()).expect("valid table");
         let mut machine = Recorder::default();
         for cpu in 1..4 {
             assert_eq!(
@@ -54,7 +53,8 @@ mod tests {
 
     #[test]
     fn refuses_a_core_it_does_not_know_and_writes_nothing() {
-        let table = SpinTable::new(&raspberry_pi()).expect("valid table");
+        let record = raspberry_pi();
+        let table = SpinTable::new(record.view()).expect("valid table");
         let mut machine = Recorder::default();
         // Past the table, and an affinity that does not match the index.
         assert_eq!(
@@ -70,7 +70,8 @@ mod tests {
 
     #[test]
     fn refuses_an_entry_that_is_no_instruction_address() {
-        let table = SpinTable::new(&raspberry_pi()).expect("valid table");
+        let record = raspberry_pi();
+        let table = SpinTable::new(record.view()).expect("valid table");
         let mut machine = Recorder::default();
         for entry in [0, ENTRY + 2] {
             assert_eq!(
@@ -84,11 +85,14 @@ mod tests {
     #[test]
     fn needs_cpus_with_release_words() {
         assert_eq!(
-            SpinTable::new(&CpuStartConfig::default()),
+            SpinTable::new(CpuStartRecord::<4>::default().view()),
             Err(StartStatus::InvalidConfig)
         );
         let mut missing = raspberry_pi();
         missing.cpus[3].release_address = 0;
-        assert_eq!(SpinTable::new(&missing), Err(StartStatus::InvalidConfig));
+        assert_eq!(
+            SpinTable::new(missing.view()),
+            Err(StartStatus::InvalidConfig)
+        );
     }
 }

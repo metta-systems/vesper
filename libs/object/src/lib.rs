@@ -3,6 +3,7 @@
 
 pub mod address_space;
 pub mod asid_pool;
+pub mod cache;
 #[cfg(debug_kernel)]
 pub mod debug_console;
 pub mod event_count;

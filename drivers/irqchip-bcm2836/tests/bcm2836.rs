@@ -15,7 +15,7 @@ mod tests {
             LINE_CNTV, LINE_COUNT, LINE_MAILBOX0, LINE_PMU, LocalRegisterBlock, Mailbox,
             MailboxControl, PmuRouting, TimerControl, armctrl_line,
         },
-        libirqchip::{Controller, INVALID_LINE, IrqChipConfig, MAX_CPUS, MmioRegion, SPURIOUS},
+        libirqchip::{Controller, INVALID_LINE, IrqChipConfig, MmioRegion, SPURIOUS},
     };
 
     /// Mailboxes per core.
@@ -342,7 +342,7 @@ mod tests {
         }
         assert_eq!(chip.init_cpu(0, CORES), Err(ConfigError::BadCore));
         assert_eq!(
-            chip.init_cpu(u32::try_from(MAX_CPUS).unwrap(), 0),
+            chip.init_cpu(u32::try_from(CORES).unwrap(), 0),
             Err(ConfigError::BadCpu)
         );
     }
@@ -382,7 +382,7 @@ mod tests {
         let (mut chip, local, _armctrl) = chip();
         chip.init_cpu(0, 0).expect("core 0 exists");
         assert_eq!(chip.send_ipi(0b11), Err(ConfigError::UnknownCpu));
-        assert_eq!(chip.send_ipi(1 << MAX_CPUS), Err(ConfigError::UnknownCpu));
+        assert_eq!(chip.send_ipi(1 << CORES), Err(ConfigError::UnknownCpu));
         for mailbox in 0..CORES * MAILBOXES {
             assert_eq!(
                 local.read_mailbox_write_set(mailbox).unwrap(),

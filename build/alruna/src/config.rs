@@ -14,10 +14,16 @@ struct Board {
     rustflags: String,
 }
 
+/// The largest core limit: a core set is a `u64`, a bit per core (SMP-32).
+const LARGEST_CORE_LIMIT: u64 = 64;
+
 /// A board support package: its boards, oldest first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bsp {
     boards: Vec<Board>,
+    /// The most cores any board has, which every build sizes its per-core
+    /// tables by (SMP-40)
+    max_cpus: u64,
 }
 
 impl Bsp {
@@ -28,10 +34,13 @@ impl Bsp {
     /// A KDL syntax error, an unknown or repeated node, or a missing value.
     pub fn parse(text: &str) -> Result<Self> {
         let document = document(text)?;
+        check(document.nodes(), &["max-cpus", "board"], &["board"])?;
         let mut boards: Vec<Board> = Vec::new();
+        let mut max_cpus = None;
         for node in document.nodes() {
-            if node.name().value() != "board" {
-                bail!("unknown node `{}` (board)", node.name().value());
+            if node.name().value() == "max-cpus" {
+                max_cpus = Some(core_limit(node)?);
+                continue;
             }
             let name = argument(node)?;
             if boards.iter().any(|board| board.name == name) {
@@ -43,7 +52,15 @@ impl Bsp {
                 .with_context(|| format!("board `{name}` needs rustflags"))?;
             boards.push(Board { name, rustflags });
         }
-        Ok(Self { boards })
+        Ok(Self {
+            boards,
+            max_cpus: max_cpus.context("the BSP needs `max-cpus`")?,
+        })
+    }
+
+    /// The most cores any board has (SMP-40).
+    pub const fn max_cpus(&self) -> u64 {
+        self.max_cpus
     }
 
     /// The rustflags of the baseline of `board_set`, boards joined by `+`:
@@ -248,6 +265,22 @@ fn argument(node: &KdlNode) -> Result<String> {
         .with_context(|| format!("`{}` needs a string", node.name().value()))
 }
 
+/// The value of a `max-cpus` node: one integer, 1 to [`LARGEST_CORE_LIMIT`].
+fn core_limit(node: &KdlNode) -> Result<u64> {
+    let [entry] = node.entries() else {
+        bail!("`max-cpus` takes one value");
+    };
+    if entry.name().is_some() {
+        bail!("`max-cpus` takes a value, not a property");
+    }
+    entry
+        .value()
+        .as_integer()
+        .and_then(|value| u64::try_from(value).ok())
+        .filter(|value| (1..=LARGEST_CORE_LIMIT).contains(value))
+        .with_context(|| format!("`max-cpus` is a number of cores, 1 to {LARGEST_CORE_LIMIT}"))
+}
+
 /// Refuse among `nodes` any but the `known` ones, and any twice but the
 /// `repeatable` ones.
 fn check(nodes: &[KdlNode], known: &[&str], repeatable: &[&str]) -> Result<()> {
@@ -279,7 +312,8 @@ fn setting(nodes: &[KdlNode], key: &str) -> Result<Option<String>> {
 mod tests {
     use super::{Bsp, Profiles};
 
-    const BSP: &str = r#"board old { rustflags "-C one" }; board new { rustflags "-C two" }"#;
+    const BSP: &str =
+        r#"max-cpus 2; board old { rustflags "-C one" }; board new { rustflags "-C two" }"#;
     const COMMON: &str =
         r#"rustflags "-D x"; target "a.json"; build-std "core"; build-std-features "mem""#;
 
@@ -312,6 +346,32 @@ mod tests {
             [rpi3, "-C target-cpu=cortex-a76"]
         );
         bsp.baselines("rpi3+pi9").unwrap_err();
+        assert_eq!(bsp.max_cpus, 4);
+    }
+
+    #[test]
+    fn the_core_limit_is_one_number_of_cores() {
+        assert_eq!(Bsp::parse(BSP).unwrap().max_cpus, 2);
+        let boards = "board a { rustflags x }";
+        assert_eq!(
+            Bsp::parse(&format!("max-cpus 64; {boards}"))
+                .unwrap()
+                .max_cpus,
+            64
+        );
+        for wrong in [
+            "",
+            "max-cpus 0;",
+            "max-cpus 65;",
+            "max-cpus -1;",
+            "max-cpus \"4\";",
+            "max-cpus 4.0;",
+            "max-cpus 4 4;",
+            "max-cpus count=4;",
+            "max-cpus 4; max-cpus 4;",
+        ] {
+            assert!(Bsp::parse(&format!("{wrong} {boards}")).is_err(), "{wrong}");
+        }
     }
 
     #[test]
@@ -367,7 +427,10 @@ mod tests {
             "board a { rustflags x }; board a { rustflags x }",
             "chip a { rustflags x }",
         ] {
-            assert!(Bsp::parse(text).is_err(), "{text}");
+            assert!(
+                Bsp::parse(&format!("max-cpus 1; {text}")).is_err(),
+                "{text}"
+            );
         }
         Profiles::parse(COMMON).unwrap();
         for text in [

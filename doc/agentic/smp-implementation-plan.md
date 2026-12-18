@@ -33,3 +33,11 @@ Future work.
   (`route(line, cpu)` in `IrqChipOps`).
 - [ ] N-SMP-4: asynchronous retirement of what runs on other cores, with quiescence
   detection.
+- [ ] N-SMP-5: **mandatory before Vesper supports anything beyond the Raspberry Pi** (another
+  BSP, x86 and the like, where core counts range widely): replace the BSP's compile-time core
+  limit of the nucleus and Kickstart (SMP-40) with the core count Kickstart reads from the
+  device tree or firmware tables, and size their per-core tables at boot. The nucleus's
+  per-core run state moves into memory Kickstart hands it, since the kernel allocates nothing;
+  Kickstart's own per-core tables, the secondary boot table its assembly indexes included, come
+  from boot memory. `max-cpus` and `VESPER_MAX_CPUS` then go. The records components read are
+  already sized at run time (SMP-40).

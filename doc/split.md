@@ -161,7 +161,7 @@ A component has the same format in both places: the same ELF, carrying its own d
 | Where | What it holds |
 |---|---|
 | `vesper-build` | `alruna`, profiles, target specs, toolchain and `build-std` settings, the metadata format, the Meddle compiler |
-| multiple BSPs | the boards, their chips, and each chip's baseline flags |
+| multiple BSPs | the boards, their chips, each chip's baseline flags, and the core limit |
 | a component | its kind, whether it needs hard float, its features |
 | `vesper-rig` | `user.ld` and the Meddle runtime, which change together with the runtime and the ABI |
 | `vesper` | image lists, `vesper.lock` |
@@ -180,7 +180,9 @@ A component has the same format in both places: the same ELF, carrying its own d
 - **Not implemented yet:** the loader checks again at run time, against the features of the chip it runs on, and refuses a component that needs more.
 - **Kickstart, the nucleus and the boot set** are built for whatever the person building chooses, also in a system meant for several targets.
 - **Where the feature list comes from:** `rustc --print cfg`, run with the build's target spec and flags. Only the features rustc reports are compared, not features that code turns on for itself.
-- **In this tree,** the baselines are in `build/bsp/raspberry-pi.kdl` and the profiles in `build/profiles.kdl`. `alruna` passes the build two environment variables:
+- **The core limit** is the BSP's `max-cpus`, the most cores any of its boards has. Only the nucleus and Kickstart size tables by it. Every record a component reads is sized at run time, so the same component build runs on any core count, and the target record does not carry the limit ([SMP-40](agentic/smp-design.md#smp-40-the-bsp-sets-the-core-limit)).
+- **In this tree,** the baselines and the core limit are in `build/bsp/raspberry-pi.kdl` and the profiles in `build/profiles.kdl`. `alruna` passes the build three environment variables:
+  - `VESPER_MAX_CPUS`, the core limit, to every build, host builds included; `libcpu::smp` fails to compile without it;
   - `VESPER_TARGET`, the target record, which `libimage::target_record!` writes into the `.vesper_target` section of every userspace and privileged component, the nucleus and Kickstart (assembly checks the nucleus as it checks components);
   - `VESPER_ACCEPTED_TARGET`, what the image accepts, which image-build checks each component against.
 

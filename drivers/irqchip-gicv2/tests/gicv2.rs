@@ -10,9 +10,9 @@ mod tests {
     use {
         arm_gic::gicv2::registers::{Gicc, Gicd},
         derive_mmio::Mmio,
-        irqchip_gicv2::{ConfigError, Gic400, IPI_LINE, IPI_SGI, LINE_COUNT},
+        irqchip_gicv2::{ConfigError, Gic400, IPI_LINE, IPI_SGI, LINE_COUNT, MAX_CPU_INTERFACES},
         libirqchip::{
-            Controller, INVALID_LINE, IrqChipConfig, MAX_CPUS, MmioRegion, SPURIOUS, TRIGGER_EDGE,
+            Controller, INVALID_LINE, IrqChipConfig, MmioRegion, SPURIOUS, TRIGGER_EDGE,
             TRIGGER_FIXED, TRIGGER_LEVEL,
         },
     };
@@ -267,14 +267,19 @@ mod tests {
     }
 
     #[test]
-    fn init_cpu_without_an_interface_or_beyond_max_cpus_is_refused() {
+    fn init_cpu_without_an_interface_or_beyond_the_gic_is_refused() {
         let (mut gic, mut distributor, _cpu_interface) = gic();
         assert_eq!(gic.init_cpu(0), Err(ConfigError::NoCpuInterface));
         be_cpu_interface(&mut distributor, 1);
         assert_eq!(
-            gic.init_cpu(u32::try_from(MAX_CPUS).unwrap()),
+            gic.init_cpu(u32::try_from(MAX_CPU_INTERFACES).unwrap()),
             Err(ConfigError::BadCpu)
         );
+        // The last CPU the GIC routes is taken, whatever the system's core limit.
+        let last = u32::try_from(MAX_CPU_INTERFACES - 1).unwrap();
+        gic.init_cpu(last).expect("a CPU the GIC routes");
+        gic.send_ipi(1 << last).expect("a known CPU");
+        assert_eq!(distributor.read_sgir(), sgir(1, IPI_SGI));
     }
 
     #[test]
@@ -295,7 +300,10 @@ mod tests {
         be_cpu_interface(&mut distributor, 1);
         gic.init_cpu(0).expect("a CPU interface");
         assert_eq!(gic.send_ipi(0b11), Err(ConfigError::UnknownCpu));
-        assert_eq!(gic.send_ipi(1 << MAX_CPUS), Err(ConfigError::UnknownCpu));
+        assert_eq!(
+            gic.send_ipi(1 << MAX_CPU_INTERFACES),
+            Err(ConfigError::UnknownCpu)
+        );
         assert_eq!(distributor.read_sgir(), 0);
         assert_eq!(gic.send_ipi(0), Ok(()));
         assert_eq!(distributor.read_sgir(), 0, "an empty mask writes nothing");

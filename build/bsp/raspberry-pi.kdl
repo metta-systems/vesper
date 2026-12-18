@@ -3,6 +3,10 @@
 // (doc/split.md, Build configuration): rustc's cortex-a53 and cortex-a72 imply `aes` and `sha2`,
 // which the BCM2837 and the BCM2711 lack.
 
+// The most cores any board has: the nucleus's and Kickstart's per-core tables are this long
+// (SMP-40).
+max-cpus 4
+
 board rpi3 {
     rustflags "-C target-cpu=cortex-a53 -C target-feature=-aes,-sha2"
 }

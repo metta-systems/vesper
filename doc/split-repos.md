@@ -376,6 +376,6 @@ Kernel tests (they stay with the nucleus, [7a](split.md#steps-7-and-8-the-split)
    compositor, midi-synth, Wood) and `heap`, `log-client` use only the component start record, which
    belongs in `vesper-rig`; drivers also use `driver_compatible!`, device memory and `NodeBadge`,
    which belong in `vesper-driver-rig`. The split is a code change of its own, and the two crates
-   need names. The start record has one array per core (`cores: [CoreDispatch; MAX_CPUS]`, and
-   `MAX_CPUS_MASK` for core masks), so the start half needs `MAX_CPUS` without depending on
-   `libs/cpu`: in the start crate itself, or in `libs/object`.
+   need names. The start record does not depend on the core count: the root dispatcher's
+   per-core record is mapped into the dispatcher alone, sized at run time
+   ([SMP-40](agentic/smp-design.md#smp-40-the-bsp-sets-the-core-limit)).

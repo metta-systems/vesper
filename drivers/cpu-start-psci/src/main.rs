@@ -20,7 +20,7 @@ use {
 
 /// The configuration `init` accepted. Kickstart calls the component on the boot core
 /// alone, so accesses never overlap.
-struct PsciCell(UnsafeCell<Option<Psci>>);
+struct PsciCell(UnsafeCell<Option<Psci<'static>>>);
 
 // SAFETY: see `PsciCell`: one core calls the component.
 unsafe impl Sync for PsciCell {}
@@ -83,8 +83,9 @@ unsafe fn firmware_call(conduit: Conduit, function: u32, x1: u64, x2: u64, x3: u
 }
 
 unsafe extern "C" fn init(config: *const CpuStartConfig) -> i32 {
-    // SAFETY: Kickstart passes a valid configuration.
-    match Psci::new(unsafe { &*config }) {
+    // SAFETY: Kickstart passes a valid configuration and keeps it in place until its last
+    // `start`, after which the component is never called again.
+    match Psci::new(unsafe { CpuStartConfig::view(config) }) {
         Ok(psci) => {
             // SAFETY: see `PsciCell`.
             unsafe {

@@ -80,15 +80,16 @@ use {
     libaddress::PhysAddr,
     libcpu::smp::MAX_CPUS,
     libdevice_driver::{
-        CoreDispatch, CoreSet, DATA_WINDOW_VA, DEVICE_TREE_VA, DEVICE_WINDOW_VA, DeviceBlock,
-        DevicePage, DispatchInit, DriverInit, ExportedArea, FAULT_HANDLER_EXPORT, FB_WINDOW_SPANS,
-        INIT_PAGES, INIT_VA, Interrupt, LAYOUT_BADGE, MAX_AREAS, MAX_DEVICE_PAGES,
-        MAX_DEVICE_TREE_BYTES, MAX_DISPATCHED_THREADS, MAX_FURTHER_THREADS, MAX_IMPORTS,
-        MAX_INTERRUPTS, MAX_PCI_CHILDREN, MAX_REGIONS, MAX_RESETS, MAX_RESOURCES, MAX_VIDEO_BLOCKS,
-        MAX_WINDOW_BLOCKS, MSI_CONTROLLER, MSI_OWN, MapWindow, NO_BUS_ADDRESS, NODE_PATH_BYTES,
-        NONE_INDEX, NodeBadge, PAGE_FRAME, PAGE_UNTYPED, PCI_SPACE_IO, PCI_SPACE_MEMORY32,
-        PCI_SPACE_MEMORY64, PciChild, PciHost, PciWindow, Priority, RESET_NAME_BYTES, Region,
-        Reset, ResourceRecord, STACK_REGION, StackSpan,
+        CoreDispatch, CoreSet, DATA_WINDOW_VA, DEVICE_TREE_VA, DEVICE_WINDOW_VA,
+        DISPATCH_CORE_BYTES, DISPATCH_VA, DeviceBlock, DevicePage, DispatchInit, DriverInit,
+        ExportedArea, FAULT_HANDLER_EXPORT, FB_WINDOW_SPANS, INIT_PAGES, INIT_VA, Interrupt,
+        LAYOUT_BADGE, MAX_AREAS, MAX_DEVICE_PAGES, MAX_DEVICE_TREE_BYTES, MAX_DISPATCHED_THREADS,
+        MAX_FURTHER_THREADS, MAX_IMPORTS, MAX_INTERRUPTS, MAX_PCI_CHILDREN, MAX_REGIONS,
+        MAX_RESETS, MAX_RESOURCES, MAX_VIDEO_BLOCKS, MAX_WINDOW_BLOCKS, MSI_CONTROLLER, MSI_OWN,
+        MapWindow, NO_BUS_ADDRESS, NODE_PATH_BYTES, NONE_INDEX, NodeBadge, PAGE_FRAME,
+        PAGE_UNTYPED, PCI_SPACE_IO, PCI_SPACE_MEMORY32, PCI_SPACE_MEMORY64, PciChild, PciHost,
+        PciWindow, Priority, RESET_NAME_BYTES, Region, Reset, ResourceRecord, STACK_REGION,
+        StackSpan,
     },
     libdevicetree::{
         DevTreeIndex, Node, Tree, dma_address, find_compatible, fixed_clock_rate, has_path,
@@ -1081,6 +1082,21 @@ const CORE_RECORD_FRAMES: u32 = (MAX_MANAGED_THREADS as u32 + 1).div_ceil(RECORD
 /// Bytes of the dispatcher's address range each core's record table has.
 const CORE_RECORD_SPAN: u64 = CORE_RECORD_FRAMES as u64 * PAGE;
 const _: () = assert!(MAX_CPUS as u64 * CORE_RECORD_SPAN <= 1 << 21);
+const _: () = assert!(RECORD_VA + (1 << 21) <= DISPATCH_VA);
+
+/// The start of the root dispatcher's dispatch area as Kickstart writes it:
+/// the record and a core table as long as the core limit, of which the
+/// dispatcher reads the record's `core_count` entries.
+#[repr(C)]
+struct DispatchTable {
+    init: DispatchInit,
+    cores: [CoreDispatch; MAX_CPUS],
+}
+const _: () = assert!(core::mem::offset_of!(DispatchTable, cores) == size_of::<DispatchInit>());
+
+/// Pages of the dispatch area before each core's own state.
+#[expect(clippy::cast_possible_truncation, reason = "a page or two")]
+const DISPATCH_TABLE_PAGES: u32 = size_of::<DispatchTable>().div_ceil(PAGE as usize) as u32;
 
 /// Most Threads the root dispatcher manages: the driver instances' Threads
 /// (their first and up to `MAX_FURTHER_THREADS` further ones each) and the
@@ -1116,8 +1132,8 @@ fn placement(cores: u64, online: u64, boot_core: usize) -> (usize, CoreSet) {
     (set.lowest().unwrap_or(boot_core), set)
 }
 
-/// Log the cores a Thread of `name` names but cannot run on: beyond the
-/// system's limit, or not online.
+/// Log the cores a Thread of `name` names but cannot run on: those not
+/// online, the ones beyond the system's cores among them.
 fn log_dropped_cores(name: &str, cores: u64, online: u64) {
     let dropped = cores & !CoreSet::from_mask(cores).within(online).mask();
     if dropped != 0 {
@@ -1194,7 +1210,9 @@ fn core_records_va(core: usize) -> u64 {
 /// that start on its core (SMP-35), in slots 1 up. Every managed Thread has
 /// an index among all of them, core by core. The dispatcher receives the
 /// Schedulers and root Times, one key to each managed Thread, each one's
-/// priority and cores, and where all of that is (`DriverInit::dispatch`).
+/// priority and cores, and where all of that is, in a dispatch area of its
+/// own at `DISPATCH_VA` (`libdevice_driver::Dispatch`), which also holds each
+/// core's zeroed state.
 /// Binding starts each dispatcher Thread on its core and takes the managed
 /// Threads off the kernel's queue.
 fn bind_root_dispatcher(
@@ -1354,18 +1372,41 @@ fn bind_root_dispatcher(
     }
     update_init(dispatcher.init_page, |init: &mut DriverInit| {
         init.first_free_slot = u64::from(dispatcher.next_slot);
-        init.dispatch = DispatchInit {
-            cores,
-            stride: u64::from(RECORD_STRIDE),
-            first_thread_key_slot: u64::from(FIRST_THREAD_KEY_SLOT),
-            first_time_key_slot: u64::from(FIRST_TIME_KEY_SLOT),
-            capacity: u64::from(capacity),
-            first_spare_slot: u64::from(FIRST_SPARE_SLOT),
-            spare_slot_count: u64::from(SPARE_SLOT_COUNT),
-            priorities,
-            core_sets,
-        };
     });
+    // The dispatch area: the record, the core table up to the highest online
+    // core, then the zeroed state of each of those cores, packed.
+    let core_count = keys
+        .core_roots
+        .iter()
+        .rposition(Option::is_some)
+        .map_or(0, |last| last + 1);
+    let state_pages = u32::try_from((core_count as u64 * DISPATCH_CORE_BYTES).div_ceil(PAGE))
+        .expect("a few pages");
+    let area = builder.private_pages(
+        dispatcher.component.address_space_key,
+        dispatcher.component.l2,
+        DISPATCH_VA,
+        DISPATCH_TABLE_PAGES + state_pages,
+        slots,
+    );
+    write_init(
+        area,
+        DispatchTable {
+            init: DispatchInit {
+                core_count: core_count as u64,
+                core_state: DISPATCH_VA + u64::from(DISPATCH_TABLE_PAGES) * PAGE,
+                stride: u64::from(RECORD_STRIDE),
+                first_thread_key_slot: u64::from(FIRST_THREAD_KEY_SLOT),
+                first_time_key_slot: u64::from(FIRST_TIME_KEY_SLOT),
+                capacity: u64::from(capacity),
+                first_spare_slot: u64::from(FIRST_SPARE_SLOT),
+                spare_slot_count: u64::from(SPARE_SLOT_COUNT),
+                priorities,
+                core_sets,
+            },
+            cores,
+        },
+    );
     for (core, bound) in threads.into_iter().enumerate() {
         let Some((scheduler, thread)) = bound else {
             continue;

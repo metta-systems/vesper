@@ -36,7 +36,7 @@
 use {
     bitbybit::{bitenum, bitfield},
     derive_mmio::Mmio,
-    libirqchip::{INVALID_LINE, IrqChipConfig, MAX_CPUS, SPURIOUS},
+    libirqchip::{INVALID_LINE, IrqChipConfig, SPURIOUS},
     libmmio::assert_register_offsets,
 };
 
@@ -318,7 +318,7 @@ pub enum ConfigError {
     BadRegion,
     /// A hardware core number the controller does not have
     BadCore,
-    /// A logical CPU at least [`MAX_CPUS`]
+    /// A logical CPU at least [`CORES`]: the chip has no more cores
     BadCpu,
     /// A logical CPU that has not run [`Bcm2836::init_cpu`]
     UnknownCpu,
@@ -334,7 +334,7 @@ pub struct Bcm2836 {
     /// Enabled ARM peripheral interrupts of the basic bank
     basic_enabled: BasicInterrupts,
     /// The hardware core of each logical CPU that ran [`Bcm2836::init_cpu`]
-    cores: [Option<usize>; MAX_CPUS],
+    cores: [Option<usize>; CORES],
 }
 
 /// The routing name of hardware core `core`.
@@ -388,7 +388,7 @@ impl Bcm2836 {
             armctrl,
             gpu_enabled: [GpuInterrupts::ZERO; 2],
             basic_enabled: BasicInterrupts::ZERO,
-            cores: [None; MAX_CPUS],
+            cores: [None; CORES],
         };
         chip.reset(boot_routing);
         Ok(chip)
@@ -531,7 +531,7 @@ impl Bcm2836 {
     ///
     /// # Errors
     ///
-    /// If `cpu` is at least [`MAX_CPUS`] or `core` is not a core of the chip.
+    /// If `cpu` is at least [`CORES`] or `core` is not a core of the chip.
     pub fn init_cpu(&mut self, cpu: u32, core: usize) -> Result<(), ConfigError> {
         if core >= CORES {
             return Err(ConfigError::BadCore);
@@ -552,13 +552,13 @@ impl Bcm2836 {
     /// If the mask names a CPU that has not run [`Self::init_cpu`]; then no
     /// core is signalled.
     pub fn send_ipi(&mut self, cpu_mask: u32) -> Result<(), ConfigError> {
-        let mut targets = [None; MAX_CPUS];
+        let mut targets = [None; CORES];
         for (cpu, target) in targets.iter_mut().enumerate() {
             if cpu_mask & (1 << cpu) != 0 {
                 *target = Some(self.cores[cpu].ok_or(ConfigError::UnknownCpu)?);
             }
         }
-        if cpu_mask >> MAX_CPUS != 0 {
+        if cpu_mask >> CORES != 0 {
             return Err(ConfigError::UnknownCpu);
         }
         for core in targets.into_iter().flatten() {

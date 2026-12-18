@@ -9,8 +9,10 @@
 //! Scheduler from that core's queues (its own [`root_dispatcher::Rounds`]).
 //! Kickstart shares each Scheduler's record table with it and hands it a key
 //! to every managed Thread and to its own Time, each one's priority and
-//! cores, and every core's root Time (see `DriverInit::dispatch`): a Thread
-//! pinned to a core starts on it, every other one on the boot core. The
+//! cores, and every core's root Time, in its dispatch area
+//! (`libdevice_driver::Dispatch`), which also holds each core's own state,
+//! zeroed: a Thread pinned to a core starts on it, every other one
+//! on the boot core. The
 //! policy is fixed priority with round-robin
 //! within a level ([`root_dispatcher::Rounds`]): take the next Thread of the
 //! highest level whose record says it can run and dispatch it for one slice.
@@ -45,11 +47,12 @@ mod dispatcher {
     use {
         core::sync::atomic::{AtomicU32, AtomicU64, Ordering},
         libdevice_driver::{
-            DispatchInit, DriverInit, INIT_VA, MAX_CPUS, MAX_DISPATCHED_THREADS, driver_init,
-            local_key,
+            DISPATCH_CORE_BYTES, Dispatch, DriverInit, INIT_VA, MAX_DISPATCHED_THREADS,
+            MOST_DISPATCHED_CORES, driver_init, local_key,
         },
         libobject::{
             CapError, KeyTableKey, RawKey, Rights, UntypedKey,
+            cache::CACHE_PADDING,
             scheduler::{SchedulerKey, activation_mask},
             scheduler_record::{StopReason, ThreadRecord},
             thread::ThreadState,
@@ -75,51 +78,52 @@ mod dispatcher {
     /// earlier moves, for the next Thread moved there.
     const SPARES: usize = 8;
 
-    /// Each core's record slots: the index of the managed Thread in it, plus
-    /// one (0: free). Only that core's dispatcher Thread writes its row; the
-    /// others read it to find Threads to pull.
-    static SLOTS: [[AtomicU32; MAX_SLOTS + 1]; MAX_CPUS] =
-        [const { [const { AtomicU32::new(0) }; MAX_SLOTS + 1] }; MAX_CPUS];
+    /// One core's own state, in the zeroed memory Kickstart gives the cores,
+    /// `DISPATCH_CORE_BYTES` apart: exactly this struct, whose alignment keeps
+    /// it out of every other core's cache lines. That core's dispatcher Thread writes it; the others read it to
+    /// find Threads to pull, claim from its offer and return spare Times.
+    #[repr(C, align(128))]
+    struct CoreState {
+        /// The core's record slots: the index of the managed Thread in it,
+        /// plus one (0: free). Only the core's own Thread writes it.
+        slots: [AtomicU32; MAX_SLOTS + 1],
+        /// The core's spare Times, as wire keys (0: none).
+        spare_times: [AtomicU64; SPARES],
+        /// The core's steal offer (SMP-36): the managed Threads waiting to
+        /// run there, by index plus one, in the order its policy offers them,
+        /// head first. Only the core's own Thread writes it.
+        offers: [AtomicU32; MAX_SLOTS],
+        /// For each offered Thread, since when it has been active, runnable
+        /// or running without blocking (SMP-39), in nanoseconds.
+        offered_since: [AtomicU64; MAX_SLOTS],
+        /// The offer state: the publication's epoch in bits 63:32 (odd while
+        /// the owner rewrites the offer), the steal cursor in bits 31:16 and
+        /// the offer's length in bits 15:0. A pulling core claims the Thread
+        /// under the cursor by moving the cursor on with a compare-and-swap,
+        /// which fails if the owner republished meanwhile.
+        offer_state: AtomicU64,
+        /// The core's busy Threads, running or waiting to run, as its
+        /// dispatcher last counted them.
+        busy: AtomicU32,
+        /// Since when the core has had more than one busy Thread, in
+        /// nanoseconds; 0 while it has one or none (SMP-39).
+        crowded_since: AtomicU64,
+    }
+
+    const _: () = assert!(align_of::<CoreState>() == CACHE_PADDING);
+    // Kickstart gives each core exactly this much: a change here changes the
+    // ABI constant with it.
+    const _: () = assert!(size_of::<CoreState>() as u64 == DISPATCH_CORE_BYTES);
 
     /// Each managed Thread's own Time, as a wire key; 0 for the one Kickstart
     /// granted. Written by the core that moves the Thread, before it publishes
-    /// the Thread in its row of [`SLOTS`].
+    /// the Thread in its record slots.
     static TIMES: [AtomicU64; MAX_DISPATCHED_THREADS] =
         [const { AtomicU64::new(0) }; MAX_DISPATCHED_THREADS];
 
     /// When each managed Thread last moved, in nanoseconds; 0 for never.
     static MOVED: [AtomicU64; MAX_DISPATCHED_THREADS] =
         [const { AtomicU64::new(0) }; MAX_DISPATCHED_THREADS];
-
-    /// Each core's spare Times, as wire keys (0: none).
-    static SPARE_TIMES: [[AtomicU64; SPARES]; MAX_CPUS] =
-        [const { [const { AtomicU64::new(0) }; SPARES] }; MAX_CPUS];
-
-    /// Each core's steal offer (SMP-36): the managed Threads waiting to run
-    /// there, by index plus one, in the order its policy offers them, head
-    /// first. Only that core's dispatcher Thread writes its row.
-    static OFFERS: [[AtomicU32; MAX_SLOTS]; MAX_CPUS] =
-        [const { [const { AtomicU32::new(0) }; MAX_SLOTS] }; MAX_CPUS];
-
-    /// For each offered Thread, since when it has been active, runnable or
-    /// running without blocking (SMP-39), in nanoseconds.
-    static OFFERED_SINCE: [[AtomicU64; MAX_SLOTS]; MAX_CPUS] =
-        [const { [const { AtomicU64::new(0) }; MAX_SLOTS] }; MAX_CPUS];
-
-    /// Each core's offer state: the publication's epoch in bits 63:32 (odd
-    /// while its owner rewrites the offer), the steal cursor in bits 31:16
-    /// and the offer's length in bits 15:0. A pulling core claims the Thread
-    /// under the cursor by moving the cursor on with a compare-and-swap, which
-    /// fails if the owner republished meanwhile.
-    static OFFER_STATE: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(0) }; MAX_CPUS];
-
-    /// Each core's busy Threads, running or waiting to run, as its dispatcher
-    /// last counted them.
-    static BUSY: [AtomicU32; MAX_CPUS] = [const { AtomicU32::new(0) }; MAX_CPUS];
-
-    /// Since when each core has had more than one busy Thread, in
-    /// nanoseconds; 0 while it has one or none (SMP-39).
-    static CROWDED_SINCE: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(0) }; MAX_CPUS];
 
     /// The offer state's fields.
     const OFFER_CURSOR: u64 = 1 << 16;
@@ -136,15 +140,15 @@ mod dispatcher {
         usize::from(u16::try_from(state & 0xffff).unwrap_or(0))
     }
 
-    /// Publish core `core`'s offer: `offered` (managed Thread index, active
-    /// since) in the order its policy chose, head first.
-    fn publish_offer(core: usize, offered: &[(usize, u64)]) {
-        let state = &OFFER_STATE[core];
+    /// Publish the offer of the core whose state is `own`: `offered` (managed
+    /// Thread index, active since) in the order its policy chose, head first.
+    fn publish_offer(own: &CoreState, offered: &[(usize, u64)]) {
+        let state = &own.offer_state;
         let epoch = offer_epoch(state.load(Ordering::Relaxed));
         // Odd: rewriting, so no claim made meanwhile succeeds.
         state.store((epoch | 1) << 32, Ordering::Release);
         for ((entry, since), &(index, active)) in
-            OFFERS[core].iter().zip(&OFFERED_SINCE[core]).zip(offered)
+            own.offers.iter().zip(&own.offered_since).zip(offered)
         {
             entry.store(u32::try_from(index + 1).unwrap_or(0), Ordering::Relaxed);
             since.store(active, Ordering::Relaxed);
@@ -153,12 +157,12 @@ mod dispatcher {
         state.store((((epoch | 1) + 1) << 32) | len, Ordering::Release);
     }
 
-    /// Claim the Thread under core `from`'s steal cursor: its index and since
-    /// when it has been active. `Err(true)` when the offer changed meanwhile
-    /// or is being rewritten (try again soon), `Err(false)` when there is
-    /// nothing left to claim.
-    fn claim(from: usize) -> Result<(usize, u64), bool> {
-        let state = &OFFER_STATE[from];
+    /// Claim the Thread under the steal cursor of the core whose state is
+    /// `from`: its index and since when it has been active. `Err(true)` when
+    /// the offer changed meanwhile or is being rewritten (try again soon),
+    /// `Err(false)` when there is nothing left to claim.
+    fn claim(from: &CoreState) -> Result<(usize, u64), bool> {
+        let state = &from.offer_state;
         let seen = state.load(Ordering::Acquire);
         if offer_epoch(seen) & 1 != 0 {
             return Err(true);
@@ -167,8 +171,8 @@ mod dispatcher {
         if cursor >= offer_len(seen) {
             return Err(false);
         }
-        let entry = OFFERS[from][cursor].load(Ordering::Relaxed);
-        let since = OFFERED_SINCE[from][cursor].load(Ordering::Relaxed);
+        let entry = from.offers[cursor].load(Ordering::Relaxed);
+        let since = from.offered_since[cursor].load(Ordering::Relaxed);
         state
             .compare_exchange(
                 seen,
@@ -192,10 +196,12 @@ mod dispatcher {
         panic!("root dispatcher: {what} failed: {:?}", error.code())
     }
 
-    /// What every core's dispatcher Thread shares: the init page, read only.
+    /// What every core's dispatcher Thread shares: the init page and the
+    /// dispatch area's record and core table, read only, and every core's
+    /// own state.
     struct Shared<'a> {
         init: &'a DriverInit,
-        dispatch: &'a DispatchInit,
+        dispatch: Dispatch<'a>,
         stride: usize,
         capacity: usize,
     }
@@ -210,15 +216,34 @@ mod dispatcher {
             unsafe { ThreadRecord::at((records as *const u8).add(slot * self.stride)) }
         }
 
+        /// Core `core`'s own state.
+        ///
+        /// # Panics
+        ///
+        /// If the dispatch area has no core `core`.
+        fn state(&self, core: usize) -> &CoreState {
+            assert!(
+                core < self.dispatch.cores.len(),
+                "root dispatcher: no core {core}"
+            );
+            let at = self.dispatch.init.core_state + core as u64 * DISPATCH_CORE_BYTES;
+            // SAFETY: Kickstart maps zeroed, writable memory for each core of
+            // the core table from the page-aligned `core_state` on,
+            // `DISPATCH_CORE_BYTES` (a multiple of the struct's alignment)
+            // apart; every bit pattern of its atomics is valid, and it is only
+            // touched through them.
+            unsafe { &*(at as *const CoreState) }
+        }
+
         /// The managed Thread in `slot` of core `core`'s table, by index.
-        fn index(core: usize, slot: usize) -> Option<usize> {
-            let entry = SLOTS.get(core)?.get(slot)?.load(Ordering::Acquire);
+        fn index(&self, core: usize, slot: usize) -> Option<usize> {
+            let entry = self.state(core).slots.get(slot)?.load(Ordering::Acquire);
             usize::try_from(entry).ok()?.checked_sub(1)
         }
 
         /// A key to the managed Thread of `index`.
         fn thread_key(&self, index: usize) -> RawKey {
-            let slot = self.dispatch.first_thread_key_slot + 1 + index as u64;
+            let slot = self.dispatch.init.first_thread_key_slot + 1 + index as u64;
             local_key(self.init.table, u32::try_from(slot).unwrap_or(u32::MAX))
         }
 
@@ -229,10 +254,10 @@ mod dispatcher {
             if moved != 0 {
                 return Some(RawKey::from_wire(moved));
             }
-            if self.dispatch.first_time_key_slot == 0 {
+            if self.dispatch.init.first_time_key_slot == 0 {
                 return None;
             }
-            let slot = self.dispatch.first_time_key_slot + 1 + index as u64;
+            let slot = self.dispatch.init.first_time_key_slot + 1 + index as u64;
             Some(local_key(
                 self.init.table,
                 u32::try_from(slot).unwrap_or(u32::MAX),
@@ -253,17 +278,17 @@ mod dispatcher {
         /// move, or one woven from the core's root Time into a free table
         /// slot. `None` when neither is left.
         fn empty_time(&self, core: usize) -> Option<TimeKey> {
-            for spare in &SPARE_TIMES[core] {
+            for spare in &self.state(core).spare_times {
                 let key = spare.swap(0, Ordering::AcqRel);
                 if key != 0 {
                     return Some(TimeKey::from_key(RawKey::from_wire(key)));
                 }
             }
             let taken = SPARE_SLOTS_TAKEN.fetch_add(1, Ordering::Relaxed);
-            if taken >= self.dispatch.spare_slot_count {
+            if taken >= self.dispatch.init.spare_slot_count {
                 return None;
             }
-            let slot = u32::try_from(self.dispatch.first_spare_slot + taken).ok()?;
+            let slot = u32::try_from(self.dispatch.init.first_spare_slot + taken).ok()?;
             self.root_time(core)
                 .split(
                     &UntypedKey::from_key(RawKey::from_wire(self.init.memory)),
@@ -278,8 +303,8 @@ mod dispatcher {
 
         /// Keep `time`, an empty and unbound Time of core `core`, for the next
         /// move there; with no room left it stays unused.
-        fn keep_spare(core: usize, time: &TimeKey) {
-            for spare in &SPARE_TIMES[core] {
+        fn keep_spare(&self, core: usize, time: &TimeKey) {
+            for spare in &self.state(core).spare_times {
                 if spare
                     .compare_exchange(0, time.to_wire(), Ordering::AcqRel, Ordering::Relaxed)
                     .is_ok()
@@ -318,25 +343,27 @@ mod dispatcher {
         fn pull(&mut self, now_ns: u64) -> Pull {
             let shared = &self.shared;
             // The cores crowded for two slices, by their busy Threads.
-            let mut busy = [0_usize; MAX_CPUS];
-            for (core, count) in busy.iter_mut().enumerate() {
+            let core_count = shared.dispatch.cores.len();
+            let mut busy = [0_usize; MOST_DISPATCHED_CORES];
+            for (core, count) in busy.iter_mut().enumerate().take(core_count) {
+                let state = shared.state(core);
                 if core != self.core
                     && shared.online(core)
-                    && active_for(CROWDED_SINCE[core].load(Ordering::Acquire), now_ns)
+                    && active_for(state.crowded_since.load(Ordering::Acquire), now_ns)
                 {
-                    *count = usize::try_from(BUSY[core].load(Ordering::Acquire)).unwrap_or(0);
+                    *count = usize::try_from(state.busy.load(Ordering::Acquire)).unwrap_or(0);
                 }
             }
-            let Some(from) = victim(&busy, self.core) else {
+            let Some(from) = victim(&busy[..core_count], self.core) else {
                 return Pull::Nothing;
             };
             // The Thread under its steal cursor: that one or none (SMP-36).
-            let (index, since) = match claim(from) {
+            let (index, since) = match claim(shared.state(from)) {
                 Ok(claimed) => claimed,
                 Err(true) => return Pull::Watching,
                 Err(false) => return Pull::Nothing,
             };
-            if !movable(shared.dispatch.core_sets[index].mask(), self.core)
+            if !movable(shared.dispatch.init.core_sets[index].mask(), self.core)
                 || !active_for(since, now_ns)
                 || !settled(MOVED[index].load(Ordering::Relaxed), now_ns)
                 || shared.time_key(index).is_none()
@@ -358,7 +385,7 @@ mod dispatcher {
                 return false;
             };
             let Some(slot) =
-                (1..=shared.capacity).find(|&slot| Shared::index(self.core, slot).is_none())
+                (1..=shared.capacity).find(|&slot| shared.index(self.core, slot).is_none())
             else {
                 return false;
             };
@@ -375,13 +402,13 @@ mod dispatcher {
                     );
             if moved.is_err() {
                 // It ran, blocked or moved meanwhile: the Time stays a spare.
-                Shared::keep_spare(self.core, &new_time);
+                shared.keep_spare(self.core, &new_time);
                 return false;
             }
             // The budget follows the Thread; no budget crosses cores.
             let remaining = old_time.query().map_or(0, |query| query.budget_ns);
             if shared.root_time(from).merge(&old_time).is_ok() {
-                Shared::keep_spare(from, &old_time);
+                shared.keep_spare(from, &old_time);
             }
             // An infinite budget stays infinite: Transfer of `INFINITE_BUDGET`
             // from an infinite root Time makes the new Time infinite.
@@ -393,7 +420,8 @@ mod dispatcher {
             }
             TIMES[index].store(new_time.to_wire(), Ordering::Release);
             MOVED[index].store(now_ns, Ordering::Relaxed);
-            SLOTS[self.core][slot].store(u32::try_from(index + 1).unwrap_or(0), Ordering::Release);
+            shared.state(self.core).slots[slot]
+                .store(u32::try_from(index + 1).unwrap_or(0), Ordering::Release);
             self.rounds.reset(slot);
             self.active_since[slot] = now_ns.max(1);
             true
@@ -406,35 +434,50 @@ mod dispatcher {
         // SAFETY: Kickstart maps the init page at `INIT_VA` in this
         // AddressSpace and writes it before starting any Thread.
         let init = unsafe { driver_init(INIT_VA) };
-        let dispatch: &DispatchInit = &init.dispatch;
+        // SAFETY: Kickstart maps and writes the dispatch area before it binds
+        // the dispatcher, and nothing writes its record or core table later.
+        let dispatch = unsafe { Dispatch::mapped() };
         let index = usize::try_from(core)
             .ok()
-            .filter(|&index| index < MAX_CPUS && dispatch.cores[index].scheduler != 0)
+            .filter(|&index| {
+                dispatch
+                    .cores
+                    .get(index)
+                    .is_some_and(|own| own.scheduler != 0)
+            })
             .unwrap_or_else(|| panic!("root dispatcher: no core {core}"));
         let own = &dispatch.cores[index];
-        let capacity = usize::try_from(dispatch.capacity)
+        let capacity = usize::try_from(dispatch.init.capacity)
             .unwrap_or(0)
             .min(MAX_SLOTS);
+        let shared = Shared {
+            init,
+            dispatch,
+            stride: usize::try_from(dispatch.init.stride).unwrap_or(usize::MAX),
+            capacity,
+        };
         // The Threads Kickstart started on this core, in slots 1 up.
         let started = usize::try_from(own.slot_count).unwrap_or(0).min(capacity);
-        for (slot, entry) in SLOTS[index].iter().enumerate().skip(1).take(started) {
+        for (slot, entry) in shared
+            .state(index)
+            .slots
+            .iter()
+            .enumerate()
+            .skip(1)
+            .take(started)
+        {
             if let Some(thread) = dispatch.index(index, slot) {
                 entry.store(u32::try_from(thread + 1).unwrap_or(0), Ordering::Release);
             }
         }
         let mut this = Local {
-            shared: Shared {
-                init,
-                dispatch,
-                stride: usize::try_from(dispatch.stride).unwrap_or(usize::MAX),
-                capacity,
-            },
+            shared,
             core: index,
             scheduler: SchedulerKey::from_key(RawKey::from_wire(own.scheduler)),
             rounds: Rounds::new(capacity, SLICE_NS),
             active_since: [0; MAX_SLOTS + 1],
         };
-        let priority = |thread: usize| dispatch.priorities[thread].0;
+        let priority = |thread: usize| dispatch.init.priorities[thread].0;
 
         this.scheduler
             .configure_activation(activation_mask::ALL)
@@ -448,15 +491,16 @@ mod dispatcher {
             // blocking (SMP-39).
             let now_ns = libuser::clock::now_ns().max(1);
             let shared = &this.shared;
+            let own_state = shared.state(index);
             let active_since = &mut this.active_since;
             let mut busy = [(0_usize, 0_u8); MAX_SLOTS];
             let mut busy_count = 0;
             let chosen = this.rounds.choose(|slot| {
-                let thread = Shared::index(index, slot)?;
+                let thread = shared.index(index, slot)?;
                 let snapshot = shared.record(index, slot).try_snapshot(SNAPSHOT_RETRIES)?;
                 match snapshot.thread_state() {
                     Some(ThreadState::Donated) => {
-                        SLOTS[index][slot].store(0, Ordering::Release);
+                        own_state.slots[slot].store(0, Ordering::Release);
                         active_since[slot] = 0;
                         None
                     }
@@ -480,8 +524,10 @@ mod dispatcher {
             // it has been crowded, and its offer, the Threads waiting behind
             // the chosen one in the order it would run them, head first
             // (SMP-36).
-            BUSY[index].store(u32::try_from(busy_count).unwrap_or(0), Ordering::Release);
-            let crowded = &CROWDED_SINCE[index];
+            own_state
+                .busy
+                .store(u32::try_from(busy_count).unwrap_or(0), Ordering::Release);
+            let crowded = &own_state.crowded_since;
             if busy_count > 1 {
                 if crowded.load(Ordering::Relaxed) == 0 {
                     crowded.store(now_ns, Ordering::Release);
@@ -499,13 +545,13 @@ mod dispatcher {
                 .filter(|&&(slot, _)| Some(slot) != chosen_slot)
             {
                 if let (Some(thread), Some(entry)) =
-                    (Shared::index(index, slot), offered.get_mut(offered_count))
+                    (shared.index(index, slot), offered.get_mut(offered_count))
                 {
                     *entry = (thread, this.active_since[slot]);
                     offered_count += 1;
                 }
             }
-            publish_offer(index, &offered[..offered_count]);
+            publish_offer(own_state, &offered[..offered_count]);
             let Some((slot, (thread, generation))) = chosen else {
                 // Nothing can run here: pull a Thread, or wait a while with
                 // nothing dispatched and look again.

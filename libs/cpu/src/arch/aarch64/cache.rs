@@ -42,6 +42,9 @@ register_bitfields! {
         IminLine OFFSET(0) NUMBITS(4) [],
         /// Log2 of the 4-byte words in the smallest data or unified cache line
         DminLine OFFSET(16) NUMBITS(4) [],
+        /// Log2 of the 4-byte words a cache can overwrite when it writes back a modified
+        /// line (Cache Writeback Granule); 0 when the register does not say
+        CWG OFFSET(24) NUMBITS(4) [],
     ]
 }
 
@@ -63,6 +66,17 @@ fn cache_type() -> LocalRegisterCopy<u64, CTR_EL0::Register> {
 /// the by-address operations.
 pub fn data_cache_line_bytes() -> u64 {
     4 << cache_type().read(CTR_EL0::DminLine)
+}
+
+/// Bytes a cache of the running core can overwrite when it writes back a modified line
+/// (`CTR_EL0.CWG`): data another observer stores with its caches off is safe from that
+/// writeback only outside such a granule. A register that does not say counts as the
+/// architectural maximum, 2 KiB (Arm ARM, `CTR_EL0`).
+pub fn writeback_granule_bytes() -> u64 {
+    match cache_type().read(CTR_EL0::CWG) {
+        0 => 2048,
+        words_log2 => 4 << words_log2,
+    }
 }
 
 /// Bytes in the smallest instruction cache line of the running core.

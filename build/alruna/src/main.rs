@@ -447,14 +447,18 @@ impl Settings<'_> {
         self.shape(command, place)
     }
 
-    /// `command` with what any build needs to know of the tree's shape: the
-    /// include directories of Meddle's build scripts.
+    /// `command` with what any build needs to know of the tree's shape and the
+    /// BSP: the include directories of Meddle's build scripts, and the core
+    /// limit that sizes the nucleus's and Kickstart's per-core tables
+    /// (`libcpu::smp::MAX_CPUS`, SMP-40).
     fn shape(&self, mut command: Command, place: &Place) -> Result<Command> {
         // libmeddle::build::INCLUDE_VARIABLE
-        command.env(
-            "VESPER_INTERFACES",
-            place.interfaces(&self.profiles.interfaces)?,
-        );
+        command
+            .env(
+                "VESPER_INTERFACES",
+                place.interfaces(&self.profiles.interfaces)?,
+            )
+            .env("VESPER_MAX_CPUS", self.bsp.max_cpus().to_string());
         Ok(command)
     }
 

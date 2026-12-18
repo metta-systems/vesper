@@ -50,21 +50,17 @@
 //! `KeySlot::FAULT_HANDLER`, on a stack pool of its own.
 mod masters;
 
-pub use {
-    libcpu::smp::MAX_CPUS,
-    masters::{InstallError, Masters},
-};
+pub use masters::{InstallError, Masters};
 
 use {
     core::{
         marker::PhantomData,
         sync::atomic::{AtomicU64, Ordering},
     },
-    libcpu::smp::MAX_CPUS_MASK,
     libmeddle_runtime::ImportRecord,
     libobject::{
         CapError, EventCountKey, FrameKey, KeySlot, KeyTableKey, ObjectType, RawKey, Rights,
-        UntypedKey,
+        UntypedKey, cache::CACHE_PADDING,
     },
 };
 
@@ -156,13 +152,14 @@ macro_rules! entry_priority {
 }
 
 /// The cores a Thread may run on (SMP-18, SMP-32): bit `n` for logical core
-/// `n`. The encoding holds up to 64 cores, and a set is always masked by
-/// [`MAX_CPUS_MASK`], so it never names a core beyond the system's limit.
-/// The empty set means unpinned: the Thread may run on any core. A set of
-/// one core pins the Thread to it.
+/// `n`. The encoding holds up to 64 cores, whatever the system has: a
+/// component built once names the same cores on every system. The empty set
+/// means unpinned: the Thread may run on any core. A set of one core pins
+/// the Thread to it.
 ///
-/// Kickstart drops the cores that are not online and starts a pinned Thread
-/// on the lowest core left; a set left empty is unpinned (SMP-34, SMP-35).
+/// Kickstart drops the cores that are not online, those beyond the system's
+/// cores among them, and starts a pinned Thread on the lowest core left; a
+/// set left empty is unpinned (SMP-34, SMP-35).
 #[repr(transparent)]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct CoreSet(u64);
@@ -171,14 +168,14 @@ impl CoreSet {
     /// No pin: any core.
     pub const ANY: Self = Self(0);
 
-    /// The cores of `mask` that the system can have.
+    /// The cores of `mask`.
     #[must_use]
     pub const fn from_mask(mask: u64) -> Self {
-        Self(mask & MAX_CPUS_MASK)
+        Self(mask)
     }
 
-    /// The cores listed in `cores`; one beyond the system's limit is left
-    /// out.
+    /// The cores listed in `cores`; one at 64 or above, which a set cannot
+    /// name, is left out.
     #[must_use]
     pub const fn of(cores: &[u32]) -> Self {
         let mut mask = 0;
@@ -745,6 +742,24 @@ pub struct SerialKeys {
 /// Most Threads the root dispatcher can be handed ([`DispatchInit`]).
 pub const MAX_DISPATCHED_THREADS: usize = 80;
 
+/// The 2 MiB span where Kickstart maps the root dispatcher's dispatch area,
+/// read/write, in the dispatcher alone: a [`DispatchInit`], its core table of
+/// `core_count` [`CoreDispatch`] entries right after it, and from
+/// [`DispatchInit::core_state`] on each core's own state, zeroed. No other
+/// component has one, so no other component's records depend on how many
+/// cores the system has.
+pub const DISPATCH_VA: u64 = 0x3c20_0000;
+
+/// Bytes of the root dispatcher's own state for each core, at
+/// `core_state + core * DISPATCH_CORE_BYTES`: exactly the dispatcher's
+/// per-core state, which it checks, a multiple of [`CACHE_PADDING`] so that
+/// one core's state shares no cache line with another's.
+pub const DISPATCH_CORE_BYTES: u64 = 2176;
+const _: () = assert!(DISPATCH_CORE_BYTES.is_multiple_of(CACHE_PADDING as u64));
+
+/// Most cores a dispatch area describes: as many as a [`CoreSet`] names.
+pub const MOST_DISPATCHED_CORES: usize = u64::BITS as usize;
+
 /// One core's root Scheduler, as the root dispatcher's Thread on that core
 /// sees it.
 #[repr(C)]
@@ -762,14 +777,15 @@ pub struct CoreDispatch {
     /// Highest record slot in use
     pub slot_count: u64,
     /// The index, among all the managed Threads, of the Thread whose record
-    /// is in this core's slot 1 ([`DispatchInit::index`])
+    /// is in this core's slot 1 ([`Dispatch::index`])
     pub first_index: u64,
 }
 
-/// What the root dispatcher needs to find the Threads it dispatches; zero in
-/// every other component. The dispatcher has one Thread per online core,
-/// each started with its core's logical index in `x0` and dispatching that
-/// core's root Scheduler (`cores[index]`). Each Scheduler's record table is
+/// What the root dispatcher needs to find the Threads it dispatches, at the
+/// start of its dispatch area ([`DISPATCH_VA`], read as a [`Dispatch`]). The
+/// dispatcher has one Thread per online core, each started with its core's
+/// logical index in `x0` and dispatching that core's root Scheduler
+/// (`cores[index]`, of the core table after this record). Each Scheduler's record table is
 /// mapped read-only at its `records`. Every managed Thread has an index
 /// among all of them: on core `c`, the record in slot `s` (1 up to that
 /// core's `slot_count`) is the Thread of index `i = cores[c].first_index +
@@ -785,8 +801,13 @@ pub struct CoreDispatch {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DispatchInit {
-    /// Each core's root Scheduler, by logical index
-    pub cores: [CoreDispatch; MAX_CPUS],
+    /// Entries of the core table right after this record: the highest online
+    /// core's logical index plus one
+    pub core_count: u64,
+    /// Where the cores' own state starts, page-aligned and zeroed, each
+    /// core's [`DISPATCH_CORE_BYTES`] after the previous one's, by logical
+    /// index
+    pub core_state: u64,
     /// Bytes between records
     pub stride: u64,
     pub first_thread_key_slot: u64,
@@ -806,7 +827,54 @@ pub struct DispatchInit {
     pub core_sets: [CoreSet; MAX_DISPATCHED_THREADS],
 }
 
+// The core table follows the record directly.
+const _: () = assert!(size_of::<DispatchInit>().is_multiple_of(align_of::<CoreDispatch>()));
+
 impl DispatchInit {
+    /// Bytes of the record and a core table of `core_count` entries: where
+    /// the dispatch area's pages before `core_state` are filled to.
+    #[must_use]
+    pub const fn table_bytes(core_count: usize) -> usize {
+        size_of::<Self>() + core_count * size_of::<CoreDispatch>()
+    }
+}
+
+/// The root dispatcher's dispatch area as it reads it: the record and its
+/// core table.
+#[derive(Debug, Clone, Copy)]
+pub struct Dispatch<'a> {
+    pub init: &'a DispatchInit,
+    /// Each core's root Scheduler, by logical index
+    pub cores: &'a [CoreDispatch],
+}
+
+impl Dispatch<'static> {
+    /// The dispatch area Kickstart mapped at [`DISPATCH_VA`].
+    ///
+    /// # Safety
+    ///
+    /// Kickstart mapped and wrote the area before starting the dispatcher,
+    /// and nothing writes its record or core table afterwards.
+    ///
+    /// # Panics
+    ///
+    /// If the record describes more than [`MOST_DISPATCHED_CORES`] cores.
+    #[must_use]
+    pub unsafe fn mapped() -> Self {
+        // SAFETY: per the contract above.
+        let init = unsafe { &*(DISPATCH_VA as *const DispatchInit) };
+        let core_count = usize::try_from(init.core_count)
+            .ok()
+            .filter(|&count| count <= MOST_DISPATCHED_CORES)
+            .unwrap_or_else(|| panic!("dispatch area: {} cores", init.core_count));
+        let table = (DISPATCH_VA + size_of::<DispatchInit>() as u64) as *const CoreDispatch;
+        // SAFETY: Kickstart wrote `core_count` entries right after the record.
+        let cores = unsafe { core::slice::from_raw_parts(table, core_count) };
+        Self { init, cores }
+    }
+}
+
+impl Dispatch<'_> {
     /// The index of the Thread whose record is in `slot` of core `core`'s
     /// table; `None` for a slot outside that core's records.
     #[must_use]
@@ -827,7 +895,7 @@ impl DispatchInit {
     #[must_use]
     pub fn priority(&self, core: usize, slot: usize) -> Priority {
         self.index(core, slot)
-            .map_or(Priority::NORMAL, |index| self.priorities[index])
+            .map_or(Priority::NORMAL, |index| self.init.priorities[index])
     }
 
     /// The cores the Thread in `slot` of core `core` may run on (any for a
@@ -835,7 +903,7 @@ impl DispatchInit {
     #[must_use]
     pub fn core_set(&self, core: usize, slot: usize) -> CoreSet {
         self.index(core, slot)
-            .map_or(CoreSet::ANY, |index| self.core_sets[index])
+            .map_or(CoreSet::ANY, |index| self.init.core_sets[index])
     }
 
     /// The dispatcher-table slot of the key to the Thread in `slot` of core
@@ -843,7 +911,7 @@ impl DispatchInit {
     #[must_use]
     pub fn thread_key_slot(&self, core: usize, slot: usize) -> Option<u64> {
         let index = u64::try_from(self.index(core, slot)?).ok()?;
-        self.first_thread_key_slot.checked_add(1 + index)
+        self.init.first_thread_key_slot.checked_add(1 + index)
     }
 
     /// How many Threads Kickstart hands over: every core's, together.
@@ -933,8 +1001,6 @@ pub struct DriverInit {
     /// The bundled resources mapped read-only in the component, in the order
     /// its manifest entry names them (`resources "..." ...`)
     pub resources: [ResourceRecord; MAX_RESOURCES],
-    /// The Scheduler and records of the root dispatcher
-    pub dispatch: DispatchInit,
     /// The component's manifest name, NUL-padded (cut at [`NAME_BYTES`])
     pub name: [u8; NAME_BYTES],
     /// The stack of each Thread Kickstart starts: the first Thread's, then
@@ -1056,23 +1122,6 @@ impl DriverInit {
         },
         resource_count: 0,
         resources: [ResourceRecord { base: 0, len: 0 }; MAX_RESOURCES],
-        dispatch: DispatchInit {
-            cores: [CoreDispatch {
-                scheduler: 0,
-                time: 0,
-                records: 0,
-                slot_count: 0,
-                first_index: 0,
-            }; MAX_CPUS],
-            stride: 0,
-            first_thread_key_slot: 0,
-            first_time_key_slot: 0,
-            capacity: 0,
-            first_spare_slot: 0,
-            spare_slot_count: 0,
-            priorities: [Priority::NORMAL; MAX_DISPATCHED_THREADS],
-            core_sets: [CoreSet::ANY; MAX_DISPATCHED_THREADS],
-        },
         name: [0; NAME_BYTES],
         thread_stacks: [StackSpan { bottom: 0, top: 0 }; 1 + MAX_FURTHER_THREADS],
         pci: PciHost::EMPTY,

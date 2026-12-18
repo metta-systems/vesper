@@ -13,7 +13,7 @@
 //! Resources: the Linux `enable-method` binding (`cpus.yaml`, "spin-table"), the Raspberry
 //! Pi `armstub8.S`, QEMU `hw/arm/raspi.c` (`write_smpboot64`).
 
-use libcpu_start::{CpuEntry, CpuStartConfig, MAX_CPUS, StartStatus};
+use libcpu_start::{CpuStartView, StartStatus};
 
 /// What releasing a core does to the machine.
 pub trait ReleaseWord {
@@ -25,27 +25,21 @@ pub trait ReleaseWord {
     unsafe fn release(&mut self, word: u64, entry: u64);
 }
 
-/// The spin table: the release word of every CPU, by logical index.
+/// The spin table: the release word of every CPU, by logical index, read where the
+/// configuration holds it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SpinTable {
-    cpu_count: usize,
-    cpus: [CpuEntry; MAX_CPUS],
+pub struct SpinTable<'a> {
+    config: CpuStartView<'a>,
 }
 
-impl SpinTable {
+impl<'a> SpinTable<'a> {
     /// The table `config` describes; [`StartStatus::InvalidConfig`] without any CPU or
     /// when a CPU has no release word.
-    pub fn new(config: &CpuStartConfig) -> Result<Self, StartStatus> {
-        let cpus = config.cpus();
-        if cpus.is_empty() || cpus.iter().any(|cpu| cpu.release_address == 0) {
+    pub fn new(config: CpuStartView<'a>) -> Result<Self, StartStatus> {
+        if config.cpus.is_empty() || config.cpus.iter().any(|cpu| cpu.release_address == 0) {
             return Err(StartStatus::InvalidConfig);
         }
-        let mut table = [CpuEntry::default(); MAX_CPUS];
-        table[..cpus.len()].copy_from_slice(cpus);
-        Ok(Self {
-            cpu_count: cpus.len(),
-            cpus: table,
-        })
+        Ok(Self { config })
     }
 
     /// Release core `cpu`, whose affinity is `mpidr`, to start at the physical address
@@ -57,7 +51,7 @@ impl SpinTable {
         entry: u64,
         machine: &mut impl ReleaseWord,
     ) -> StartStatus {
-        let Some(found) = self.cpus[..self.cpu_count].get(cpu as usize) else {
+        let Some(found) = self.config.cpu(cpu) else {
             return StartStatus::NoSuchCpu;
         };
         if found.affinity != mpidr {

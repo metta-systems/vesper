@@ -5,7 +5,7 @@
 mod tests {
     use {
         cpu_start_psci::{Firmware, Psci, cpu_on_status, psci_return},
-        libcpu_start::{Conduit, CpuEntry, CpuStartConfig, StartStatus},
+        libcpu_start::{Conduit, CpuEntry, CpuStartRecord, StartStatus},
     };
 
     /// PSCI `CPU_ON`, SMC64: the standard function ID.
@@ -41,20 +41,18 @@ mod tests {
     }
 
     /// The Raspberry Pi 5: Aff1 0..3, PSCI 1.0 over SMC.
-    fn raspberry_pi_5() -> CpuStartConfig {
-        let mut config = CpuStartConfig {
-            cpu_count: 4,
-            conduit: Conduit::Smc,
-            psci_cpu_on: CPU_ON_64,
-            ..CpuStartConfig::default()
-        };
-        for (index, cpu) in config.cpus.iter_mut().enumerate() {
+    fn raspberry_pi_5() -> CpuStartRecord<4> {
+        let mut record = CpuStartRecord::<4>::default();
+        record.config.cpu_count = 4;
+        record.config.conduit = Conduit::Smc;
+        record.config.psci_cpu_on = CPU_ON_64;
+        for (index, cpu) in record.cpus.iter_mut().enumerate() {
             *cpu = CpuEntry {
                 affinity: (index as u64) << 8,
                 release_address: 0,
             };
         }
-        config
+        record
     }
 
     const ENTRY: u64 = 0x8_0000;
@@ -62,7 +60,8 @@ mod tests {
 
     #[test]
     fn calls_cpu_on_with_affinity_entry_and_context() {
-        let psci = Psci::new(&raspberry_pi_5()).expect("valid configuration");
+        let record = raspberry_pi_5();
+        let psci = Psci::new(record.view()).expect("valid configuration");
         let mut firmware = Recorder::answering(psci_return::SUCCESS);
         assert_eq!(
             psci.start(3, 0x300, ENTRY, CONTEXT, &mut firmware),
@@ -76,7 +75,8 @@ mod tests {
 
     #[test]
     fn refuses_a_core_it_does_not_know_without_calling() {
-        let psci = Psci::new(&raspberry_pi_5()).expect("valid configuration");
+        let record = raspberry_pi_5();
+        let psci = Psci::new(record.view()).expect("valid configuration");
         let mut firmware = Recorder::answering(psci_return::SUCCESS);
         // Past the table, and the Aff0 numbering of the older boards.
         assert_eq!(
@@ -110,7 +110,8 @@ mod tests {
             assert_eq!(cpu_on_status(code), status, "code {code}");
         }
         // And through a call.
-        let psci = Psci::new(&raspberry_pi_5()).expect("valid configuration");
+        let record = raspberry_pi_5();
+        let psci = Psci::new(record.view()).expect("valid configuration");
         let mut firmware = Recorder::answering(psci_return::ALREADY_ON);
         assert_eq!(
             psci.start(1, 0x100, ENTRY, CONTEXT, &mut firmware),
@@ -121,13 +122,13 @@ mod tests {
     #[test]
     fn needs_a_conduit_a_function_and_cpus() {
         let mut no_conduit = raspberry_pi_5();
-        no_conduit.conduit = Conduit::None;
+        no_conduit.config.conduit = Conduit::None;
         let mut no_function = raspberry_pi_5();
-        no_function.psci_cpu_on = 0;
+        no_function.config.psci_cpu_on = 0;
         let mut no_cpus = raspberry_pi_5();
-        no_cpus.cpu_count = 0;
-        for config in [no_conduit, no_function, no_cpus] {
-            assert_eq!(Psci::new(&config), Err(StartStatus::InvalidConfig));
+        no_cpus.config.cpu_count = 0;
+        for record in [no_conduit, no_function, no_cpus] {
+            assert_eq!(Psci::new(record.view()), Err(StartStatus::InvalidConfig));
         }
     }
 }

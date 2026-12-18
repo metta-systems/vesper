@@ -108,7 +108,7 @@ From `cargo metadata` against the tables and arrows of [split-repos.md](split-re
 | From | To | Dependencies |
 |---|---|---|
 | `vesper-rig` | `vesper-nucleus` | `libs/print` and `libs/address` have dev-dependencies on `libs/boot`, `libs/console`, `libs/log`, `libs/test`: their device tests run on the kernel's test harness |
-| `vesper-rig` | `vesper-driver-rig` | `libs/device-driver` on `libs/cpu` (`MAX_CPUS`); `libs/heap` on `libs/device-driver` ([open point 7](split-repos.md#open-points)) |
+| `vesper-rig` | `vesper-driver-rig` | `libs/heap` on `libs/device-driver` ([open point 7](split-repos.md#open-points)) |
 | `vesper-interfaces` | `vesper-driver-rig` | `libs/log-client` on `libs/device-driver` (open point 7) |
 | `metta-system`, `metta-gui`, `metta-synth`, `metta-doom` | `vesper-driver-rig` | the dispatcher, log server, shell, compositor, framebuffer, midi-synth and Wood on `libs/device-driver` (open point 7) |
 | `metta-system` | `metta-gui` | `userspace/shell` on `compositor-core` and `libs/graphics` |

@@ -12,7 +12,7 @@
 //! Resources: the Arm Power State Coordination Interface specification (DEN0022), its
 //! `CPU_ON` function and return codes; the Linux `psci.yaml` binding.
 
-use libcpu_start::{Conduit, CpuEntry, CpuStartConfig, MAX_CPUS, StartStatus};
+use libcpu_start::{Conduit, CpuStartView, StartStatus};
 
 /// PSCI return codes (DEN0022).
 pub mod psci_return {
@@ -54,31 +54,22 @@ pub trait Firmware {
     unsafe fn call(&mut self, conduit: Conduit, function: u32, x1: u64, x2: u64, x3: u64) -> i64;
 }
 
-/// The PSCI configuration: how to call the firmware and which cores exist.
+/// The PSCI configuration: how to call the firmware and which cores exist, read where
+/// the configuration holds it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Psci {
-    conduit: Conduit,
-    cpu_on: u32,
-    cpu_count: usize,
-    cpus: [CpuEntry; MAX_CPUS],
+pub struct Psci<'a> {
+    config: CpuStartView<'a>,
 }
 
-impl Psci {
+impl<'a> Psci<'a> {
     /// The configuration `config` describes; [`StartStatus::InvalidConfig`] without a
     /// conduit, a `CPU_ON` function ID or any CPU.
-    pub fn new(config: &CpuStartConfig) -> Result<Self, StartStatus> {
-        let cpus = config.cpus();
-        if config.conduit == Conduit::None || config.psci_cpu_on == 0 || cpus.is_empty() {
+    pub fn new(config: CpuStartView<'a>) -> Result<Self, StartStatus> {
+        let header = config.header;
+        if header.conduit == Conduit::None || header.psci_cpu_on == 0 || config.cpus.is_empty() {
             return Err(StartStatus::InvalidConfig);
         }
-        let mut table = [CpuEntry::default(); MAX_CPUS];
-        table[..cpus.len()].copy_from_slice(cpus);
-        Ok(Self {
-            conduit: config.conduit,
-            cpu_on: config.psci_cpu_on,
-            cpu_count: cpus.len(),
-            cpus: table,
-        })
+        Ok(Self { config })
     }
 
     /// Start core `cpu`, whose affinity is `mpidr`, at the physical address `entry`, with
@@ -91,14 +82,16 @@ impl Psci {
         context: u64,
         firmware: &mut impl Firmware,
     ) -> StartStatus {
-        let Some(found) = self.cpus[..self.cpu_count].get(cpu as usize) else {
+        let Some(found) = self.config.cpu(cpu) else {
             return StartStatus::NoSuchCpu;
         };
         if found.affinity != mpidr {
             return StartStatus::NoSuchCpu;
         }
+        let header = self.config.header;
         // SAFETY: `CPU_ON` with the configuration's function ID and a known core.
-        let code = unsafe { firmware.call(self.conduit, self.cpu_on, mpidr, entry, context) };
+        let code =
+            unsafe { firmware.call(header.conduit, header.psci_cpu_on, mpidr, entry, context) };
         cpu_on_status(code)
     }
 }

@@ -25,9 +25,6 @@ pub const OPS_SYMBOL: &str = "CPU_START_OPS";
 /// Name of the section holding a component's NUL-terminated `enable-method` strings.
 pub const ENABLE_METHOD_SECTION: &str = ".cpu_start_enable_method";
 
-/// Most CPUs one configuration describes: the system's core limit (SMP-31).
-pub use libcpu::smp::MAX_CPUS;
-
 /// One CPU, as the device tree's `/cpus` node describes it.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -52,11 +49,17 @@ pub enum Conduit {
     Hvc = 2,
 }
 
-/// What Kickstart found in the device tree for the component.
-#[repr(C)]
+/// What Kickstart found in the device tree for the component: this header, followed
+/// directly by `cpu_count` [`CpuEntry`]s, the CPUs of `/cpus` by logical index. However
+/// many CPUs the system has, the layout is the same; [`CpuStartRecord`] builds one.
+/// Kickstart keeps the configuration in place and unchanged until its last
+/// [`CpuStartOps::start`], so a component reads the CPUs where they are
+/// ([`CpuStartConfig::view`]) and needs no table of its own. The header is aligned as its
+/// entries are, so they start aligned right after it.
+#[repr(C, align(8))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CpuStartConfig {
-    /// Number of valid entries in `cpus`
+    /// Number of [`CpuEntry`]s right after the header
     pub cpu_count: u32,
     /// The PSCI conduit, from the PSCI node's `method`
     pub conduit: Conduit,
@@ -64,21 +67,74 @@ pub struct CpuStartConfig {
     pub psci_cpu_on: u32,
     /// Reserved, zero
     pub reserved: u32,
-    /// The CPUs of `/cpus`, by logical index
-    pub cpus: [CpuEntry; MAX_CPUS],
 }
 
-impl CpuStartConfig {
-    /// The valid CPUs, by logical index.
-    #[must_use]
-    pub fn cpus(&self) -> &[CpuEntry] {
-        &self.cpus[..(self.cpu_count as usize).min(MAX_CPUS)]
-    }
+// The entries follow the header directly, aligned.
+const _: () = assert!(size_of::<CpuStartConfig>().is_multiple_of(align_of::<CpuEntry>()));
+const _: () = assert!(align_of::<CpuStartConfig>() == align_of::<CpuEntry>());
 
+impl CpuStartConfig {
+    /// The configuration at `config`, with its CPUs.
+    ///
+    /// # Safety
+    ///
+    /// `config` points at a header followed by its `cpu_count` entries, which stay in place
+    /// and unchanged for `'a`: what Kickstart passes [`CpuStartOps::init`].
+    #[must_use]
+    pub unsafe fn view<'a>(config: *const Self) -> CpuStartView<'a> {
+        // SAFETY: per the contract above.
+        let header = unsafe { &*config };
+        // SAFETY: the entries follow the header, per the contract above.
+        let cpus = unsafe {
+            core::slice::from_raw_parts(config.add(1).cast::<CpuEntry>(), header.cpu_count as usize)
+        };
+        CpuStartView { header, cpus }
+    }
+}
+
+/// A configuration as a component reads it: the header and its CPUs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CpuStartView<'a> {
+    pub header: &'a CpuStartConfig,
+    /// The CPUs of `/cpus`, by logical index
+    pub cpus: &'a [CpuEntry],
+}
+
+impl CpuStartView<'_> {
     /// The CPU with logical index `cpu`, if the configuration has it.
     #[must_use]
     pub fn cpu(&self, cpu: u32) -> Option<&CpuEntry> {
-        self.cpus().get(cpu as usize)
+        self.cpus.get(cpu as usize)
+    }
+}
+
+/// A configuration with room for `N` CPUs, laid out as the ABI wants it: the header and the
+/// entries right after it. Kickstart sizes it by its core limit, tests by what they need.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CpuStartRecord<const N: usize> {
+    pub config: CpuStartConfig,
+    pub cpus: [CpuEntry; N],
+}
+
+impl<const N: usize> Default for CpuStartRecord<N> {
+    fn default() -> Self {
+        Self {
+            config: CpuStartConfig::default(),
+            cpus: [CpuEntry::default(); N],
+        }
+    }
+}
+
+impl<const N: usize> CpuStartRecord<N> {
+    /// The record as a component reads it; a `cpu_count` past `N` is clamped, never read
+    /// beyond the record.
+    #[must_use]
+    pub fn view(&self) -> CpuStartView<'_> {
+        CpuStartView {
+            header: &self.config,
+            cpus: &self.cpus[..(self.config.cpu_count as usize).min(N)],
+        }
     }
 }
 
@@ -131,8 +187,9 @@ pub struct CpuStartOps {
     pub abi_version: u32,
     /// Reserved, zero
     pub reserved: u32,
-    /// Take the configuration: copy what the method needs from `config` and check it.
-    /// Returns a [`StartStatus`] as `i32`.
+    /// Take the configuration and check it; it stays in place until the last `start`, so
+    /// the component may keep reading it ([`CpuStartConfig::view`]). Returns a
+    /// [`StartStatus`] as `i32`.
     pub init: unsafe extern "C" fn(config: *const CpuStartConfig) -> i32,
     /// Release core `cpu` (its logical index), whose affinity is `mpidr`, to start at the
     /// physical address `entry`. `context` is the physical address of that core's boot
