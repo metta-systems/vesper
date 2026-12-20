@@ -20,7 +20,7 @@ Each open item has a label (`2a`, `6a`, ...); work and prompts refer to it by th
 | Order | Item | State |
 |---|---|---|
 | 1 | **4** Prove the boundaries | next |
-| 2 | **5** Assembly in `alruna` | after 4 |
+| 2 | **5** Assembly in `alruna` | after 4; fetching Wood is done (decision 14) |
 | 3 | **6a–6e** Boot set and system volume | can start any time, beside 4 and 5 |
 | 4 | **2a** The archive as a separate boot file | with 6 |
 | 5 | **7a, 7b**, then **8** The split | after 5 and 6 |
@@ -37,7 +37,7 @@ Each open item has a label (`2a`, `6a`, ...); work and prompts refer to it by th
 
 ### Step 5: assembly in `alruna`
 
-- **5** Teach `alruna` to fetch sources, write the lock file, check images and pack them ([Assembly](#assembly)). For now its sources are directories of this repo. Each component builds with the `interfaces/` of its own source and of the sources it depends on, from the fetched checkouts ([virtual-manifests.md](virtual-manifests.md#decisions)).
+- **5** Teach `alruna` to fetch sources, write the lock file, check images and pack them ([Assembly](#assembly)). Fetching works for one source, Wood (decision 14); the other sources are still directories of this repo. Each component builds with the `interfaces/` of its own source and of the sources it depends on, from the fetched checkouts ([virtual-manifests.md](virtual-manifests.md#decisions)).
 
 ### Step 6: boot set and system volume
 
@@ -102,6 +102,18 @@ Code and other documents cite these decisions by number.
     - These still write to semihosting directly: debug output of drivers below the log server (uart-pl011), QEMU-only test checks inside components, panic and exit, the kernel's early console copy, and the test kernels' own output.
 12. **The debug kernel is a build variant of its own** (`--cfg debug_kernel`). It turns on the `DebugConsole` capability and lets it be handed to components. A production build contains none of this.
 13. **Test images are a build variant of their own** (`--cfg test_image`, set for the whole build of every test kernel). It turns on the report key that a test kernel gives a component (`DriverInit::report`). A production build contains none of this.
+
+2026-12-20:
+
+14. **Wood leaves the tree first, as the first piece of step 5.** The `userspace/wood` submodule is replaced by a checkout that `alruna` fetches.
+    - `sources.compdl` names each repo built outside the tree: its path, its git URL and a `ref` (a branch, a tag or a full commit id). There is no pinned commit.
+    - Before every build of a source, `alruna` clones it (with its submodules) when it is missing. Otherwise:
+      - at a branch or tag, it checks the remote. A checkout already there, or ahead of it, is built as it is. One that is behind fast-forwards. One that went another way fails.
+      - at a commit, it checks that commit out.
+      - It never moves a checkout with uncommitted changes. When the checkout uses jj, it prints the jj commands that would move it instead of moving it.
+      - When the remote cannot be reached, it warns and builds the checkout as it is.
+    - Wood is an application with a workspace of its own. It names Vesper's crates as git dependencies, and its own `Cargo.lock` is the authority. When `alruna` builds Wood from this tree, it patches those dependencies to the tree's crates and resolves them in a lock file of its own under `target/`, started over from Wood's whenever Wood's changes.
+    - The patch is a bridge for as long as the SDK and the interfaces live in this tree without a stable ABI: the Wood in a test image is built against the same tree as the kernel (decision 1). After the split, Wood builds on its own, and assembly takes its prebuilt ELF (decision 4).
 
 ## Three layers of a running system
 

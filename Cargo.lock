@@ -2595,14 +2595,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "room"
-version = "0.1.0"
-dependencies = [
- "log",
- "zerocopy",
-]
-
-[[package]]
 name = "root-dispatcher"
 version = "0.0.1"
 dependencies = [
@@ -4001,16 +3993,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "wad-music"
-version = "0.0.1"
-dependencies = [
- "anyhow",
- "argh",
- "room",
- "vesper-synth",
-]
-
-[[package]]
 name = "wasi"
 version = "0.11.1+wasi-snapshot-preview1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4177,30 +4159,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
-]
-
-[[package]]
-name = "wood"
-version = "0.0.1"
-dependencies = [
- "audio-client",
- "compositor-client",
- "log",
- "mailbox-client",
- "metta-compositor-core",
- "metta-meddle",
- "metta-meddle-runtime",
- "midi-synth-client",
- "midi-synth-protocol",
- "room",
- "vesper-audio-channel",
- "vesper-device-driver",
- "vesper-heap",
- "vesper-input-event",
- "vesper-io-channel",
- "vesper-log-client",
- "vesper-objects",
- "vesper-user-runtime",
 ]
 
 [[package]]

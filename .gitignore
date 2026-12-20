@@ -7,3 +7,5 @@ kernel8*
 .gdb_history
 qemu.log
 .worktrees/
+# Wood (vesper-doom), checked out by alruna (sources.compdl)
+/userspace/wood/

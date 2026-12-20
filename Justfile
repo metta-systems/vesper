@@ -98,7 +98,7 @@ qemu_test_artifacts := target_root / (boards + '-qemu+test_image' + profile_suff
 hw_artifacts    := target_root / boards_hw / target
 # The SC-55 bank trimmed to the shareware IWAD's music (`_wood-soundfont`, AUDIO-17)
 wood_soundfont      := target_root / 'wood' / 'sc55-doom1.sf2'
-# The untrimmed SC-55 bank, in the userspace/wood submodule
+# The untrimmed SC-55 bank, in Wood's checkout (sources.compdl)
 sc55_soundfont      := justfile_directory() / 'userspace/wood/room/soundfonts/SC55Soundfont-1.2b/SC-55 SoundFont v1.2b.sf2'
 # `bytes:looping:hash` of the songs `_test-wood` hears first (the title's D_INTROA once, the
 # first demo's D_E1M5 looping, at volume 64): the hash of their first 64 rendered periods as
@@ -177,8 +177,8 @@ _alruna:
 # kernel) get `--cfg test_image`, for the report key test kernels grant. `qemu`, `debug_kernel`
 # and `test_image` are no cargo features: every crate of such an image gets the cfg
 # (`doc/split.md`, decisions 11 to 13)
-_alruna-build crates board profile features='' image_features=features: _alruna
-    {{ alruna }} build --boards '{{ board }}' --profile '{{ profile }}' \
+_alruna-build crates board profile features='' image_features=features source='': _alruna
+    {{ alruna }} build --boards '{{ board }}' --profile '{{ profile }}' {{ if source != '' { '--source ' + source } else { '' } }} \
       --target-dir "{{ target_root / (board + (if image_features == '' { '' } else { '-' + replace(image_features, ',', '+') }) + profile_suffix) }}" \
       --cargo-profile {{ cargo_profile }} --features '{{ trim_start_match(trim_end_match(replace(replace(replace(',' + features + ',', ',qemu,', ','), ',debug_kernel,', ','), ',test_image,', ','), ','), ',') }}' \
       --rustflags '{{ if image_features =~ 'debug_kernel' { '--cfg debug_kernel ' } else { '' } }}{{ if image_features =~ 'qemu' { '--cfg qemu ' } else { '' } }}{{ if image_features =~ 'test_image' { '--cfg test_image ' } else { '' } }}{{ extra_rustflags }}{{ stacktrace_rustflags }}' \
@@ -378,8 +378,9 @@ _build-midi-fp-test board=boards: (_build-components board 'qemu' test_kernel_fe
 # Build Wood, the Room Doom engine's Vesper program, the MIDI synthesiser component that plays
 # its music, with the trimmed SoundFont it bundles, and the log server that writes their lines to
 # the UART, for the image configuration `board` + `image_features`; only wood-test bundles them,
-# so they are not in `user_components`
-_build-wood board=boards features='qemu' image_features=features: _wood-soundfont (_alruna-build 'wood midi-synth log-server wood-test-driver' board 'user' features image_features)
+# so they are not in `user_components`. Wood builds in its own checkout (sources.compdl), brought
+# to its ref first
+_build-wood board=boards features='qemu' image_features=features: _wood-soundfont (_alruna-build 'midi-synth log-server wood-test-driver' board 'user' features image_features) (_alruna-build 'wood' board 'user' features image_features 'metta-doom')
 
 # Build the wood-test e2e kernel: compositor-test's components plus Wood, the Room Doom engine in a window of its own
 _build-wood-test board=boards: (_build-components board 'qemu' test_kernel_features) (_build-wood board 'qemu' test_kernel_features) (_build-test-kernel 'wood-test' board)
@@ -790,11 +791,11 @@ alias t := test
 _test-device: (_alruna-build 'nucleus' boards 'nucleus' 'qemu') (_build-privileged boards 'qemu') (_build-drivers boards 'qemu')
     VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ boards }}' --profile test --rustflags '--cfg qemu' -- \
     cargo test --tests {{ target_json }} {{ rust_std }} \
-      --workspace --exclude=chainofcommand --exclude=alruna --exclude=vesper-component-metadata --exclude=makesd --exclude=fp-scan --exclude=vesper-image-build --exclude=vesper-image --exclude=metta-meddle --exclude=meddler --exclude=chainboot --exclude=sf2-trim --exclude=wad-music --exclude=vesper-synth
+      --workspace --exclude=chainofcommand --exclude=alruna --exclude=vesper-component-metadata --exclude=makesd --exclude=fp-scan --exclude=vesper-image-build --exclude=vesper-image --exclude=metta-meddle --exclude=meddler --exclude=chainboot --exclude=sf2-trim --exclude=vesper-synth
 
     VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ boards }}' --profile test --rustflags '--cfg qemu' -- \
     cargo test --doc {{ target_json }} {{ rust_std }} \
-    --workspace --exclude=chainofcommand --exclude=alruna --exclude=vesper-component-metadata --exclude=makesd --exclude=fp-scan --exclude=vesper-image-build --exclude=vesper-image --exclude=metta-meddle --exclude=meddler --exclude=chainboot --exclude=sf2-trim --exclude=wad-music --exclude=vesper-synth --exclude=vesper-boot-uart
+    --workspace --exclude=chainofcommand --exclude=alruna --exclude=vesper-component-metadata --exclude=makesd --exclude=fp-scan --exclude=vesper-image-build --exclude=vesper-image --exclude=metta-meddle --exclude=meddler --exclude=chainboot --exclude=sf2-trim --exclude=vesper-synth --exclude=vesper-boot-uart
 
 # Run one nucleus integration test binary in QEMU (rpi3), with `cfgs` (e.g. `--cfg debug_kernel`)
 # besides `--cfg qemu`
@@ -1349,7 +1350,8 @@ _test-chainboot-host: (_host-test 'vesper-chainboot-protocol' 'chainboot_protoco
 
 # Run the music synthesiser's host tests: tables, zones, envelope, pitch, loops, controllers, sequencer timing, render-split independence, no floating point; and the MIDI synthesiser component's midi_synth_v1 session (packets, chunked songs, controls, refusals, the start hashes _test-wood and _test-midi check, the peak voice count, and with vesper-synth-float's f64 engine the engine packet, the f64 engine against the integer one on the test song and on single notes, the start hash _test-midi-fp checks); midi-test's player library (the song's timing and first notes, the position, the level meter); sf2-trim's check of the test bank and wad-music's song export; and the synthesiser on the shareware IWAD's music with the trimmed SC-55 bank (what it keeps, golden hashes, the start hashes _test-wood checks)
 _test-vesper-synth: (_host-test 'vesper-synth' 'synth') (_host-test 'midi-synth' 'session') (_host-test 'midi-player' 'song') _wood-soundfont _alruna
-    cargo test -p sf2-trim -p wad-music
+    cargo test -p sf2-trim
+    CARGO_TARGET_DIR="{{ target_root }}" {{ alruna }} run --source metta-doom -- cargo test -p wad-music
     WAD_MUSIC="{{ wood_music }}" SC55_SOUNDFONT="{{ sc55_soundfont }}" RUSTFLAGS="{{ fixed_rustflags }}" {{ alruna }} run -- \
     cargo test -p vesper-synth --features=host-tests --test doom_music
 
@@ -1369,7 +1371,7 @@ _cross-clippy board=boards features='' cargo_features=trim_start_match(trim_end_
     cargo clippy {{ target_json }} \
       {{ if cargo_features != '' { '--features=' + cargo_features } else { '' } }} \
       {{ rust_std }} \
-      --workspace --exclude=chainofcommand --exclude=alruna --exclude=makesd --exclude=fp-scan --exclude=vesper-image-build --exclude=metta-meddle --exclude=meddler --exclude=sf2-trim --exclude=wad-music \
+      --workspace --exclude=chainofcommand --exclude=alruna --exclude=makesd --exclude=fp-scan --exclude=vesper-image-build --exclude=metta-meddle --exclude=meddler --exclude=sf2-trim \
       -- --deny warnings --allow deprecated
 
 # The images the workspace clippy's build scripts embed (the kernel, the components, log-test's, panel-test's, display-test's, every-test's, placement-test's and midi-test's programs, Wood)
@@ -1377,7 +1379,7 @@ _clippy-artifacts: (build boards 'qemu,test_image') (_build-components boards 'q
 
 # Run embedded clippy checks (all feature combos) and the host-test linting
 [group("lint")]
-clippy: _clippy-artifacts (_cross-clippy boards '') (_cross-clippy 'rpi5' '') (_cross-clippy boards 'noserial') (_cross-clippy boards 'qemu') (_cross-clippy boards 'noserial,qemu') (_cross-clippy boards 'jtag') (_cross-clippy boards 'noserial,jtag') (build boards 'qemu,debug_kernel') (_cross-clippy boards 'debug_kernel') (_cross-clippy boards 'qemu,debug_kernel') (_cross-clippy boards 'qemu,fp_trap_test') (_cross-clippy boards 'mmu') (_clippy-fp boards '') (_clippy-fp boards 'qemu') _clippy-host
+clippy: _clippy-artifacts (_cross-clippy boards '') (_cross-clippy 'rpi5' '') (_cross-clippy boards 'noserial') (_cross-clippy boards 'qemu') (_cross-clippy boards 'noserial,qemu') (_cross-clippy boards 'jtag') (_cross-clippy boards 'noserial,jtag') (build boards 'qemu,debug_kernel') (_cross-clippy boards 'debug_kernel') (_cross-clippy boards 'qemu,debug_kernel') (_cross-clippy boards 'qemu,fp_trap_test') (_cross-clippy boards 'mmu') (_clippy-fp boards '') (_clippy-fp boards 'qemu') _clippy-wood _clippy-host
 
 # Cross-clippy the FP/SIMD components for the hard-float target they are built for (`qemu` as
 # `--cfg qemu`)
@@ -1456,9 +1458,9 @@ _cross-clippy-log board=boards features='': _alruna
 # Lint just the log crates: the target build with and without `qemu`, and their host tests (much shorter than `clippy`)
 _clippy-log: (_cross-clippy-log boards '') (_cross-clippy-log boards 'qemu') _clippy-log-host
 
-# Cross-clippy only Wood (the Room engine's Vesper program) for a board with a feature set
+# Cross-clippy only Wood (the Room engine's Vesper program, in its own checkout) for a board with a feature set
 _cross-clippy-wood board=boards features='': _alruna
-    VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ board }}' --profile lint \
+    CARGO_TARGET_DIR="{{ target_root }}" VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ board }}' --profile lint --source metta-doom \
       --rustflags '{{ if features =~ 'qemu' { '--cfg qemu' } else { '' } }}' -- \
     cargo clippy {{ target_json }} \
       {{ rust_std }} \
@@ -1493,7 +1495,9 @@ _clippy-vesper-synth: _alruna (_host-clippy 'vesper-synth' 'synth') (_host-clipp
     cargo clippy -Zjson-target-spec --target='{{ justfile_directory() / 'targets' / fp_target + '.json' }}' {{ rust_std }} \
       -p vesper-synth-float -p midi-synth-fp \
       -- --deny warnings --allow deprecated
-    RUSTFLAGS="{{ fixed_rustflags }}" cargo clippy -p sf2-trim -p wad-music --all-targets -- --deny warnings --allow deprecated
+    RUSTFLAGS="{{ fixed_rustflags }}" cargo clippy -p sf2-trim --all-targets -- --deny warnings --allow deprecated
+    CARGO_TARGET_DIR="{{ target_root }}" RUSTFLAGS="{{ fixed_rustflags }}" {{ alruna }} run --source metta-doom -- \
+    cargo clippy -p wad-music --all-targets -- --deny warnings --allow deprecated
 
 # Check that Wood's music synthesiser calls no soft-float routine in its target build (AUDIO-9: integer only): the vesper-synth library, and the linked MIDI synthesiser component, which must hold none of them; the core library is checked too, to show the pattern finds them
 _synth-no-float: (_alruna-build 'midi-synth' boards 'user')
@@ -1536,12 +1540,13 @@ _synth-fp-vectorized: (_build-midi-synth-fp boards 'qemu')
     echo "mix_run: $total instructions, $multiplies fmul and $adds fadd on two f64 lanes"
     [ "$multiplies" -gt 0 ] && [ "$adds" -gt 0 ] || { echo "the f64 mixing loop is not vectorized"; exit 1; }
 
-# Trim the SC-55 SoundFont to the programs and drum notes of the shareware IWAD's music (AUDIO-17), into target/wood/sc55-doom1.sf2: wad-music (in the userspace/wood submodule) exports the songs as MIDI, converted by Room's mus2midi as the game does, and sf2-trim keeps what they play
-_wood-soundfont:
+# Trim the SC-55 SoundFont to the programs and drum notes of the shareware IWAD's music (AUDIO-17), into target/wood/sc55-doom1.sf2: wad-music (in Wood's checkout, brought to its ref first) exports the songs as MIDI, converted by Room's mus2midi as the game does, and sf2-trim keeps what they play
+_wood-soundfont: _alruna
     #!/usr/bin/env bash
     set -euo pipefail
     rm -rf "{{ wood_music }}"
-    cargo run -q -p wad-music -- --wad userspace/wood/wad/doom1.wad --out-dir "{{ wood_music }}"
+    CARGO_TARGET_DIR="{{ target_root }}" {{ alruna }} run --source metta-doom -- \
+      cargo run -q -p wad-music -- --wad "{{ justfile_directory() / 'userspace/wood/wad/doom1.wad' }}" --out-dir "{{ wood_music }}"
     cargo run -q -p sf2-trim -- \
       --soundfont "{{ sc55_soundfont }}" \
       --output "{{ wood_soundfont }}" "{{ wood_music }}"/*.mid
@@ -1676,10 +1681,9 @@ deps-upper: && deps-up
 deps-upperer: && deps-up
   cargo upgrade --incompatible --verbose
 
-# Fetch the git submodules, prepare local dev tools and set-up git hooks
+# Prepare local dev tools and set-up git hooks
 [group("maintenance")]
 setup-local-dev:
-    git submodule update --init --recursive
     which cargo-binstall || cargo install cargo-binstall
     commit-emoji --help || cargo binstall -y commit-emoji
     commit-emoji -i

@@ -1,0 +1,12 @@
+// The repos built outside this tree. Before each build of one, alruna clones
+// it to `path` when it is missing, otherwise brings it to `ref` (a branch, a
+// tag or a full commit id); see build/alruna/src/sources.rs.
+
+// The URL the sources' manifests name this tree's crates by: alruna patches
+// those dependencies to the crates here.
+tree git="https://github.com/metta-systems/vesper.git"
+
+// Wood: the Room Doom engine as a Vesper program, its song-export tool, and the
+// shareware IWAD (wad/) and SC-55 SoundFont (room/soundfonts/) that wood-test
+// and `_wood-soundfont` read
+source "metta-doom" path="userspace/wood" git="git@github.com:metta-systems/vesper-doom.git" ref="split"

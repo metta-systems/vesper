@@ -14,8 +14,6 @@ jobs:
     steps:
       - name: "Checkout Repository"
         uses: actions/checkout@v6.0.2
-        with:
-          submodules: recursive
       - uses: "./.github/shared/setup"
       - run: just fmt-check
 
@@ -31,8 +29,6 @@ jobs:
     steps:
       - name: "Checkout Repository"
         uses: actions/checkout@v6.0.2
-        with:
-          submodules: recursive
       - uses: "./.github/shared/setup"
       - uses: "./.github/shared/build-deps"
       - run: just clippy
@@ -49,8 +45,6 @@ jobs:
     steps:
       - name: "Checkout Repository"
         uses: actions/checkout@v6.0.2
-        with:
-          submodules: recursive
       - uses: "./.github/shared/setup"
       - uses: "./.github/shared/build-deps"
       - uses: "./.github/shared/qemu"

@@ -12,7 +12,7 @@ Maintainer decisions, 2026-12-12:
 - `just test` runs the virtual check too, so it fails until every finding is fixed.
 - The workspaces are made outside the tree (the temporary directory's `vesper-virtual`), so the tree's `.cargo/config.toml`, `clippy.toml`, toolchain file and Justfile do not leak into the copies; `alruna` writes their own.
 - The build output is removed after each run (`--keep` keeps it for the next), and `just virtual-clean` removes everything.
-- `metta-doom` is checked like the others for now, its files copied out of the Wood submodule. Later it will be completely independent and tested on its own.
+- `metta-doom` is not rehearsed: it is a repo of its own already (vesper-doom), which `alruna` checks out and builds against this tree ([split.md](split.md#decisions), decision 14). Wood still uses `compositor-core`, which is in `metta-gui`, outside its planned graph.
 - `.if` files are found only through the include directories the build tooling passes to Meddle: `alruna` knows the shape of the build. Build scripts and interface files never include a parent path (`..`). The directories are listed once, in `build/profiles.kdl`; in a virtual workspace each is looked up in the repo's own copy, then in those of the repos it depends on. Every cargo run that builds interfaces goes through `alruna`, host tests included; rust-analyzer gets the directories through its own settings.
 - A build sees the interface directories of its own repo and of the repos it depends on, never of the others in the image. Image assembly needs none: it matches the imports and exports the ELFs record.
 - Every repo keeps its interfaces in `interfaces/` at its root, as this tree does, so the one directory name in `build/profiles.kdl` covers all repos. A repo manifest that lists its own interface directories may come later, for repos with a more complex layout.
@@ -104,13 +104,12 @@ boot files).
 ### Dependencies across the planned repo graph
 
 What `just virtual-check --graph-only` reports against the tables and arrows of
-[split-repos.md](split-repos.md), 16 dependencies:
+[split-repos.md](split-repos.md), 15 dependencies:
 
 | From | To | Dependencies |
 |---|---|---|
 | `vesper-rig`, `vesper-driver-rig` | `vesper-nucleus` | `libs/print` (in the rig) and `libs/address` (in the driver rig) have dev-dependencies on `libs/boot`, `libs/console`, `libs/log`, `libs/test`: their device tests run on the kernel's test harness (8) |
 | `metta-system` | `metta-gui` | `userspace/shell` on `compositor-core` and `libs/graphics` (2) |
-| `metta-doom` | `metta-gui` | `userspace/wood/vesper` on `compositor-core` (1) |
 | `vesper` | `metta-gui` | the window-events test (`userspace/tests/compositor/events`) on `compositor-core` (1) |
 | `vesper` | `vesper-bsp-bcm` | the mailbox test client on `drivers/mailbox`, the tone test on `drivers/audio-pwm-bcm2835` (2) |
 | `vesper` | `metta-synth` | the midi-player test on `userspace/midi-synth/protocol` and `userspace/synth` (2) |

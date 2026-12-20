@@ -7,6 +7,10 @@ runs:
       uses: actions-rust-lang/setup-rust-toolchain@v1.15.2
       with:
         rustflags: ""
+    # sources.compdl names Wood's repo by its SSH URL; the runners have no SSH key
+    - name: "Fetch GitHub repos over HTTPS"
+      shell: bash
+      run: git config --global url."https://github.com/".insteadOf "git@github.com:"
     - name: "Install Just"
       uses: "taiki-e/install-action@just"
     - name: "Print Rust Version"

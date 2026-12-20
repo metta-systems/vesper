@@ -51,7 +51,7 @@ You can override the name of mounted sdcard volume by specifying env variable `V
 just setup-local-dev
 ```
 
-This also fetches the git submodules: Wood, the Doom engine as a Vesper program, at `userspace/wood` (the [vesper-doom](https://github.com/metta-systems/vesper-doom) repository), and inside it the SC-55 SoundFont Wood plays its music with; to fetch only them, run `git submodule update --init --recursive`.
+Wood, the Doom engine as a Vesper program (the [vesper-doom](https://github.com/metta-systems/vesper-doom) repository, with the SC-55 SoundFont Wood plays its music with), is cloned into `userspace/wood` by the first build that needs it, and brought to the latest commit of the branch `sources.compdl` names before every build after that. Work on Wood happens in that checkout: commits there are built as they are.
 
 ### To build kernel and run it in QEMU emulator
 

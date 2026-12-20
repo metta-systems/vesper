@@ -1,6 +1,7 @@
 // The future repos of the split (doc/split-repos.md), each a virtual manifest: `alruna virtual`
 // builds and tests every one as a workspace of its own, from copies of its crates, before any
-// crate moves (doc/virtual-manifests.md). Listed in the order they build.
+// crate moves (doc/virtual-manifests.md). Listed in the order they build. metta-doom is a repo
+// of its own already (sources.compdl).
 
 source "vesper-build" rel="virtual/vesper-build.compdl"
 source "vesper-rig" rel="virtual/vesper-rig.compdl"
@@ -12,6 +13,5 @@ source "vesper-bsp-bcm" rel="virtual/vesper-bsp-bcm.compdl"
 source "metta-system" rel="virtual/metta-system.compdl"
 source "metta-gui" rel="virtual/metta-gui.compdl"
 source "metta-synth" rel="virtual/metta-synth.compdl"
-source "metta-doom" rel="virtual/metta-doom.compdl"
 source "vesper-nucleus" rel="virtual/vesper-nucleus.compdl"
 source "vesper" rel="virtual/vesper.compdl"

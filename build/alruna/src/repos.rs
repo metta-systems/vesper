@@ -129,6 +129,7 @@ pub fn check(settings: &Settings, request: &Virtual) -> Result<bool> {
                 cargo_profile: "release".to_owned(),
                 features: String::new(),
                 rustflags: format!("--cfg qemu {}", step.rustflags).trim().to_owned(),
+                source: None,
                 crates: step.packages.clone(),
             };
             for command in settings.cargo_builds(&build, &place)? {
@@ -252,6 +253,7 @@ fn place(repos: &[Repo], index: usize, directory: &Path) -> Place {
             .into_iter()
             .map(|reached| directory.join(&repos[reached].name))
             .collect(),
+        config: Vec::new(),
     }
 }
 
@@ -827,16 +829,16 @@ pub fn untested_packages<'a>(repo: &Repo, packages: &'a [Package]) -> Vec<&'a st
     repo.package_names(packages, |krate| krate.host || !krate.device_tests)
 }
 
-fn read_text(path: &Path) -> Result<String> {
+pub(crate) fn read_text(path: &Path) -> Result<String> {
     fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))
 }
 
-fn document(text: &str) -> Result<KdlDocument> {
+pub(crate) fn document(text: &str) -> Result<KdlDocument> {
     KdlDocument::parse_v2(text).map_err(|error| anyhow!("{error:?}"))
 }
 
 /// The positional values of `node`, all strings.
-fn arguments(node: &KdlNode) -> Result<Vec<String>> {
+pub(crate) fn arguments(node: &KdlNode) -> Result<Vec<String>> {
     node.entries()
         .iter()
         .filter(|entry| entry.name().is_none())
@@ -851,12 +853,12 @@ fn arguments(node: &KdlNode) -> Result<Vec<String>> {
 }
 
 /// The `N` values of `values`; `what` says what is expected.
-fn exactly<const N: usize>(values: Vec<String>, what: &str) -> Result<[String; N]> {
+pub(crate) fn exactly<const N: usize>(values: Vec<String>, what: &str) -> Result<[String; N]> {
     <[String; N]>::try_from(values).map_err(|values| anyhow!("{what}, not {} values", values.len()))
 }
 
 /// The string property `key` of `node`, if set.
-fn text_property(node: &KdlNode, key: &str) -> Result<Option<String>> {
+pub(crate) fn text_property(node: &KdlNode, key: &str) -> Result<Option<String>> {
     node.get(key)
         .map(|found| {
             found

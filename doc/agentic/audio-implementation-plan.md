@@ -67,7 +67,7 @@ effects) and P-AUDIO-5 (music), each checked in QEMU; their board checks are bel
 - Music alone, to debug it on the board: `just _boot-midi-test` (image
   `kernel/tests/midi-test`) plays its test song (Bach's Prelude in C, with GeneralUser
   GS trimmed to it, in `userspace/midi-synth/fixtures`; Doom's music stays with Wood in
-  the vesper-doom submodule) looping at volume 64 through the MIDI synthesiser and the
+  the vesper-doom repo) looping at volume 64 through the MIDI synthesiser and the
   jack, with nothing else running (no Wood, effects, compositor or USB). Its player
   (`userspace/tests/audio/midi-player`) logs Wood's music summary every 256 periods plus
   the level, the synthesiser's peak voices (`midi_synth_v1.voices`) and the song

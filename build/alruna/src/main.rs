@@ -16,10 +16,15 @@
 //!
 //! `virtual` builds and tests every future repo of the split as a workspace of
 //! its own, from copies of its crates (see [`repos`]).
+//!
+//! `build --source` and `run --source` work in a repo built outside this tree,
+//! checked out at its ref and patched onto this tree's crates (see
+//! [`sources`]).
 
 mod components;
 mod config;
 mod repos;
+mod sources;
 
 use {
     anyhow::{Context, Result, bail},
@@ -43,6 +48,9 @@ struct Arguments {
     /// the KDL config of the build profiles
     #[argh(option)]
     profiles: PathBuf,
+    /// the list of repos built outside this tree (default: sources.compdl)
+    #[argh(option, default = "PathBuf::from(sources::LIST)")]
+    sources: PathBuf,
     #[argh(subcommand)]
     action: Action,
 }
@@ -93,6 +101,8 @@ struct Place {
     root: PathBuf,
     /// The directories the files are looked for in, in order
     search: Vec<PathBuf>,
+    /// The `--config` settings cargo runs with here
+    config: Vec<String>,
 }
 
 impl Place {
@@ -101,6 +111,15 @@ impl Place {
         Ok(Self {
             root: env::current_dir()?,
             search: vec![PathBuf::new()],
+            config: Vec::new(),
+        })
+    }
+
+    /// Where a build runs: in the source named `source` of the list at
+    /// `sources` (see [`sources::place`]), else here.
+    fn of(source: Option<&str>, sources: &Path) -> Result<Self> {
+        source.map_or_else(Self::here, |name| {
+            sources::place(&env::current_dir()?, sources, name)
         })
     }
 
@@ -170,6 +189,9 @@ struct Build {
     /// more rustflags, after the resolved ones
     #[argh(option, default = "String::new()")]
     rustflags: String,
+    /// the repo of the source list the crates are in (default: this tree)
+    #[argh(option)]
+    source: Option<String>,
     /// the crates
     #[argh(positional)]
     crates: Vec<String>,
@@ -190,6 +212,10 @@ struct Run {
     /// more rustflags, after the resolved ones
     #[argh(option, default = "String::new()")]
     rustflags: String,
+    /// run in this repo of the source list (default: this tree); cargo gets
+    /// its settings
+    #[argh(option)]
+    source: Option<String>,
     /// the program
     #[argh(positional)]
     program: String,
@@ -493,6 +519,9 @@ impl Settings<'_> {
                 &target,
             ))
             .env("CARGO_TARGET_DIR", &build.target_dir);
+        for setting in &place.config {
+            command.args(["--config", setting]);
+        }
         self.apply(command, profile, flags, place)
     }
 
@@ -528,7 +557,6 @@ fn main() -> Result<ExitCode> {
         .with_context(|| format!("in {}", arguments.profiles.display()))?;
 
     let hard_float = HardFloat::read()?;
-    let place = Place::here()?;
     let settings = |boards, verbose| Settings {
         bsp: &bsp,
         profiles: &profiles,
@@ -538,6 +566,7 @@ fn main() -> Result<ExitCode> {
     };
     let succeeded = match arguments.action {
         Action::Build(build) => {
+            let place = Place::of(build.source.as_deref(), &arguments.sources)?;
             let mut succeeded = true;
             for command in settings(&build.boards, true).cargo_builds(&build, &place)? {
                 succeeded = succeeded && execute(command)?;
@@ -545,9 +574,24 @@ fn main() -> Result<ExitCode> {
             succeeded
         }
         Action::Run(run) => {
+            let place = Place::of(run.source.as_deref(), &arguments.sources)?;
             let settings = settings(&run.boards, true);
             let mut command = Command::new(&run.program);
-            command.args(&run.arguments);
+            command.current_dir(&place.root);
+            match run.arguments.split_first() {
+                // After the subcommand: an external one (clippy) passes them on
+                // to the cargo it runs, which it does not for settings before it.
+                Some((subcommand, rest)) if run.program == "cargo" => {
+                    command.arg(subcommand);
+                    for setting in &place.config {
+                        command.args(["--config", setting]);
+                    }
+                    command.args(rest);
+                }
+                _ => {
+                    command.args(&run.arguments);
+                }
+            }
             let command = match &run.profile {
                 Some(profile_name) => {
                     let profile = profiles.profile(profile_name)?;
@@ -611,6 +655,7 @@ mod tests {
         let here = Place {
             root: PathBuf::from("/tree"),
             search: vec![PathBuf::new()],
+            config: Vec::new(),
         };
         assert_eq!(flags("plain", &here, ""), "-D x -C cpu");
         assert_eq!(
@@ -634,6 +679,7 @@ mod tests {
             search: ["own", "rig", "build"]
                 .map(|repo| scratch.join(repo))
                 .to_vec(),
+            config: Vec::new(),
         };
         assert_eq!(place.find("linker/l.ld"), scratch.join("rig/linker/l.ld"));
         assert_eq!(
@@ -662,6 +708,7 @@ mod tests {
         let place = Place {
             root: PathBuf::from("/v/drivers"),
             search: vec![PathBuf::from("/v/drivers")],
+            config: Vec::new(),
         };
         assert_eq!(
             rustflags(
@@ -755,6 +802,7 @@ mod tests {
             cargo_profile: "dev".into(),
             features: "qemu,fp".into(),
             rustflags: String::new(),
+            source: None,
             crates: vec!["one".into(), "two".into()],
         };
         let profile = profiles.profile("linked").unwrap();
