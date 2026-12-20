@@ -32,8 +32,6 @@ libcpu = { workspace = true }
 libexception = { workspace = true }
 libkicktest = { workspace = true }
 libobject = { workspace = true }
-# libqemu's semihosting print macros expand to ::libprint::format_cstr().
-libprint = { workspace = true }
 libqemu = { workspace = true }
 nucleus = { workspace = true, features = ["smp_test"] }
 # The generated `components.rs` reads the archive through it.

@@ -24,11 +24,14 @@ default = []
 # aarch64-cpu = { workspace = true }
 liblocking = { workspace = true }
 liblog = { workspace = true }
-libprint = { workspace = true }
-libqemu = { workspace = true }
 # libtime = { workspace = true }
 
 # libtest = { workspace = true }
+
+# The semihosting mirror of the log, under `qemu` only (cargo reads `--cfg` from RUSTFLAGS).
+[target.'cfg(qemu)'.dependencies]
+libprint = { workspace = true }
+libqemu = { workspace = true }
 
 # Tests are offloaded to kernel integration tests binary.
 [lib]

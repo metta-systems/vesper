@@ -14,7 +14,7 @@
 //! Before its MMU is on the core clears no BSS, takes no lock and does no atomic
 //! read-modify-write: those do not complete on Non-cacheable memory on the Pi's cores.
 //! With the MMU on it sets its bit in [`ONLINE`] with a cacheable atomic, which the boot
-//! core reads at EL1 ([`wait_online`]), and parks.
+//! core, its own bit set, reads at EL1 ([`wait_online`]), and parks.
 
 use {
     crate::{cores::Cores, cpu_start::LoadedCpuStart, el_switch},
@@ -208,9 +208,13 @@ pub fn release(
     crate::early_println!("🥾 Released cores {released:#06b}");
 }
 
-/// At EL1 on the boot core: wait until every released core is online, at most
-/// [`ONLINE_TIMEOUT_MS`], and report. Returns the online cores, by logical index.
+/// At EL1 on the boot core: mark the boot core online, wait until every released core is
+/// online, at most [`ONLINE_TIMEOUT_MS`], and report. Returns the online cores, by logical
+/// index, the boot core's included.
 pub fn wait_online() -> u64 {
+    let boot = nucleus::core_record::current().index as usize;
+    ONLINE.affinity[boot].store(CoreAffinity::current().bits(), Ordering::Relaxed);
+    ONLINE.mask.fetch_or(1 << boot, Ordering::Release);
     let released = RELEASED.load(Ordering::Relaxed);
     let ticks = CNTFRQ_EL0.get() * ONLINE_TIMEOUT_MS / 1000;
     let start = CNTPCT_EL0.get();
@@ -234,7 +238,8 @@ pub fn released_cores() -> u64 {
     RELEASED.load(Ordering::Relaxed)
 }
 
-/// The secondary cores online, by logical index (at EL1).
+/// The cores online, by logical index, the boot core's included (at EL1, after
+/// [`wait_online`]).
 pub fn online_cores() -> u64 {
     ONLINE.mask.load(Ordering::Acquire)
 }
@@ -280,8 +285,8 @@ fn coherency_round(index: u32) {
     COHERENCY.done.fetch_or(1 << index, Ordering::Release);
 }
 
-/// The boot core's part of the coherency round, at EL1 with the online cores waiting:
-/// start it, add its own share, wait for `online` to finish (at most
+/// The boot core's part of the coherency round, at EL1 with the secondary cores waiting:
+/// start it, add its own share, wait for the secondary cores `online` to finish (at most
 /// [`ONLINE_TIMEOUT_MS`]). Returns the cores that finished and the counter.
 #[cfg(feature = "smp_test")]
 pub fn coherency_check(online: u64) -> (u64, u64) {

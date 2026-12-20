@@ -20,11 +20,12 @@ default = []
 cfg-if = { workspace = true }
 # The target record (`target_record!`).
 libimage = { workspace = true }
-# libqemu's semihosting print macros expand to ::libprint::format_cstr().
-libobject = { workspace = true }
-libprint = { workspace = true }
 libqemu = { workspace = true }
 libstacktrace = { workspace = true }
+
+# The debug console a panic is also reported on (cargo reads `--cfg` from RUSTFLAGS).
+[target.'cfg(debug_kernel)'.dependencies]
+libobject = { workspace = true }
 
 [lib]
 # EL0-only no_std code: no test harness or panic handler on the target.

@@ -784,14 +784,17 @@ virtual-clean: _alruna
 alias t := test
 
 # Run device crate tests in QEMU (rpi3) --verbose
+# vesper-image is left out: its tests are host tests (`_test-platform-host`), and its
+# dev-dependency turns on `libcomponent-metadata/alloc`, which a workspace test run would
+# give the nucleus and Kickstart, who have no allocator.
 _test-device: (_alruna-build 'nucleus' boards 'nucleus' 'qemu') (_build-privileged boards 'qemu') (_build-drivers boards 'qemu')
     VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ boards }}' --profile test --rustflags '--cfg qemu' -- \
     cargo test --tests {{ target_json }} {{ rust_std }} \
-      --workspace --exclude=chainofcommand --exclude=alruna --exclude=vesper-component-metadata --exclude=makesd --exclude=fp-scan --exclude=vesper-image-build --exclude=metta-meddle --exclude=meddler --exclude=chainboot --exclude=sf2-trim --exclude=wad-music --exclude=vesper-synth
+      --workspace --exclude=chainofcommand --exclude=alruna --exclude=vesper-component-metadata --exclude=makesd --exclude=fp-scan --exclude=vesper-image-build --exclude=vesper-image --exclude=metta-meddle --exclude=meddler --exclude=chainboot --exclude=sf2-trim --exclude=wad-music --exclude=vesper-synth
 
     VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ boards }}' --profile test --rustflags '--cfg qemu' -- \
     cargo test --doc {{ target_json }} {{ rust_std }} \
-    --workspace --exclude=chainofcommand --exclude=alruna --exclude=vesper-component-metadata --exclude=makesd --exclude=fp-scan --exclude=vesper-image-build --exclude=metta-meddle --exclude=meddler --exclude=chainboot --exclude=sf2-trim --exclude=wad-music --exclude=vesper-synth --exclude=vesper-boot-uart
+    --workspace --exclude=chainofcommand --exclude=alruna --exclude=vesper-component-metadata --exclude=makesd --exclude=fp-scan --exclude=vesper-image-build --exclude=vesper-image --exclude=metta-meddle --exclude=meddler --exclude=chainboot --exclude=sf2-trim --exclude=wad-music --exclude=vesper-synth --exclude=vesper-boot-uart
 
 # Run one nucleus integration test binary in QEMU (rpi3), with `cfgs` (e.g. `--cfg debug_kernel`)
 # besides `--cfg qemu`

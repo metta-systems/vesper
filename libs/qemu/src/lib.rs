@@ -83,6 +83,10 @@ pub mod semihosting {
     pub use crate::{semi_print as print, semi_println as println};
 }
 
+// For the print macros, so their callers need not depend on libprint.
+#[doc(hidden)]
+pub use libprint as __libprint;
+
 #[macro_export]
 macro_rules! semi_print {
     // semi::print!("a {} event", "log")
@@ -91,7 +95,7 @@ macro_rules! semi_print {
         {
             let mut buf = [0_u8; 4096]; // Increase this buffer size to allow dumping larger panic texts.
             $crate::semihosting::sys_write0_call(
-                ::libprint::format_cstr(&mut buf, core::format_args!($($arg)+)).unwrap(),
+                $crate::__libprint::format_cstr(&mut buf, core::format_args!($($arg)+)).unwrap(),
             );
         }
         #[cfg(not(qemu))]
@@ -107,7 +111,7 @@ macro_rules! semi_println {
         {
             let mut buf = [0_u8; 4096]; // Increase this buffer size to allow dumping larger panic texts.
             $crate::semihosting::sys_write0_call(
-                ::libprint::format_cstr(&mut buf, core::format_args_nl!("")).unwrap(),
+                $crate::__libprint::format_cstr(&mut buf, core::format_args_nl!("")).unwrap(),
             );
         }
         #[cfg(not(qemu))]
@@ -119,7 +123,7 @@ macro_rules! semi_println {
         {
             let mut buf = [0_u8; 4096]; // Increase this buffer size to allow dumping larger panic texts.
             $crate::semihosting::sys_write0_call(
-                ::libprint::format_cstr(&mut buf, core::format_args_nl!($($arg)+)).unwrap(),
+                $crate::__libprint::format_cstr(&mut buf, core::format_args_nl!($($arg)+)).unwrap(),
             );
         }
         #[cfg(not(qemu))]

@@ -103,19 +103,19 @@ boot files).
 
 ### Dependencies across the planned repo graph
 
-From `cargo metadata` against the tables and arrows of [split-repos.md](split-repos.md):
+What `just virtual-check --graph-only` reports against the tables and arrows of
+[split-repos.md](split-repos.md), 16 dependencies:
 
 | From | To | Dependencies |
 |---|---|---|
-| `vesper-rig` | `vesper-nucleus` | `libs/print` and `libs/address` have dev-dependencies on `libs/boot`, `libs/console`, `libs/log`, `libs/test`: their device tests run on the kernel's test harness |
-| `vesper-rig` | `vesper-driver-rig` | `libs/heap` on `libs/device-driver` ([open point 7](split-repos.md#open-points)) |
-| `vesper-interfaces` | `vesper-driver-rig` | `libs/log-client` on `libs/device-driver` (open point 7) |
-| `metta-system`, `metta-gui`, `metta-synth`, `metta-doom` | `vesper-driver-rig` | the dispatcher, log server, shell, compositor, framebuffer, midi-synth and Wood on `libs/device-driver` (open point 7) |
-| `metta-system` | `metta-gui` | `userspace/shell` on `compositor-core` and `libs/graphics` |
-| `metta-doom` | `metta-gui` | `userspace/wood/vesper` on `compositor-core` |
+| `vesper-rig`, `vesper-driver-rig` | `vesper-nucleus` | `libs/print` (in the rig) and `libs/address` (in the driver rig) have dev-dependencies on `libs/boot`, `libs/console`, `libs/log`, `libs/test`: their device tests run on the kernel's test harness (8) |
+| `metta-system` | `metta-gui` | `userspace/shell` on `compositor-core` and `libs/graphics` (2) |
+| `metta-doom` | `metta-gui` | `userspace/wood/vesper` on `compositor-core` (1) |
+| `vesper` | `metta-gui` | the window-events test (`userspace/tests/compositor/events`) on `compositor-core` (1) |
+| `vesper` | `vesper-bsp-bcm` | the mailbox test client on `drivers/mailbox`, the tone test on `drivers/audio-pwm-bcm2835` (2) |
+| `vesper` | `metta-synth` | the midi-player test on `userspace/midi-synth/protocol` and `userspace/synth` (2) |
 
-The split of `libs/device-driver` clears most rows. The shell and Wood using `compositor-core`, and
-the rig's device tests using the nucleus's test harness, are new.
+The device tests are dev-dependencies only; the others are normal ones.
 
 ### Files reached outside a crate (only a copy catches these)
 

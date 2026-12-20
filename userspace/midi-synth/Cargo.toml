@@ -31,8 +31,6 @@ libdevice-driver = { workspace = true }
 libheap = { workspace = true }
 libmeddle-runtime = { workspace = true }
 libobject = { workspace = true }
-# libqemu's semihosting print macros expand to ::libprint::format_cstr().
-libprint = { workspace = true }
 liblog-client = { workspace = true }
 libuser = { workspace = true }
 midi-synth-server = { workspace = true }

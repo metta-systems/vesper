@@ -60,7 +60,7 @@ pub fn run() {
         .expect("AddressSpace bound");
     assert_eq!(boot_table_binding.address(), keytable_addr);
     assert_eq!(boot_table_binding.size_bits(), BOOT_TABLE_SIZE_BITS);
-    {
+    let boot_untyped_bytes = {
         // SAFETY: bootstrap retained the initialized, private boot carve;
         // no SVC or mutable table access occurs while this borrow is live.
         let boot_table = unsafe { &*KeyTable::at_carve(keytable_addr) };
@@ -97,7 +97,8 @@ pub fn run() {
                 <= u64::try_from(boot_region.watermark_bytes()).unwrap(),
             "the full type-derived boot KeyTable carve must be charged"
         );
-    }
+        boot_region.size()
+    };
 
     // We have the boot AddressSpace's keys here, can use:
     // Prototype status: use only the key actually issued to this boot AddressSpace.
@@ -195,9 +196,8 @@ pub fn run() {
         ),
         Err(CapError::InvalidOperation)
     ));
-    // A table of 2^20 type-sized entries (plus counters) takes about half of
-    // the boot Untyped; its guard must fit the 12 guard bits such a table
-    // leaves.
+    // A table of 2^20 type-sized entries (plus counters); its guard must fit
+    // the 12 guard bits such a table leaves.
     untyped
         .retype(
             ObjectType::KEY_TABLE,
@@ -209,14 +209,16 @@ pub fn run() {
             Rights::all(),
         )
         .unwrap_or_else(|error| panic!("large table Retype failed: {:?}", error.code()));
-    // A second one is too large for the boot Untyped's remaining range and
-    // fails the reservation instead.
+    // A batch of more such tables than the whole boot Untyped holds is too
+    // large for its remaining range, whatever its size: the reservation fails
+    // before the destination slots are looked at.
+    let too_many_tables = u32::try_from(boot_untyped_bytes / KeyTable::carve_size(20) + 1).unwrap();
     assert!(matches!(
         untyped.retype(
             ObjectType::KEY_TABLE,
             20,
             0xFED,
-            1,
+            too_many_tables,
             &self_table,
             KeySlot(14).0,
             Rights::all(),

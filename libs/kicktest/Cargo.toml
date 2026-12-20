@@ -31,8 +31,6 @@ libexception = { workspace = true }
 libimage = { workspace = true }
 libirqchip = { workspace = true }
 libobject = { workspace = true }
-# libqemu's semihosting print macros expand to ::libprint::format_cstr().
-libprint = { workspace = true }
 libqemu = { workspace = true }
 nucleus = { workspace = true }
 

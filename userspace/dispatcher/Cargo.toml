@@ -21,8 +21,6 @@ host-tests = []
 
 # The program itself only builds for Vesper; host tests use the library.
 [target.'cfg(target_os = "vesper")'.dependencies]
-# libqemu's semihosting print macros expand to ::libprint::format_cstr().
-libprint = { workspace = true }
 libdevice-driver = { workspace = true }
 libobject = { workspace = true }
 libuser = { workspace = true }

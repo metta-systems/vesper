@@ -137,10 +137,16 @@ pub fn run() -> ! {
     let released = smp::released_cores();
     // `el1_entry` already waited for the released cores.
     let online = smp::online_cores();
+    let boot_bit = 1 << boot.index;
+    let secondaries = online & !boot_bit;
     let mut passed = true;
 
     passed &= check(
-        online == released,
+        online & boot_bit != 0 && smp::reported_affinity(boot.index as usize) == boot.affinity,
+        format_args!("the boot core is online with its own affinity: {online:#06b}"),
+    );
+    passed &= check(
+        secondaries == released,
         format_args!(
             "every released core is online: released {released:#06b}, online {online:#06b}"
         ),
@@ -157,17 +163,16 @@ pub fn run() -> ! {
     for index in indices(online) {
         let affinity = smp::reported_affinity(index);
         early_println!("smp-test: core {index} online, affinity {affinity:#x}");
-        let shared = affinity == boot.affinity
-            || indices(online)
-                .any(|other| other != index && smp::reported_affinity(other) == affinity);
+        let shared = indices(online)
+            .any(|other| other != index && smp::reported_affinity(other) == affinity);
         passed &= check(!shared, format_args!("core {index}'s affinity is its own"));
     }
 
-    let (done, counter) = smp::coherency_check(online);
-    let expected = smp::COHERENCY_ROUNDS * (u64::from(online.count_ones()) + 1);
+    let (done, counter) = smp::coherency_check(secondaries);
+    let expected = smp::COHERENCY_ROUNDS * u64::from(online.count_ones());
     passed &= check(
-        done == online,
-        format_args!("every online core finished the coherency round: {done:#06b}"),
+        done == secondaries,
+        format_args!("every secondary core finished the coherency round: {done:#06b}"),
     );
     passed &= check(
         counter == expected,
@@ -177,7 +182,7 @@ pub fn run() -> ! {
     // The nucleus with its interrupt controller: the secondaries waiting in its idle loop
     // prepare themselves at the controller once it is installed.
     let mut boot = BootObjects::bootstrap();
-    for index in indices(online) {
+    for index in indices(secondaries) {
         let result = round_trip(index);
         passed &= check(
             result.is_ok(),

@@ -32,7 +32,6 @@ libdevicetree = { workspace = true }
 liblocking = { workspace = true }
 liblog = { workspace = true }
 libmachine = { workspace = true }
-libprint = { workspace = true }
 libtime = { workspace = true }
 libqemu = { workspace = true }
 seahash = { workspace = true }

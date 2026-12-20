@@ -34,9 +34,9 @@ impl liblog::Log for ConsoleLogger {
     }
 
     fn log(&self, record: &Record) {
-        // In QEMU/test builds, mirror output to the semihosting console so it
+        // In QEMU builds, mirror output to the semihosting console so it
         // shows up in qemu.log even before/without a working UART console.
-        #[cfg(any(test, qemu))]
+        #[cfg(qemu)]
         {
             let mut buf = [0_u8; 4096]; // Increase this buffer size to allow dumping larger panic texts.
             libqemu::semihosting::sys_write0_call(

@@ -22,8 +22,6 @@ maintenance = { status = "experimental" }
 host-tests = []
 
 [dependencies]
-libprint = { workspace = true }
-libqemu = { workspace = true }
 libsyscall = { workspace = true }
 
 # Keep the freestanding library harness disabled; host integration tests opt in above.

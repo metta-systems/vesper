@@ -20,14 +20,21 @@ maintenance = { status = "experimental" }
 default = []
 # Enable JTAG debugging of kernel - enable jtag helpers and
 # block waiting for JTAG probe attach at the start of kernel main.
-jtag = []
+jtag = ["dep:libcpu"]
 
 [dependencies]
-libcpu = { workspace = true }
+libcpu = { workspace = true, optional = true }
 # libexception = { workspace = true }
 liblocal-irq = { workspace = true }
 liblog = { workspace = true }
+
+# A panic ends a QEMU run through semihosting and parks the core elsewhere (cargo reads
+# `--cfg` from RUSTFLAGS).
+[target.'cfg(qemu)'.dependencies]
 libqemu = { workspace = true }
+
+[target.'cfg(not(qemu))'.dependencies]
+libcpu = { workspace = true }
 
 [lib]
 test = false

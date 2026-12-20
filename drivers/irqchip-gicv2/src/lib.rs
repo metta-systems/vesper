@@ -48,7 +48,7 @@ use {
 
 /// CPU interfaces a `GICv2` routes to at most: the CPU targets field of
 /// `GICD_ITARGETSR<n>` and the target list of `GICD_SGIR` have eight bits
-/// (`GICv2` architecture specification, 4.3.12 and 4.3.15). Logical CPUs are
+/// (`GICv2` architecture specification, IHI 0048B.b, §4.3.12 and §4.3.15). Logical CPUs are
 /// numbered below it.
 pub const MAX_CPU_INTERFACES: usize = 8;
 
