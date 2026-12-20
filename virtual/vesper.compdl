@@ -52,6 +52,10 @@ repo "vesper" {
     // The test interfaces of the `every` programs, beside them
     file "userspace/tests/every/interfaces"
 
+    // Vesper's image: what the kickstart binary bundles after its boot set
+    file "images"
+    image "images/vesper.compdl"
+
     // Whole-image tests: drivers, system components and apps
     crate "kernel/tests/audio-test"
     crate "kernel/tests/board-test"
@@ -72,7 +76,6 @@ repo "vesper" {
     crate "kernel/tests/window-events-test"
     crate "kernel/tests/wood-test"
     crate "userspace/tests/audio/tone"
-    crate "userspace/tests/audio/midi-player"
     crate "userspace/tests/compositor/events"
     crate "userspace/tests/display/probe"
     crate "userspace/tests/input/trace"
@@ -87,7 +90,5 @@ repo "vesper" {
     crate "userspace/tests/wood/driver"
 
     build "user" "hello" "dispatch-actor" "dispatch-child" "dispatch-dispatcher" "endpoint-client" "endpoint-component" "endpoint-server" "fault-bare" "fault-faulter" "fp-bench-worker" "fp-worker" "fp-probe" "irq-receiver" "preempt-reader" "preempt-spinner" "placement-spinner" "driver-probe" "driver-echo" "driver-echo-client" "every-client" "every-echo" rustflags="--cfg test_image"
-    build "user" "audio-test-client" "midi-player" "window-events" "display-test-probe" "input-trace" "layout-client" "log-probe" "mailbox-test-client" "panel-test-probe" "pci-probe" "sd-test-client" "spi-test-probe" "usb-test-client" "wood-test-driver" rustflags="--cfg test_image"
-
-    host-test "midi-player" "song"
+    build "user" "audio-test-client" "window-events" "display-test-probe" "input-trace" "layout-client" "log-probe" "mailbox-test-client" "panel-test-probe" "pci-probe" "sd-test-client" "spi-test-probe" "usb-test-client" "wood-test-driver" rustflags="--cfg test_image"
 }

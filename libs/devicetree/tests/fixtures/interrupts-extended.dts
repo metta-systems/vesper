@@ -1,0 +1,23 @@
+// Two interrupt controllers, `a` (phandle 1, one cell) and `b` (phandle 2, two
+// cells), and a node `dev` whose `interrupts-extended` routes one interrupt to
+// each. `just devicetree-fixtures` compiles it to interrupts-extended.dtb.
+
+/dts-v1/;
+
+/ {
+	a: a {
+		interrupt-controller;
+		#interrupt-cells = <1>;
+		phandle = <1>;
+	};
+
+	b: b {
+		interrupt-controller;
+		#interrupt-cells = <2>;
+		phandle = <2>;
+	};
+
+	dev {
+		interrupts-extended = <&a 7>, <&b 5 6>;
+	};
+};

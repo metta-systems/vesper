@@ -29,6 +29,5 @@ harness = false
 [[test]]
 name = "devicetree"
 required-features = ["host-tests"]
-
 [lints]
 workspace = true

@@ -7,6 +7,10 @@
 // (SMP-40).
 max-cpus 4
 
+// The roles the boards' devices fill, which every image binds: what a generic component's
+// `uses ... via role <name>` calls. Paths in the repo that carries the BSP.
+roles "kernel/kickstart/roles.compdl"
+
 board rpi3 {
     rustflags "-C target-cpu=cortex-a53 -C target-feature=-aes,-sha2"
 }

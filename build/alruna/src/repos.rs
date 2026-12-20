@@ -20,6 +20,7 @@
 //!     build "user" "sdhci"                      // a profile and its packages
 //!     host-test "sdhci" "sdhci"                 // package and test; features=, rustflags=
 //!     cargo-test "makesd"                       // `cargo test -p` on the host; features=
+//!     image "images/vesper.compdl"              // the image list its Kickstart builds bundle
 //! }
 //! ```
 //!
@@ -107,6 +108,11 @@ pub fn check(settings: &Settings, request: &Virtual) -> Result<bool> {
         materialize(&repos, index, &root, &directory)?;
     }
     eprintln!("alruna: workspaces in {}", directory.display());
+    let roles = carried_roles(settings.bsp.roles(), &repos, &directory)?;
+    let settings = &Settings {
+        roles: &roles,
+        ..*settings
+    };
 
     let target_dir = directory
         .join("target")
@@ -121,6 +127,11 @@ pub fn check(settings: &Settings, request: &Virtual) -> Result<bool> {
     for &index in &selected {
         let repo = &repos[index];
         let place = place(&repos, index, &directory);
+        let image = repo_image(repo, &directory)?;
+        let settings = &Settings {
+            image: image.as_deref(),
+            ..*settings
+        };
         for step in &repo.builds {
             let build = Build {
                 boards: settings.boards.to_owned(),
@@ -142,7 +153,12 @@ pub fn check(settings: &Settings, request: &Virtual) -> Result<bool> {
     for &index in &selected {
         let repo = &repos[index];
         let place = place(&repos, index, &directory);
-        let device = |profile_name: &str, arguments: &[&str], excluded: &[&str]| {
+        let image = repo_image(repo, &directory)?;
+        let settings = &Settings {
+            image: image.as_deref(),
+            ..*settings
+        };
+        let device = |profile_name: &str, cfgs: &str, arguments: &[&str], excluded: &[&str]| {
             let profile = settings.profiles.profile(profile_name)?;
             let mut command = Command::new("cargo");
             command
@@ -162,18 +178,24 @@ pub fn check(settings: &Settings, request: &Virtual) -> Result<bool> {
             command
                 .env("CARGO_TARGET_DIR", &target_dir)
                 .env("VESPER_ARTIFACT_DIR", target_dir.join(TRIPLE));
-            let flags = settings.flags(profile, "--cfg qemu", &place)?;
+            let flags = settings.flags(profile, cfgs, &place)?;
             settings.apply(command, profile, flags, &place)
         };
 
         if !target_packages(repo, &packages).is_empty() {
-            let mut command = device("lint", &["clippy"], &host_packages(repo, &packages))?;
+            // As the tree's `_cross-clippy`: test programs use what only `test_image` builds have.
+            let mut command = device(
+                "lint",
+                "--cfg qemu --cfg test_image",
+                &["clippy"],
+                &host_packages(repo, &packages),
+            )?;
             command.args(["--", "--deny", "warnings", "--allow", "deprecated"]);
             outcomes.push(run(&logs, &repo.name, "clippy", outcomes.len(), command)?);
         }
         let untested = untested_packages(repo, &packages);
         if untested.len() < repo.crates.len() {
-            let command = device("test", &["test", "--tests"], &untested)?;
+            let command = device("test", "--cfg qemu", &["test", "--tests"], &untested)?;
             outcomes.push(run(
                 &logs,
                 &repo.name,
@@ -242,6 +264,54 @@ pub fn check(settings: &Settings, request: &Virtual) -> Result<bool> {
         }
     }
     Ok(findings.is_empty() && failed.is_empty())
+}
+
+/// Where each of the BSP's roles `lists` is: in the workspace in `directory` of
+/// the one repo that carries it, whoever builds the image.
+///
+/// # Errors
+///
+/// A list no repo, or more than one, carries.
+fn carried_roles(lists: &[String], repos: &[Repo], directory: &Path) -> Result<Vec<PathBuf>> {
+    lists
+        .iter()
+        .map(|list| {
+            let carriers: Vec<PathBuf> = repos
+                .iter()
+                .map(|repo| directory.join(&repo.name).join(list))
+                .filter(|path| path.is_file())
+                .collect();
+            match <[PathBuf; 1]>::try_from(carriers) {
+                Ok([path]) => Ok(path),
+                Err(carriers) => bail!(
+                    "the BSP's roles list {list} must be in one repo, not {}",
+                    carriers.len()
+                ),
+            }
+        })
+        .collect()
+}
+
+/// Where the image list of `repo` is: in its own workspace in `directory`.
+/// Without one, a build of Kickstart in the repo fails.
+///
+/// # Errors
+///
+/// A list the repo's copy does not have.
+fn repo_image(repo: &Repo, directory: &Path) -> Result<Option<PathBuf>> {
+    repo.image
+        .as_ref()
+        .map(|list| {
+            let path = directory.join(&repo.name).join(list);
+            if !path.is_file() {
+                bail!(
+                    "the image list {list} of `{}` is not in its copy",
+                    repo.name
+                );
+            }
+            Ok(path)
+        })
+        .transpose()
 }
 
 /// Where the repo at `index` builds: its workspace in `directory`, a profile's
@@ -334,6 +404,9 @@ pub struct Repo {
     pub builds: Vec<BuildStep>,
     pub host_tests: Vec<HostTest>,
     pub cargo_tests: Vec<CargoTest>,
+    /// The image list, one of its own files, that the builds of Kickstart in
+    /// this repo bundle after the boot set
+    pub image: Option<String>,
 }
 
 impl Repo {
@@ -393,8 +466,14 @@ impl Repo {
                     packages: values,
                     features: text_property(child, "features")?.unwrap_or_default(),
                 }),
+                "image" => {
+                    let [path] = exactly(values, "`image` takes one path")?;
+                    if repo.image.replace(path).is_some() {
+                        bail!("a repo has one `image`");
+                    }
+                }
                 other => bail!(
-                    "unknown node `{other}` (depends, crate, file, build, host-test, cargo-test)"
+                    "unknown node `{other}` (depends, crate, file, build, host-test, cargo-test, image)"
                 ),
             }
         }
@@ -882,8 +961,8 @@ fn flag(node: &KdlNode, key: &str, default: bool) -> Result<bool> {
 mod tests {
     use {
         super::{
-            Package, Repo, check_coverage, check_graph, closure, materialize, parse_list,
-            parse_packages, root_manifest,
+            Package, Repo, carried_roles, check_coverage, check_graph, closure, materialize,
+            parse_list, parse_packages, root_manifest,
         },
         std::{fs, path::Path},
         toml_edit::DocumentMut,
@@ -927,6 +1006,7 @@ mod tests {
                 host-test "sdhci" "sdhci"
                 host-test "objects" "object_type" features="extra" rustflags="--cfg debug_kernel"
                 cargo-test "makesd" "fp-scan" features="a/alloc"
+                image "images/vesper.compdl"
             }"#,
         );
         assert_eq!(parsed.name, "drivers");
@@ -955,6 +1035,8 @@ mod tests {
         assert_eq!(parsed.host_tests[1].rustflags, "--cfg debug_kernel");
         assert_eq!(parsed.cargo_tests[0].packages, ["makesd", "fp-scan"]);
         assert_eq!(parsed.cargo_tests[0].features, "a/alloc");
+        assert_eq!(parsed.image.as_deref(), Some("images/vesper.compdl"));
+        assert_eq!(repo("repo a").image, None);
     }
 
     #[test]
@@ -970,6 +1052,8 @@ mod tests {
             "repo a { crate x host=1 }",
             "repo a { build }",
             "repo a { host-test p }",
+            "repo a { image }",
+            "repo a { image x; image y }",
             "repo a { colour red }",
         ] {
             assert!(Repo::parse(text).is_err(), "{text}");
@@ -1131,6 +1215,31 @@ mod tests {
         let link = virtual_directory.join("music/synth/fp/imports.if");
         assert_eq!(fs::read_link(&link).unwrap(), Path::new("../imports.if"));
         assert!(link.is_file(), "the link resolves inside the copy");
+        fs::remove_dir_all(&scratch).unwrap();
+    }
+
+    /// A roles list is found in the one repo that carries it, whichever repo
+    /// builds; none, or two, is refused.
+    #[test]
+    fn the_bsp_roles_are_in_the_repo_that_carries_them() {
+        let scratch = std::env::temp_dir().join(format!("alruna-roles-{}", std::process::id()));
+        let repos = three();
+        for (repo, list) in [
+            ("mid", "roles.compdl"),
+            ("low", "both.compdl"),
+            ("high", "both.compdl"),
+        ] {
+            fs::create_dir_all(scratch.join(repo)).unwrap();
+            fs::write(scratch.join(repo).join(list), "").unwrap();
+        }
+        assert_eq!(
+            carried_roles(&["roles.compdl".to_owned()], &repos, &scratch).unwrap(),
+            [scratch.join("mid/roles.compdl")]
+        );
+        assert!(carried_roles(&[], &repos, &scratch).unwrap().is_empty());
+        for wrong in ["none.compdl", "both.compdl"] {
+            carried_roles(&[wrong.to_owned()], &repos, &scratch).unwrap_err();
+        }
         fs::remove_dir_all(&scratch).unwrap();
     }
 }

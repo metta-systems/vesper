@@ -535,14 +535,64 @@ fn out_dir() -> PathBuf {
 ///
 /// `include` lists the directories (also relative to the building crate) its
 /// paths are looked for in after its own directory, as `-I` of `meddler`.
+/// The BSP's roles lists ([`ROLES_VARIABLE`]) come with it.
 /// Binaries are cargo binary names, located by [`find_artifact`].
-fn load_manifest(manifest: &str, include: &[&str]) -> (PathBuf, Manifest) {
-    let directory = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default());
-    let path = directory.join(manifest);
-    let include: Vec<PathBuf> = include.iter().map(|base| directory.join(base)).collect();
-    let manifest = Manifest::read(&path, &include);
-    (path, manifest)
+fn load_manifest(manifest: &str, include: &[&str]) -> Manifest {
+    let directory = crate_directory();
+    Manifest::read(
+        &directory.join(manifest),
+        &include_directories(&directory, include),
+        &bsp_roles(),
+    )
 }
+
+/// Load the image list handed to the build in [`IMAGE_VARIABLE`], with the
+/// crate's `boot` list (Kickstart's boot set) merged in after the BSP's roles
+/// lists, as if the image list included it. The paths in both are looked for
+/// in the `include` directories (relative to the crate) after the list's own
+/// directory.
+fn load_handed_manifest(boot: &str, include: &[&str]) -> Manifest {
+    let directory = crate_directory();
+    println!("cargo::rerun-if-env-changed={IMAGE_VARIABLE}");
+    let image = env::var_os(IMAGE_VARIABLE).unwrap_or_else(|| {
+        panic!(
+            "{IMAGE_VARIABLE} is not set: build through alruna, which sets it from its `--image`"
+        )
+    });
+    let mut first = bsp_roles();
+    first.push(directory.join(boot));
+    Manifest::read(
+        Path::new(&image),
+        &include_directories(&directory, include),
+        &first,
+    )
+}
+
+fn crate_directory() -> PathBuf {
+    PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default())
+}
+
+fn include_directories(directory: &Path, include: &[&str]) -> Vec<PathBuf> {
+    include.iter().map(|base| directory.join(base)).collect()
+}
+
+/// The lists of [`ROLES_VARIABLE`].
+fn bsp_roles() -> Vec<PathBuf> {
+    println!("cargo::rerun-if-env-changed={ROLES_VARIABLE}");
+    let roles = env::var_os(ROLES_VARIABLE).unwrap_or_else(|| {
+        panic!("{ROLES_VARIABLE} is not set: build through alruna, which sets it from the BSP's `roles`")
+    });
+    env::split_paths(&roles).collect()
+}
+
+/// The BSP's roles lists, which every image binds: absolute paths, as a path
+/// list (`alruna` sets it from the BSP config's `roles`).
+pub const ROLES_VARIABLE: &str = "VESPER_ROLES";
+
+/// The image list Kickstart bundles with its boot set
+/// ([`bundle_handed_image`]): an absolute path (`alruna` sets it from its
+/// `--image`, in a virtual check from the repo's `image`).
+pub const IMAGE_VARIABLE: &str = "VESPER_IMAGE";
 
 // ─── Nucleus ────────────────────────────────────────────────────────────
 
@@ -1002,6 +1052,14 @@ pub fn bundle_components(manifest: &str, include: &[&str]) {
     bundle_components_replacing(manifest, include, &[]);
 }
 
+/// [`bundle_components`] for Kickstart: its `boot` list (relative to the
+/// crate) with the image list handed to the build in [`IMAGE_VARIABLE`], which
+/// names the init process and what else Kickstart starts. Without one the
+/// build fails.
+pub fn bundle_handed_image(boot: &str, include: &[&str]) {
+    bundle(load_handed_manifest(boot, include), &[]);
+}
+
 /// [`bundle_components`], with the `component` and `program` entries whose binary is
 /// the first of a pair of `replacements` bundling the second instead: one
 /// manifest for an image and its variant (midi-test with `midi-synth-fp` in
@@ -1011,7 +1069,12 @@ pub fn bundle_components_replacing(
     include: &[&str],
     replacements: &[(&str, &str)],
 ) {
-    let (_, manifest) = load_manifest(manifest, include);
+    bundle(load_manifest(manifest, include), replacements);
+}
+
+/// Bundle the entries of `manifest`, with `replacements` as
+/// [`bundle_components_replacing`].
+fn bundle(manifest: Manifest, replacements: &[(&str, &str)]) {
     let out = out_dir();
 
     let mut components = manifest.components;

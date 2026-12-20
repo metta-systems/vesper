@@ -9,10 +9,14 @@ repo "metta-synth" {
     // What clients (Wood, the MIDI test's player) build against
     crate "userspace/midi-synth/protocol"
     crate "userspace/synth/tools/sf2-trim" host=#true
+    // The synthesiser's test program, which the midi-test kernel (in vesper) bundles
+    crate "userspace/tests/audio/midi-player"
 
     build "user" "midi-synth" "midi-synth-fp"
+    build "user" "midi-player" rustflags="--cfg test_image"
 
     host-test "vesper-synth" "synth"
     host-test "midi-synth" "session"
+    host-test "midi-player" "song"
     cargo-test "sf2-trim"
 }

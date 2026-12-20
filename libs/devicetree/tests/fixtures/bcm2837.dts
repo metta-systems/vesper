@@ -1,0 +1,226 @@
+// A Raspberry Pi 3 B+ (BCM2837) tree cut down to what the tests read, with the
+// nodes and values of the upstream tree: the bus translation, the local and
+// ARM-control interrupt controllers, the PL011 and the SD controllers with
+// their legacy (`brcm,pins`) pin groups, the DMA channels, the firmware
+// mailbox, the timer, the spin-table CPUs and the activity LED.
+// `just devicetree-fixtures` compiles it to bcm2837.dtb.
+
+/dts-v1/;
+
+/memreserve/ 0x0 0x1000;
+
+/ {
+	compatible = "raspberrypi,3-model-b-plus", "brcm,bcm2837";
+	model = "Raspberry Pi 3 Model B+";
+	#address-cells = <1>;
+	#size-cells = <1>;
+	interrupt-parent = <&intc>;
+
+	soc {
+		compatible = "simple-bus";
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges = <0x7e000000 0x3f000000 0x1000000>,
+			 <0x40000000 0x40000000 0x1000>;
+		dma-ranges = <0xc0000000 0x0 0x3f000000>;
+
+		clocks: cprman@7e101000 {
+			compatible = "brcm,bcm2835-cprman";
+			#clock-cells = <1>;
+			reg = <0x7e101000 0x2000>;
+		};
+
+		mailbox: mailbox@7e00b880 {
+			compatible = "brcm,bcm2835-mbox";
+			reg = <0x7e00b880 0x40>;
+			interrupts = <0 1>;
+			#mbox-cells = <0>;
+		};
+
+		gpio: gpio@7e200000 {
+			compatible = "brcm,bcm2835-gpio";
+			reg = <0x7e200000 0xb4>;
+			interrupts = <2 17>, <2 18>;
+			gpio-controller;
+			#gpio-cells = <2>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+
+			// The card's pins on ALT3, for the Arasan controller.
+			emmc_gpio48: emmc_gpio48 {
+				brcm,pins = <48 49 50 51 52 53>;
+				brcm,function = <7>;
+			};
+
+			// The card's pins on ALT0, for SDHOST.
+			sdhost_gpio48: sdhost_gpio48 {
+				brcm,pins = <48 49 50 51 52 53>;
+				brcm,function = <4>;
+			};
+
+			// The Wi-Fi chip's: the clock without a pull, the rest pulled up.
+			sdio_pins: sdio_pins {
+				brcm,pins = <34 35 36 37 38 39>;
+				brcm,function = <7>;
+				brcm,pull = <0 2 2 2 2 2>;
+			};
+
+			bt_pins: bt_pins {
+				brcm,pins = <43>;
+				brcm,function = <4>;
+				brcm,pull = <0>;
+			};
+
+			uart0_pins: uart0_pins {
+				brcm,pins = <32 33>;
+				brcm,function = <7>;
+				brcm,pull = <0 2>;
+			};
+		};
+
+		serial@7e201000 {
+			compatible = "arm,pl011", "arm,primecell";
+			reg = <0x7e201000 0x200>;
+			interrupts = <2 25>;
+			clocks = <&clocks 19>, <&clocks 20>;
+			clock-names = "uartclk", "apb_pclk";
+			arm,primecell-periphid = <0x241011>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&uart0_pins &bt_pins>;
+			status = "okay";
+		};
+
+		mmc@7e202000 {
+			compatible = "brcm,bcm2835-sdhost";
+			reg = <0x7e202000 0x100>;
+			interrupts = <2 24>;
+			clocks = <&clocks 20>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&sdhost_gpio48>;
+			status = "okay";
+		};
+
+		dma@7e007000 {
+			compatible = "brcm,bcm2835-dma";
+			reg = <0x7e007000 0xf00>;
+			// Channels 0 to 10, then 11 to 14 sharing GPU interrupt 27, then
+			// dma-shared-all.
+			interrupts = <1 16>, <1 17>, <1 18>, <1 19>, <1 20>, <1 21>, <1 22>,
+				     <1 23>, <1 24>, <1 25>, <1 26>, <1 27>, <1 27>, <1 27>,
+				     <1 27>, <1 28>;
+			#dma-cells = <1>;
+			brcm,dma-channel-mask = <0x7f35>;
+		};
+
+		intc: interrupt-controller@7e00b200 {
+			compatible = "brcm,bcm2836-armctrl-ic";
+			reg = <0x7e00b200 0x200>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			interrupt-parent = <&local_intc>;
+			interrupts = <8 4>;
+		};
+
+		// The root interrupt controller: its own interrupt parent.
+		local_intc: local_intc@40000000 {
+			compatible = "brcm,bcm2836-l1-intc";
+			reg = <0x40000000 0x100>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			interrupt-parent = <&local_intc>;
+		};
+
+		// The Arasan controller for the card: disabled.
+		mmc@7e300000 {
+			compatible = "brcm,bcm2835-mmc", "brcm,bcm2835-sdhci";
+			reg = <0x7e300000 0x100>;
+			interrupts = <2 30>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&emmc_gpio48>;
+			status = "disabled";
+		};
+
+		// The same controller for the Wi-Fi chip: enabled.
+		mmcnr@7e300000 {
+			compatible = "brcm,bcm2835-mmc", "brcm,bcm2835-sdhci";
+			reg = <0x7e300000 0x100>;
+			interrupts = <2 30>;
+			non-removable;
+			pinctrl-names = "default";
+			pinctrl-0 = <&sdio_pins>;
+			status = "okay";
+		};
+
+		firmware: firmware {
+			compatible = "raspberrypi,bcm2835-firmware", "simple-mfd";
+			mboxes = <&mailbox>;
+		};
+
+		power {
+			compatible = "raspberrypi,bcm2835-power";
+			firmware = <&firmware>;
+			#power-domain-cells = <1>;
+		};
+	};
+
+	timer {
+		compatible = "arm,armv7-timer";
+		interrupt-parent = <&local_intc>;
+		// Secure physical, non-secure physical, virtual, hypervisor.
+		interrupts = <0 4>, <1 4>, <3 4>, <2 4>;
+		always-on;
+	};
+
+	// Their `reg` has no size and `cpus` no `ranges`: no device regions.
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		cpu@0 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a53";
+			reg = <0>;
+			enable-method = "spin-table";
+			cpu-release-addr = <0x0 0xd8>;
+		};
+
+		cpu@1 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a53";
+			reg = <1>;
+			enable-method = "spin-table";
+			cpu-release-addr = <0x0 0xe0>;
+		};
+
+		cpu@2 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a53";
+			reg = <2>;
+			enable-method = "spin-table";
+			cpu-release-addr = <0x0 0xe8>;
+		};
+
+		cpu@3 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a53";
+			reg = <3>;
+			enable-method = "spin-table";
+			cpu-release-addr = <0x0 0xf0>;
+		};
+	};
+
+	leds {
+		compatible = "gpio-leds";
+
+		act {
+			label = "led0";
+			gpios = <&gpio 29 0>;
+		};
+	};
+
+	// The firmware (or QEMU) fills in the size.
+	memory@0 {
+		device_type = "memory";
+		reg = <0x0 0x0>;
+	};
+};

@@ -1,12 +1,12 @@
-// What kickstart bundles (see vesper-image-build). `binary` is the cargo
-// binary name.
+// Vesper's image: what the kickstart binary (kernel8.img) bundles after its
+// boot set, `kernel/kickstart/boot.compdl` (see vesper-image-build). alruna
+// hands it to Kickstart's build (`--image`). `binary` is the cargo binary name.
 
-// Kickstart's boot set, then the platform's drivers, the USB stack and the
-// root dispatcher. The platform's components and the compositor import the
-// log server's log_v1, which this image does not bundle (the shell holds the
-// serial channel): the imports stay unlinked (the fragment names the log
-// server's interfaces).
-include "boot.compdl" "platform.compdl"
+// The platform's drivers, the USB stack and the root dispatcher. The
+// platform's components and the compositor import the log server's log_v1,
+// which this image does not bundle (the shell holds the serial channel): the
+// imports stay unlinked (the fragment names the log server's interfaces).
+include "kernel/kickstart/platform.compdl"
 
 // EL0 device drivers come from platform.compdl. The image's own programs:
 
@@ -38,4 +38,4 @@ program "shell" {
 // Data files Kickstart maps read-only into the components that name them in
 // `resources`. The first is the 8x8 console font: 95 glyphs for the characters
 // from space to `~`, 8 bytes each, top row first, bit 0 the leftmost pixel.
-resource "font" file="resources/font8x8.bin"
+resource "font" file="libs/graphics/fonts/font8x8.bin"

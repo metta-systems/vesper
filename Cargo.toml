@@ -56,6 +56,8 @@ members = [
   "drivers/panel-ili9341",
   "drivers/dma-bcm2835",
   "drivers/audio-pwm-bcm2835",
+  # Host tests of the Raspberry Pi board trees in targets/
+  "drivers/rpi-board-trees",
   # The shared interfaces: each directory holds the `.if` files and the
   # Meddle-generated interface (server) and client crates
   "interfaces/audio/client",

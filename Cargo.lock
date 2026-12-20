@@ -1941,7 +1941,6 @@ name = "midi-player"
 version = "0.0.1"
 dependencies = [
  "audio-client",
- "driver-protocol",
  "log",
  "mailbox-client",
  "metta-meddle",
@@ -2601,6 +2600,13 @@ dependencies = [
  "vesper-device-driver",
  "vesper-objects",
  "vesper-user-runtime",
+]
+
+[[package]]
+name = "rpi-board-trees"
+version = "0.0.1"
+dependencies = [
+ "vesper-devicetree",
 ]
 
 [[package]]
@@ -3570,11 +3576,6 @@ dependencies = [
  "bitbybit",
  "num",
  "usize_conversions",
- "vesper-boot",
- "vesper-console",
- "vesper-log",
- "vesper-qemu",
- "vesper-tests",
 ]
 
 [[package]]
@@ -3895,13 +3896,6 @@ version = "0.0.1"
 [[package]]
 name = "vesper-print"
 version = "0.0.1"
-dependencies = [
- "vesper-boot",
- "vesper-console",
- "vesper-log",
- "vesper-qemu",
- "vesper-tests",
-]
 
 [[package]]
 name = "vesper-qemu"

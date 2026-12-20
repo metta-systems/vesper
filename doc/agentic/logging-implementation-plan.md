@@ -49,7 +49,7 @@ The rest of P-LOGGING-1.
 - [ ] Serial RX into the input events (LOGGING-11): the log server attaches the receive side
   and turns received bytes into input records the compositor routes; the shell reads
   them as bytes through the console adapter (INPUT-8, P-INPUT-3).
-- [ ] Production image (`kernel/kickstart/image.compdl`) with a log server: after the
+- [ ] Production image (`images/vesper.compdl`) with a log server: after the
   RX item above.
 - [ ] Hardware exits of the P-LOGGING-2 and P-LOGGING-7 images on the Pi 3 B.
 

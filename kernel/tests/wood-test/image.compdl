@@ -54,8 +54,8 @@ program "wood_test_driver" {
 }
 
 // The 8x8 console font the scene's text is drawn with (see
-// kernel/kickstart/image.compdl).
-resource "font" file="kernel/kickstart/resources/font8x8.bin"
+// images/vesper.compdl).
+resource "font" file="libs/graphics/fonts/font8x8.bin"
 
 // Wood: the Room engine, playing its demos until keys arrive, in a 640x400
 // window of the compositor. `memory` is a 16 MiB RAM Untyped: 2 MiB for the

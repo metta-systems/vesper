@@ -13,6 +13,8 @@ repo "vesper-bsp-bcm" {
     crate "drivers/pcie-brcmstb"
     crate "drivers/sdhost-bcm2835"
     crate "drivers/irqchip-bcm2836"
+    // Host tests of the board trees in targets/
+    crate "drivers/rpi-board-trees"
 
     file "targets/audio-test.dtb"
     file "targets/bcm2708-rpi-zero-w.dtb"
@@ -24,6 +26,8 @@ repo "vesper-bsp-bcm" {
     file "targets/spi-panel-test.dtb"
     file "targets/overlays"
     file "kernel/kickstart/roles.compdl"
+    // The Raspberry Pi drivers an image includes
+    file "kernel/kickstart/platform.compdl"
 
     build "user" "mailbox-impl" "power-impl" "fb-impl" "cprman-bcm2835" "dma-bcm2835" "gpio-bcm2835" "spi-bcm2835" "audio-pwm-bcm2835" "pcie-brcmstb" "sdhost-bcm2835"
     build "privileged" "irqchip-bcm2836"
@@ -41,4 +45,5 @@ repo "vesper-bsp-bcm" {
     host-test "pcie-brcmstb" "pcie"
     host-test "sdhost-bcm2835" "sdhost"
     host-test "irqchip-bcm2836" "bcm2836"
+    host-test "rpi-board-trees" "board_trees"
 }

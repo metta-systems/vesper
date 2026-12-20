@@ -1,9 +1,9 @@
-// The Raspberry Pi 3, 4 and 5 roles (see vesper-image-build), which the boot
-// set includes, so every image binds them: what a generic component's
-// `uses ... via role <name>` calls. Each lists the providers tried in order, as
-// `imports.if` would spell them; the first that finds a loaded instance
-// exporting the interface is the one called. A provider the image does not
-// bundle, or a node the board does not have, finds nothing.
+// The Raspberry Pi 3, 4 and 5 roles (see vesper-image-build), which the BSP
+// config names (`build/bsp/raspberry-pi.kdl`), so every image binds them: what
+// a generic component's `uses ... via role <name>` calls. Each lists the
+// providers tried in order, as `imports.if` would spell them; the first that
+// finds a loaded instance exporting the interface is the one called. A provider
+// the image does not bundle, or a node the board does not have, finds nothing.
 
 // The VideoCore firmware's mailbox (mailbox_v1): the firmware node links to
 // the mailbox component's node.

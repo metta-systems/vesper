@@ -27,8 +27,9 @@ spi_panel_dtb     := justfile_directory() / 'targets/spi-panel-test.dtb'
 firmware_fb_dtb   := justfile_directory() / 'targets/firmware-framebuffer-test.dtb'
 
 # The build tool (`_alruna` builds it): the boards' baselines and the build profiles (linker
-# script, target, flags of each kind of crate) are in its configs
-alruna          := target_root / 'debug/alruna' + ' --bsp build/bsp/raspberry-pi.kdl --profiles build/profiles.kdl'
+# script, target, flags of each kind of crate) are in its configs; `--image` is the image list
+# the kickstart binary bundles after its boot set
+alruna          := target_root / 'debug/alruna' + ' --bsp build/bsp/raspberry-pi.kdl --profiles build/profiles.kdl --image images/vesper.compdl'
 
 # The host tests' and lints' rustflags; the cross-built crates' are in build/profiles.kdl
 fixed_rustflags := '-D warnings -Z macro-backtrace'
@@ -45,12 +46,12 @@ stacktrace_rustflags := if stacktrace == 'on' { ' --cfg stacktrace -C force-fram
 # fp-bench-worker) alruna builds for the hard-float `fp_target`, with the user-fp profile.
 user_components := 'audio-pwm-bcm2835 audio-test-client compositor cprman-bcm2835 dispatch-actor dispatch-child dispatch-dispatcher dma-bcm2835 driver-probe endpoint-client endpoint-component endpoint-server fault-bare fault-faulter fb-impl fp-bench-worker fp-probe fp-worker gpio-bcm2835 hello input-trace irq-receiver mailbox-impl mailbox-test-client panel-ili9341 pci-probe pcie-brcmstb power-impl preempt-reader preempt-spinner root-dispatcher sd-test-client sdhci sdhost-bcm2835 shell spi-bcm2835 spi-test-probe uart-pl011 usb-core usb-hcd-dwc2 usb-hcd-xhci usb-hid usb-test-client window-events'
 fp_target       := 'aarch64-metta-none-hardfloat'
-# Privileged components every kickstart image bundles (see kernel/kickstart/image.compdl)
+# Privileged components every kickstart image bundles (see kernel/kickstart/boot.compdl)
 privileged_components := 'irqchip-bcm2836 irqchip-gicv2'
 # Start-method components Kickstart picks one of by the device tree's `enable-method` (SMP)
 cpu_start_components := 'cpu-start-spin-table cpu-start-psci'
-# EL0 driver and program components the kickstart image bundles (see kernel/kickstart/image.compdl
-# and the platform.compdl it includes)
+# EL0 driver and program components Vesper's image bundles (see images/vesper.compdl and the
+# platform.compdl it includes)
 driver_components := 'compositor cprman-bcm2835 dma-bcm2835 fb-impl gpio-bcm2835 mailbox-impl panel-ili9341 pcie-brcmstb power-impl root-dispatcher sdhci shell spi-bcm2835 uart-pl011 usb-core usb-hcd-dwc2 usb-hcd-xhci usb-hid'
 
 qemu            := env('QEMU', 'qemu-system-aarch64')
@@ -186,14 +187,14 @@ _alruna-build crates board profile features='' image_features=features source=''
 
 # === Kernel (nucleus + kickstart -> kernel-<config>.bin) ===
 
-# Build the privileged components every kickstart image bundles (see kernel/kickstart/image.compdl)
+# Build the privileged components every kickstart image bundles (see kernel/kickstart/boot.compdl)
 _build-privileged board=boards image_features='': (_alruna-build privileged_components board 'privileged' '' image_features) (_build-cpu-start board image_features)
 
 # Build the start-method components every kickstart image bundles (position-independent,
-# called by Kickstart at EL2; see kernel/kickstart/image.compdl)
+# called by Kickstart at EL2; see kernel/kickstart/boot.compdl)
 _build-cpu-start board=boards image_features='': (_alruna-build cpu_start_components board 'cpu-start' '' image_features)
 
-# Build the EL0 driver components the kickstart image bundles (with semihosting output under 'qemu')
+# Build the EL0 driver components Vesper's image bundles (with semihosting output under 'qemu')
 _build-drivers board=boards features='' image_features=features:
     "{{ just_executable() }}" _alruna-build '{{ driver_components }}' '{{ board }}' user '{{ if features =~ "qemu" { "qemu" } else { "" } }}' '{{ image_features }}'
 
@@ -343,6 +344,15 @@ audio-test-dtb:
     @mkdir -p "{{ target_root }}"
     dtc -q -@ -I dts -O dtb -o "{{ target_root / 'audio-test-pwm.dtbo' }}" "{{ justfile_directory() / 'targets/overlays/audio-test-pwm.dts' }}"
     fdtoverlay -i "{{ rpi3_dtb }}" -o "{{ audio_test_dtb }}" "{{ target_root / 'audio-test-pwm.dtbo' }}"
+
+# Remake the device tree fixtures of libs/devicetree's tests (libs/devicetree/tests/fixtures/*.dtb) after changing their sources; both are kept in the repository so the tests need no dtc (needs dtc)
+[group("tools")]
+devicetree-fixtures:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for source in "{{ justfile_directory() }}"/libs/devicetree/tests/fixtures/*.dts; do
+      dtc -q -I dts -O dtb -o "${source%.dts}.dtb" "${source}"
+    done
 
 # Remake targets/spi-panel-test.dtb after changing the overlay or the rpi4 tree: the rpi4 tree with targets/overlays/spi-panel.dts applied, which puts the MSP2202 ILI9341 panel on SPI0 CE0 as the board's `mipi-dbi-spi` overlay does (needs dtc and fdtoverlay)
 [group("tools")]
@@ -712,7 +722,7 @@ cb-eject board=boards: (build-chainboot board)
 cb-sdimage board=boards: (build-chainboot board)
     "{{ just_executable() }}" sdimage "chainboot-{{ board + profile_suffix }}.bin"
 
-# Pull the Raspberry Pi firmware into tools/makesd/boot when it lacks it: the SD card needs it, and the devicetree host test reads the board device trees there
+# Pull the Raspberry Pi firmware into tools/makesd/boot when it lacks it: the SD card needs it
 _firmware:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -1299,17 +1309,18 @@ _test-runner binary_path:
 [group("test")]
 test-host: _test-object-host _test-platform-host _test-meddle _test-usb-host _test-input-host _test-compositor-host _test-dispatcher-host _test-log-host _test-vesper-synth _test-chainboot-host _test-alruna-host _test-makesd-host _test-fp-scan-host
 
-# Run one opt-in (`host-tests`) integration test natively (currently AArch64 hosts); the firmware's device trees are pulled first, for the devicetree test
-_host-test package test features='host-tests' cfgs='': _firmware _alruna
+# Run one opt-in (`host-tests`) integration test natively (currently AArch64 hosts)
+_host-test package test features='host-tests' cfgs='': _alruna
     RUSTFLAGS="{{ fixed_rustflags }} {{ cfgs }}" {{ alruna }} run -- \
     cargo test -p {{ package }} --features={{ features }} --test {{ test }}
 
 # Run the opt-in capability ABI tests on the native host
 _test-object-host: (_host-test 'vesper-objects' 'object_type') (_host-test 'vesper-objects' 'object_type' 'host-tests' '--cfg debug_kernel') (_host-test 'vesper-objects' 'scheduler_record')
 
-# Run the boot-platform tests natively: device tree helpers against the board
-# DTBs in targets/, privileged-image loading, interrupt-controller register logic
-_test-platform-host: (_host-test 'vesper-devicetree' 'devicetree') (_host-test 'vesper-image' 'privileged') (_host-test 'irqchip-bcm2836' 'bcm2836') (_host-test 'irqchip-gicv2' 'gicv2') (_host-test 'vesper-io-channel' 'io_channel') (_host-test 'vesper-serial-channel' 'serial_channel') (_host-test 'vesper-block-channel' 'block_channel') (_host-test 'uart-pl011' 'pl011') (_host-test 'sdhost-bcm2835' 'sdhost') (_host-test 'vesper-sd-card' 'sd_card') (_host-test 'sdhci' 'sdhci') (_host-test 'vesper-pci' 'pci') (_host-test 'pcie-brcmstb' 'pcie') (_host-test 'gpio-bcm2835' 'gpio') (_host-test 'vesper-device-driver' 'areas') (_host-test 'vesper-device-driver' 'masters') (_host-test 'vesper-device-driver' 'carving') (_host-test 'vesper-device-driver' 'node_badge') (_host-test 'vesper-device-driver' 'cores') (_host-test 'mailbox-impl' 'tags') (_host-test 'power-impl' 'pm') (_host-test 'cprman-bcm2835' 'cprman') (_host-test 'dma-bcm2835' 'dma') (_host-test 'spi-bcm2835' 'spi') (_host-test 'panel-ili9341' 'panel') (_host-test 'audio-pwm-bcm2835' 'pwm') (_host-test 'audio-pwm-bcm2835' 'stream') (_host-test 'fb-impl' 'requests') (_host-test 'fb-impl' 'edid') (_host-test 'shell' 'commands') (_host-test 'vesper-graphics' 'graphics') (_host-test 'vesper-stacktrace' 'stacktrace') (_host-test 'vesper-cpu' 'cache') (_host-test 'vesper-cpu' 'smp') (_host-test 'vesper-cpu-start' 'cpu_start') (_host-test 'cpu-start-spin-table' 'spin_table') (_host-test 'cpu-start-psci' 'psci') (_host-test 'vesper-locking' 'ticket_lock')
+# Run the boot-platform tests natively: device tree helpers against their fixtures, the
+# board DTBs in targets/ against what the boot programs assume of them, privileged-image
+# loading, interrupt-controller register logic
+_test-platform-host: (_host-test 'vesper-devicetree' 'devicetree') (_host-test 'rpi-board-trees' 'board_trees') (_host-test 'vesper-image' 'privileged') (_host-test 'irqchip-bcm2836' 'bcm2836') (_host-test 'irqchip-gicv2' 'gicv2') (_host-test 'vesper-io-channel' 'io_channel') (_host-test 'vesper-serial-channel' 'serial_channel') (_host-test 'vesper-block-channel' 'block_channel') (_host-test 'uart-pl011' 'pl011') (_host-test 'sdhost-bcm2835' 'sdhost') (_host-test 'vesper-sd-card' 'sd_card') (_host-test 'sdhci' 'sdhci') (_host-test 'vesper-pci' 'pci') (_host-test 'pcie-brcmstb' 'pcie') (_host-test 'gpio-bcm2835' 'gpio') (_host-test 'vesper-device-driver' 'areas') (_host-test 'vesper-device-driver' 'masters') (_host-test 'vesper-device-driver' 'carving') (_host-test 'vesper-device-driver' 'node_badge') (_host-test 'vesper-device-driver' 'cores') (_host-test 'mailbox-impl' 'tags') (_host-test 'power-impl' 'pm') (_host-test 'cprman-bcm2835' 'cprman') (_host-test 'dma-bcm2835' 'dma') (_host-test 'spi-bcm2835' 'spi') (_host-test 'panel-ili9341' 'panel') (_host-test 'audio-pwm-bcm2835' 'pwm') (_host-test 'audio-pwm-bcm2835' 'stream') (_host-test 'fb-impl' 'requests') (_host-test 'fb-impl' 'edid') (_host-test 'shell' 'commands') (_host-test 'vesper-graphics' 'graphics') (_host-test 'vesper-stacktrace' 'stacktrace') (_host-test 'vesper-cpu' 'cache') (_host-test 'vesper-cpu' 'smp') (_host-test 'vesper-cpu-start' 'cpu_start') (_host-test 'cpu-start-spin-table' 'spin_table') (_host-test 'cpu-start-psci' 'psci') (_host-test 'vesper-locking' 'ticket_lock') (_host-test 'vesper-print' 'print') (_host-test 'vesper-address' 'address')
 
 # Run the Meddle interface compiler tests and the generated code's runtime tests natively
 _test-meddle: (_host-test 'metta-meddle-runtime' 'words')
@@ -1397,8 +1408,8 @@ _clippy-pre-push: _clippy-artifacts (_cross-clippy boards '') (_cross-clippy 'rp
 # Lint every host test and host tool
 _clippy-host: _clippy-object-host _clippy-platform-host _clippy-meddle _clippy-usb-host _clippy-input-host _clippy-compositor-host _clippy-log-host _clippy-vesper-synth _clippy-coc
 
-# Lint one opt-in (`host-tests`) integration test with its native host harness; the firmware's device trees are pulled first, for the devicetree test
-_host-clippy package test features='host-tests' cfgs='': _firmware _alruna
+# Lint one opt-in (`host-tests`) integration test with its native host harness
+_host-clippy package test features='host-tests' cfgs='': _alruna
     RUSTFLAGS="{{ fixed_rustflags }} {{ cfgs }}" {{ alruna }} run -- \
     cargo clippy -p {{ package }} --features={{ features }} --test {{ test }} \
       -- --deny warnings --allow deprecated
@@ -1407,7 +1418,7 @@ _host-clippy package test features='host-tests' cfgs='': _firmware _alruna
 _clippy-object-host: (_host-clippy 'vesper-objects' 'object_type') (_host-clippy 'vesper-objects' 'object_type' 'host-tests' '--cfg debug_kernel') (_host-clippy 'vesper-objects' 'scheduler_record')
 
 # Lint the boot-platform host tests
-_clippy-platform-host: (_host-clippy 'vesper-devicetree' 'devicetree') (_host-clippy 'vesper-image' 'privileged') (_host-clippy 'irqchip-bcm2836' 'bcm2836') (_host-clippy 'irqchip-gicv2' 'gicv2') (_host-clippy 'vesper-io-channel' 'io_channel') (_host-clippy 'vesper-serial-channel' 'serial_channel') (_host-clippy 'vesper-block-channel' 'block_channel') (_host-clippy 'uart-pl011' 'pl011') (_host-clippy 'sdhost-bcm2835' 'sdhost') (_host-clippy 'vesper-sd-card' 'sd_card') (_host-clippy 'sdhci' 'sdhci') (_host-clippy 'vesper-pci' 'pci') (_host-clippy 'pcie-brcmstb' 'pcie') (_host-clippy 'gpio-bcm2835' 'gpio') (_host-clippy 'vesper-device-driver' 'areas') (_host-clippy 'vesper-device-driver' 'masters') (_host-clippy 'vesper-device-driver' 'carving') (_host-clippy 'vesper-device-driver' 'node_badge') (_host-clippy 'vesper-device-driver' 'cores') (_host-clippy 'mailbox-impl' 'tags') (_host-clippy 'power-impl' 'pm') (_host-clippy 'cprman-bcm2835' 'cprman') (_host-clippy 'dma-bcm2835' 'dma') (_host-clippy 'spi-bcm2835' 'spi') (_host-clippy 'panel-ili9341' 'panel') (_host-clippy 'audio-pwm-bcm2835' 'pwm') (_host-clippy 'audio-pwm-bcm2835' 'stream') (_host-clippy 'fb-impl' 'requests') (_host-clippy 'fb-impl' 'edid') (_host-clippy 'shell' 'commands') (_host-clippy 'vesper-graphics' 'graphics') (_host-clippy 'vesper-stacktrace' 'stacktrace') (_host-clippy 'vesper-cpu' 'cache') (_host-clippy 'vesper-cpu' 'smp') (_host-clippy 'vesper-cpu-start' 'cpu_start') (_host-clippy 'cpu-start-spin-table' 'spin_table') (_host-clippy 'cpu-start-psci' 'psci') (_host-clippy 'vesper-locking' 'ticket_lock')
+_clippy-platform-host: (_host-clippy 'vesper-devicetree' 'devicetree') (_host-clippy 'rpi-board-trees' 'board_trees') (_host-clippy 'vesper-image' 'privileged') (_host-clippy 'irqchip-bcm2836' 'bcm2836') (_host-clippy 'irqchip-gicv2' 'gicv2') (_host-clippy 'vesper-io-channel' 'io_channel') (_host-clippy 'vesper-serial-channel' 'serial_channel') (_host-clippy 'vesper-block-channel' 'block_channel') (_host-clippy 'uart-pl011' 'pl011') (_host-clippy 'sdhost-bcm2835' 'sdhost') (_host-clippy 'vesper-sd-card' 'sd_card') (_host-clippy 'sdhci' 'sdhci') (_host-clippy 'vesper-pci' 'pci') (_host-clippy 'pcie-brcmstb' 'pcie') (_host-clippy 'gpio-bcm2835' 'gpio') (_host-clippy 'vesper-device-driver' 'areas') (_host-clippy 'vesper-device-driver' 'masters') (_host-clippy 'vesper-device-driver' 'carving') (_host-clippy 'vesper-device-driver' 'node_badge') (_host-clippy 'vesper-device-driver' 'cores') (_host-clippy 'mailbox-impl' 'tags') (_host-clippy 'power-impl' 'pm') (_host-clippy 'cprman-bcm2835' 'cprman') (_host-clippy 'dma-bcm2835' 'dma') (_host-clippy 'spi-bcm2835' 'spi') (_host-clippy 'panel-ili9341' 'panel') (_host-clippy 'audio-pwm-bcm2835' 'pwm') (_host-clippy 'audio-pwm-bcm2835' 'stream') (_host-clippy 'fb-impl' 'requests') (_host-clippy 'fb-impl' 'edid') (_host-clippy 'shell' 'commands') (_host-clippy 'vesper-graphics' 'graphics') (_host-clippy 'vesper-stacktrace' 'stacktrace') (_host-clippy 'vesper-cpu' 'cache') (_host-clippy 'vesper-cpu' 'smp') (_host-clippy 'vesper-cpu-start' 'cpu_start') (_host-clippy 'cpu-start-spin-table' 'spin_table') (_host-clippy 'cpu-start-psci' 'psci') (_host-clippy 'vesper-locking' 'ticket_lock') (_host-clippy 'vesper-print' 'print') (_host-clippy 'vesper-address' 'address')
 
 # Lint the Meddle interface compiler (library, meddler and tests) and the runtime host tests
 _clippy-meddle: (_host-clippy 'metta-meddle-runtime' 'words')

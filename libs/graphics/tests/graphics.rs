@@ -37,7 +37,7 @@ mod tests {
         }
     }
 
-    const FONT: &[u8] = include_bytes!("../../../kernel/kickstart/resources/font8x8.bin");
+    const FONT: &[u8] = include_bytes!("../fonts/font8x8.bin");
 
     #[test]
     fn colors_encode_in_the_framebuffer_order() {

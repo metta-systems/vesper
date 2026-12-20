@@ -1,0 +1,56 @@
+// The PCIe bridge as the tree the Raspberry Pi 4 firmware ships describes it,
+// unlike the upstream one in bcm2711.dts: the root port `pci@0,0` is a
+// `device_type = "pci"` node, the VL805 below it is `usb@0,0` with `reg` all
+// zero (though it is 01:00.0), and the `pcie` interrupt is SPI 147.
+// `just devicetree-fixtures` compiles it to bcm2711-firmware-pcie.dtb.
+
+/dts-v1/;
+
+/ {
+	compatible = "raspberrypi,4-model-b", "brcm,bcm2711";
+	#address-cells = <2>;
+	#size-cells = <1>;
+	interrupt-parent = <&gicv2>;
+
+	gicv2: interrupt-controller {
+		compatible = "arm,gic-400";
+		interrupt-controller;
+		#interrupt-cells = <3>;
+	};
+
+	scb {
+		compatible = "simple-bus";
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges = <0x0 0x7c000000 0x0 0xfc000000 0x0 0x3800000>,
+			 <0x6 0x0 0x6 0x0 0x0 0x40000000>;
+		dma-ranges = <0x0 0x0 0x0 0x0 0x4 0x0>;
+
+		pcie0: pcie@7d500000 {
+			compatible = "brcm,bcm2711-pcie";
+			reg = <0x0 0x7d500000 0x0 0x9310>;
+			device_type = "pci";
+			#address-cells = <3>;
+			#interrupt-cells = <1>;
+			#size-cells = <2>;
+			interrupts = <0 147 4>, <0 148 4>;
+			interrupt-names = "pcie", "msi";
+			msi-controller;
+			msi-parent = <&pcie0>;
+			ranges = <0x2000000 0x0 0xc0000000 0x6 0x0 0x0 0x40000000>;
+			dma-ranges = <0x2000000 0x0 0x0 0x0 0x0 0x0 0xc0000000>;
+
+			pci@0,0 {
+				device_type = "pci";
+				#address-cells = <3>;
+				#size-cells = <2>;
+				ranges;
+				reg = <0x0 0x0 0x0 0x0 0x0>;
+
+				usb@0,0 {
+					reg = <0x0 0x0 0x0 0x0 0x0>;
+				};
+			};
+		};
+	};
+};

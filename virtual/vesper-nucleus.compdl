@@ -31,10 +31,14 @@ repo "vesper-nucleus" {
     file "linker/nucleus.ld"
     file "linker/kickstart.ld"
     file "linker/test.ld"
+    // The harness of the nucleus crates' device tests
+    file "tests/common"
 
     build "nucleus" "nucleus"
     build "kickstart" "kickstart"
     build "chainboot" "chainboot"
+    // Kickstart built here bundles its boot set alone; vesper hands it an image
+    image "kernel/kickstart/boot.compdl"
 
     host-test "vesper-locking" "ticket_lock"
     host-test "vesper-chainboot-protocol" "chainboot_protocol"

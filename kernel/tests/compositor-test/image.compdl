@@ -58,8 +58,8 @@ program "draw_demo" {
 }
 
 // The 8x8 console font the scene's text is drawn with (see
-// kernel/kickstart/image.compdl).
-resource "font" file="kernel/kickstart/resources/font8x8.bin"
+// images/vesper.compdl).
+resource "font" file="libs/graphics/fonts/font8x8.bin"
 
 // The root dispatcher: Kickstart binds it once every other program and driver
 // is loaded, and registers the boot Thread with it.

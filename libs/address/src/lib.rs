@@ -632,7 +632,3 @@ impl<ATYPE: AddressType> fmt::Octal for Address<ATYPE> {
         self.value.fmt(f)
     }
 }
-
-#[cfg(test)]
-#[path = "../../../tests/common/mod.rs"]
-mod common;

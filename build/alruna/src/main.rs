@@ -48,6 +48,10 @@ struct Arguments {
     /// the KDL config of the build profiles
     #[argh(option)]
     profiles: PathBuf,
+    /// the image list the kickstart binary bundles after its boot set (in a
+    /// virtual check, each repo's `image` instead)
+    #[argh(option)]
+    image: Option<PathBuf>,
     /// the list of repos built outside this tree (default: sources.compdl)
     #[argh(option, default = "PathBuf::from(sources::LIST)")]
     sources: PathBuf,
@@ -431,6 +435,10 @@ struct Settings<'a> {
     bsp: &'a Bsp,
     profiles: &'a Profiles,
     hard_float: &'a HardFloat,
+    /// Where the BSP's roles lists are
+    roles: &'a [PathBuf],
+    /// Where the image list Kickstart bundles is, if any
+    image: Option<&'a Path>,
     /// The boards, joined by `+`
     boards: &'a str,
     /// Print each build's settings
@@ -474,9 +482,10 @@ impl Settings<'_> {
     }
 
     /// `command` with what any build needs to know of the tree's shape and the
-    /// BSP: the include directories of Meddle's build scripts, and the core
-    /// limit that sizes the nucleus's and Kickstart's per-core tables
-    /// (`libcpu::smp::MAX_CPUS`, SMP-40).
+    /// BSP: the include directories of Meddle's build scripts, the core limit
+    /// that sizes the nucleus's and Kickstart's per-core tables
+    /// (`libcpu::smp::MAX_CPUS`, SMP-40), the roles lists every image binds
+    /// and the image list Kickstart bundles (without one, its build fails).
     fn shape(&self, mut command: Command, place: &Place) -> Result<Command> {
         // libmeddle::build::INCLUDE_VARIABLE
         command
@@ -484,7 +493,14 @@ impl Settings<'_> {
                 "VESPER_INTERFACES",
                 place.interfaces(&self.profiles.interfaces)?,
             )
-            .env("VESPER_MAX_CPUS", self.bsp.max_cpus().to_string());
+            .env("VESPER_MAX_CPUS", self.bsp.max_cpus().to_string())
+            // vesper_image_build::ROLES_VARIABLE
+            .env("VESPER_ROLES", env::join_paths(self.roles)?);
+        // vesper_image_build::IMAGE_VARIABLE
+        match self.image {
+            Some(image) => command.env("VESPER_IMAGE", image),
+            None => command.env_remove("VESPER_IMAGE"),
+        };
         Ok(command)
     }
 
@@ -545,6 +561,24 @@ impl Settings<'_> {
     }
 }
 
+/// Where the roles lists of `bsp` are in `root`, the repo that carries it.
+///
+/// # Errors
+///
+/// A list `root` does not have.
+fn bsp_roles(bsp: &Bsp, root: &Path) -> Result<Vec<PathBuf>> {
+    bsp.roles()
+        .iter()
+        .map(|list| {
+            let path = root.join(list);
+            if !path.is_file() {
+                bail!("the BSP's roles list {list} is not in {}", root.display());
+            }
+            Ok(path)
+        })
+        .collect()
+}
+
 fn read(path: &Path) -> Result<String> {
     fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))
 }
@@ -557,10 +591,24 @@ fn main() -> Result<ExitCode> {
         .with_context(|| format!("in {}", arguments.profiles.display()))?;
 
     let hard_float = HardFloat::read()?;
+    let root = env::current_dir()?;
+    let roles = bsp_roles(&bsp, &root)?;
+    let image = arguments
+        .image
+        .map(|list| {
+            let path = root.join(&list);
+            if !path.is_file() {
+                bail!("the image list {} is not a file", path.display());
+            }
+            Ok(path)
+        })
+        .transpose()?;
     let settings = |boards, verbose| Settings {
         bsp: &bsp,
         profiles: &profiles,
         hard_float: &hard_float,
+        roles: &roles,
+        image: image.as_deref(),
         boards,
         verbose,
     };

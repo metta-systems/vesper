@@ -1,0 +1,29 @@
+[package]
+name = "rpi-board-trees"
+
+description = "Host tests of the Raspberry Pi board device trees in targets/ against what the boot programs assume of them."
+
+authors = { workspace = true }
+categories = { workspace = true }
+documentation = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+readme = { workspace = true }
+repository = { workspace = true }
+version = { workspace = true }
+
+publish = false
+
+[features]
+# Opt in to the host tests of the board trees.
+host-tests = []
+
+[dev-dependencies]
+libdevicetree = { workspace = true }
+
+[[test]]
+name = "board_trees"
+required-features = ["host-tests"]
+
+[lints]
+workspace = true

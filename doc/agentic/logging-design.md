@@ -499,7 +499,7 @@ probe whose second Thread overflows its stack and whose first Thread panics).
 | usb-core-test, usb-hid-test | `log_server` | mailbox, the USB components, `input_trace` (usb-hid-test) |
 | usb-test | none | none (the USB components' imports are unlinked) |
 | log-test | `log_server` | `log_probe` (overflows a stack, panics) |
-| production (`kernel/kickstart/image.compdl`) | shell | none (the compositor's and the USB components' imports are unlinked) |
+| production (`images/vesper.compdl`) | shell | none (the compositor's and the USB components' imports are unlinked) |
 
 ### Gaps
 

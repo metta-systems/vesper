@@ -49,8 +49,8 @@ impl Soc {
     }
 
     /// The boot console hardware of the `SoC`'s boards, as their device trees
-    /// give it; for when the device tree cannot be read (the host tests check
-    /// it against the trees in `targets/`).
+    /// give it; for when the device tree cannot be read (`rpi-board-trees`
+    /// checks it against the trees in `targets/`).
     #[must_use]
     pub const fn fallback_boot_hardware(self) -> BootHardware {
         /// The firmware's uncached bus alias on the BCM2837 and BCM2711.

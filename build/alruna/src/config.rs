@@ -24,6 +24,9 @@ pub struct Bsp {
     /// The most cores any board has, which every build sizes its per-core
     /// tables by (SMP-40)
     max_cpus: u64,
+    /// The component lists of the roles the BSP's devices fill, paths in the
+    /// repo that carries the BSP; every image binds them
+    roles: Vec<String>,
 }
 
 impl Bsp {
@@ -34,13 +37,25 @@ impl Bsp {
     /// A KDL syntax error, an unknown or repeated node, or a missing value.
     pub fn parse(text: &str) -> Result<Self> {
         let document = document(text)?;
-        check(document.nodes(), &["max-cpus", "board"], &["board"])?;
+        check(
+            document.nodes(),
+            &["max-cpus", "roles", "board"],
+            &["board"],
+        )?;
         let mut boards: Vec<Board> = Vec::new();
         let mut max_cpus = None;
+        let mut roles = Vec::new();
         for node in document.nodes() {
-            if node.name().value() == "max-cpus" {
-                max_cpus = Some(core_limit(node)?);
-                continue;
+            match node.name().value() {
+                "max-cpus" => {
+                    max_cpus = Some(core_limit(node)?);
+                    continue;
+                }
+                "roles" => {
+                    roles = strings(node)?;
+                    continue;
+                }
+                _ => {}
             }
             let name = argument(node)?;
             if boards.iter().any(|board| board.name == name) {
@@ -55,12 +70,18 @@ impl Bsp {
         Ok(Self {
             boards,
             max_cpus: max_cpus.context("the BSP needs `max-cpus`")?,
+            roles,
         })
     }
 
     /// The most cores any board has (SMP-40).
     pub const fn max_cpus(&self) -> u64 {
         self.max_cpus
+    }
+
+    /// The BSP's roles lists, paths in the repo that carries it.
+    pub fn roles(&self) -> &[String] {
+        &self.roles
     }
 
     /// The rustflags of the baseline of `board_set`, boards joined by `+`:
@@ -161,14 +182,7 @@ impl Profiles {
             .iter()
             .find(|node| node.name().value() == "interfaces")
         {
-            Some(node) => node
-                .entries()
-                .iter()
-                .map(|entry| match (entry.name(), entry.value().as_string()) {
-                    (None, Some(directory)) => Ok(directory.to_owned()),
-                    _ => bail!("`interfaces` takes directory names"),
-                })
-                .collect::<Result<_>>()?,
+            Some(node) => strings(node)?,
             None => Vec::new(),
         };
         let needed =
@@ -265,6 +279,17 @@ fn argument(node: &KdlNode) -> Result<String> {
         .with_context(|| format!("`{}` needs a string", node.name().value()))
 }
 
+/// The arguments of `node`, strings; it takes no property.
+fn strings(node: &KdlNode) -> Result<Vec<String>> {
+    node.entries()
+        .iter()
+        .map(|entry| match (entry.name(), entry.value().as_string()) {
+            (None, Some(value)) => Ok(value.to_owned()),
+            _ => bail!("`{}` takes strings", node.name().value()),
+        })
+        .collect()
+}
+
 /// The value of a `max-cpus` node: one integer, 1 to [`LARGEST_CORE_LIMIT`].
 fn core_limit(node: &KdlNode) -> Result<u64> {
     let [entry] = node.entries() else {
@@ -347,6 +372,21 @@ mod tests {
         );
         bsp.baselines("rpi3+pi9").unwrap_err();
         assert_eq!(bsp.max_cpus, 4);
+        assert_eq!(bsp.roles(), ["kernel/kickstart/roles.compdl"]);
+    }
+
+    #[test]
+    fn the_roles_are_lists_the_bsp_names() {
+        assert!(Bsp::parse(BSP).unwrap().roles().is_empty());
+        assert_eq!(
+            Bsp::parse(&format!("{BSP}; roles a.compdl \"b/c.compdl\""))
+                .unwrap()
+                .roles(),
+            ["a.compdl", "b/c.compdl"]
+        );
+        for wrong in ["roles 1", "roles a=b", "roles a; roles b"] {
+            Bsp::parse(&format!("{BSP}; {wrong}")).unwrap_err();
+        }
     }
 
     #[test]

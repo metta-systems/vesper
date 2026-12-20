@@ -122,25 +122,31 @@ pub struct Manifest {
 }
 
 impl Manifest {
-    /// The list at `path` with the lists its `include` names merged in, each
-    /// registered for rebuilds. The paths in all of them are looked for in the
-    /// `include` directories.
+    /// The list at `path` with the `first` lists (the BSP's roles lists, and
+    /// for Kickstart its boot set) and the lists its `include` names merged
+    /// in, each registered for rebuilds. The paths in all of them are looked
+    /// for in the `include` directories.
     ///
-    /// An included list holds entries several images share (Kickstart's boot
-    /// set, the platform's drivers, the board's roles): its entries come
-    /// before the including list's own, in include order, and it may include
-    /// further lists. A list included more than once is merged once, where it
-    /// is first included. The merged list has at most one `nucleus`, and no
-    /// two of its entries, two resources or two roles share a name (the
-    /// nucleus is named [`crate::NUCLEUS_NAME`]).
+    /// The `first` lists come first, as if the list included them. An
+    /// included list holds entries several images share (Kickstart's boot set,
+    /// the platform's drivers): its entries come before the including list's
+    /// own, in include order, and it may include further lists. A list included
+    /// more than once is merged once, where it is first included. The merged
+    /// list has at most one `nucleus`, and no two of its entries, two resources
+    /// or two roles share a name (the nucleus is named
+    /// [`crate::NUCLEUS_NAME`]).
     ///
     /// # Panics
     ///
     /// If a list cannot be read, breaks the schema or these rules, or
     /// includes itself through other lists.
-    pub fn read(path: &Path, include: &[PathBuf]) -> Self {
+    pub fn read(path: &Path, include: &[PathBuf], first: &[PathBuf]) -> Self {
         let mut manifest = Self::default();
-        manifest.merge(path, include, &mut Vec::new(), &mut Vec::new());
+        let mut merged = Vec::new();
+        for list in first {
+            manifest.merge(list, include, &mut Vec::new(), &mut merged);
+        }
+        manifest.merge(path, include, &mut Vec::new(), &mut merged);
         manifest.check_unique_names(path);
         manifest.check_one_serial_holder(path);
         manifest
@@ -538,7 +544,7 @@ mod tests {
     /// The manifest of one list holding `contents`.
     fn manifest(test: &str, contents: &str) -> Manifest {
         let directory = lists(test, &[("image.compdl", contents)]);
-        Manifest::read(&directory.join("image.compdl"), &[])
+        Manifest::read(&directory.join("image.compdl"), &[], &[])
     }
 
     fn component_names(manifest: &Manifest) -> Vec<&str> {
@@ -555,46 +561,6 @@ mod tests {
             .iter()
             .map(|driver| driver.component.name.as_str())
             .collect()
-    }
-
-    /// Every `.compdl` file in the directories that hold image kernels.
-    fn repository_lists() -> Vec<PathBuf> {
-        let kernel = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kernel");
-        let mut found = Vec::new();
-        for directory in fs::read_dir(&kernel)
-            .unwrap()
-            .chain(fs::read_dir(kernel.join("tests")).unwrap())
-            .map(|entry| entry.unwrap().path())
-            .filter(|path| path.is_dir())
-        {
-            found.extend(
-                fs::read_dir(directory)
-                    .unwrap()
-                    .map(|entry| entry.unwrap().path())
-                    .filter(|path| path.extension().is_some_and(|kind| kind == "compdl")),
-            );
-        }
-        found
-    }
-
-    #[test]
-    fn every_list_in_the_repository_follows_the_schema() {
-        let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let schema = Schema::parse(SCHEMA).unwrap();
-        let lists = repository_lists();
-        assert!(lists.len() > 30, "found only {lists:?}");
-        for path in lists {
-            let document = KdlDocument::parse_v2(&fs::read_to_string(&path).unwrap())
-                .unwrap_or_else(|error| panic!("{}: {error:?}", path.display()));
-            assert_eq!(
-                schema.violations(&document),
-                Vec::<String>::new(),
-                "{}",
-                path.display()
-            );
-            // And the rules the schema cannot say (names, sizes, paths, includes).
-            Manifest::read(&path, std::slice::from_ref(&repository));
-        }
     }
 
     const FRAGMENT: &str = r#"
@@ -616,7 +582,11 @@ mod tests {
     /// Read `image.compdl` of `directory`, a list that includes one with
     /// [`FRAGMENT`] from its `base` include directory.
     fn read_including(directory: &Path) -> Manifest {
-        Manifest::read(&directory.join("image.compdl"), &[directory.join("base")])
+        Manifest::read(
+            &directory.join("image.compdl"),
+            &[directory.join("base")],
+            &[],
+        )
     }
 
     #[test]
@@ -886,6 +856,69 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    /// The BSP's roles lists, wherever they are, come first in every image; a
+    /// list that also includes one merges it once.
+    #[test]
+    fn the_bsp_roles_come_with_every_list() {
+        let directory = lists(
+            "bsp-roles",
+            &[
+                (
+                    "bsp/roles.compdl",
+                    r#"role "firmware" { component "mailbox" }"#,
+                ),
+                ("image.compdl", r#"program "shell" { binary "shell" }"#),
+                (
+                    "including.compdl",
+                    r#"include "bsp/roles.compdl"; role "power" { component "pm" }"#,
+                ),
+            ],
+        );
+        let roles = [directory.join("bsp/roles.compdl")];
+        let role_names = |manifest: &Manifest| {
+            manifest
+                .roles
+                .iter()
+                .map(|(name, _)| name.clone())
+                .collect::<Vec<_>>()
+        };
+        let image = Manifest::read(&directory.join("image.compdl"), &[], &roles);
+        assert_eq!(role_names(&image), ["firmware"]);
+        assert_eq!(component_names(&image), ["shell"]);
+        let including = Manifest::read(&directory.join("including.compdl"), &[], &roles);
+        assert_eq!(role_names(&including), ["firmware", "power"]);
+    }
+
+    /// Kickstart's boot set comes before the image list handed to its build,
+    /// which finds its includes in the include directories; one that also
+    /// includes the boot set merges it once.
+    #[test]
+    fn a_handed_image_list_comes_after_the_boot_set() {
+        let directory = lists(
+            "handed",
+            &[
+                (
+                    "kickstart/boot.compdl",
+                    r#"nucleus { binary "nucleus" }; program "init" { binary "init" }"#,
+                ),
+                ("kickstart/platform.compdl", FRAGMENT),
+                (
+                    "images/image.compdl",
+                    r#"include "kickstart/platform.compdl" "kickstart/boot.compdl"
+                       program "shell" { binary "shell" }"#,
+                ),
+            ],
+        );
+        let manifest = Manifest::read(
+            &directory.join("images/image.compdl"),
+            std::slice::from_ref(&directory),
+            &[directory.join("kickstart/boot.compdl")],
+        );
+        assert_eq!(manifest.nucleus.as_deref(), Some("nucleus"));
+        assert_eq!(component_names(&manifest), ["init", "dispatcher", "shell"]);
+        assert_eq!(driver_names(&manifest), ["uart", "xhci"]);
     }
 
     #[test]

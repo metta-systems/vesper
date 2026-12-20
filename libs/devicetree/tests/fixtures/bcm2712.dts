@@ -1,0 +1,308 @@
+// A Raspberry Pi 5 (BCM2712) tree cut down to what the tests read, with the
+// nodes and values of the upstream tree: `stdout-path` naming the debug
+// connector's PL011 on a fixed clock, the mailbox on a bus without
+// `dma-ranges`, TF-A's `no-map` reservation beside disabled and pool-only
+// ones, the SD controllers on a fixed clock (the Wi-Fi one with its SDIO
+// device), the PCIe bridge to RP1 with its MSI controller and resets, the
+// PSCI CPUs numbered by Aff1 with cache nodes below them, and the activity LED
+// on the always-on GPIO block. `just devicetree-fixtures` compiles it to
+// bcm2712.dtb.
+
+/dts-v1/;
+
+/ {
+	compatible = "raspberrypi,5-model-b", "brcm,bcm2712";
+	#address-cells = <2>;
+	#size-cells = <2>;
+	interrupt-parent = <&gicv2>;
+	model = "Raspberry Pi 5";
+
+	clocks {
+		compatible = "simple-bus";
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		clk_uart: clk-uart {
+			compatible = "fixed-clock";
+			#clock-cells = <0>;
+			clock-frequency = <9216000>;
+			clock-output-names = "uart-clock";
+		};
+
+		clk_emmc2: clk-emmc2 {
+			compatible = "fixed-clock";
+			#clock-cells = <0>;
+			clock-frequency = <200000000>;
+			clock-output-names = "emmc2-clock";
+		};
+	};
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		cpu@0 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a76";
+			reg = <0x0>;
+			enable-method = "psci";
+			next-level-cache = <&l2_cache_l0>;
+
+			l2_cache_l0: l2-cache {
+				compatible = "cache";
+				cache-level = <2>;
+				cache-unified;
+				next-level-cache = <&l3_cache>;
+			};
+		};
+
+		cpu@1 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a76";
+			reg = <0x100>;
+			enable-method = "psci";
+			next-level-cache = <&l2_cache_l1>;
+
+			l2_cache_l1: l2-cache {
+				compatible = "cache";
+				cache-level = <2>;
+				cache-unified;
+				next-level-cache = <&l3_cache>;
+			};
+		};
+
+		cpu@2 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a76";
+			reg = <0x200>;
+			enable-method = "psci";
+			next-level-cache = <&l2_cache_l2>;
+
+			l2_cache_l2: l2-cache {
+				compatible = "cache";
+				cache-level = <2>;
+				cache-unified;
+				next-level-cache = <&l3_cache>;
+			};
+		};
+
+		cpu@3 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a76";
+			reg = <0x300>;
+			enable-method = "psci";
+			next-level-cache = <&l2_cache_l3>;
+
+			l2_cache_l3: l2-cache {
+				compatible = "cache";
+				cache-level = <2>;
+				cache-unified;
+				next-level-cache = <&l3_cache>;
+			};
+		};
+
+		l3_cache: l3-cache {
+			compatible = "cache";
+			cache-level = <3>;
+			cache-unified;
+		};
+	};
+
+	psci {
+		method = "smc";
+		compatible = "arm,psci-1.0", "arm,psci-0.2";
+	};
+
+	reserved-memory {
+		ranges;
+		#address-cells = <2>;
+		#size-cells = <2>;
+
+		// TF-A, resident in the low 512 KiB.
+		atf@0 {
+			reg = <0x0 0x0 0x0 0x80000>;
+			no-map;
+		};
+
+		// A pool allocated at run time: no `reg`.
+		linux,cma {
+			compatible = "shared-dma-pool";
+			size = <0x0 0x4000000>;
+			reusable;
+			linux,cma-default;
+		};
+
+		// Disabled and empty.
+		nvram@0 {
+			compatible = "raspberrypi,bootloader-config", "nvmem-rmem";
+			reg = <0x0 0x0 0x0 0x0>;
+			no-map;
+			status = "disabled";
+		};
+	};
+
+	soc@107c000000 {
+		compatible = "simple-bus";
+		ranges = <0x0 0x10 0x0 0x80000000>;
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		pcie_rescal: reset-controller@119500 {
+			compatible = "brcm,bcm7216-pcie-sata-rescal";
+			reg = <0x119500 0x10>;
+			#reset-cells = <0>;
+		};
+
+		// The card slot: no child node.
+		mmc@fff000 {
+			compatible = "brcm,bcm2712-sdhci", "brcm,sdhci-brcmstb";
+			reg = <0xfff000 0x260>, <0xfff400 0x200>;
+			reg-names = "host", "cfg";
+			interrupts = <0 273 4>;
+			clocks = <&clk_emmc2>;
+			status = "okay";
+		};
+
+		bcm_reset: reset-controller@1504318 {
+			compatible = "brcm,brcmstb-reset";
+			reg = <0x1504318 0x30>;
+			#reset-cells = <1>;
+		};
+
+		mailbox@7c013880 {
+			compatible = "brcm,bcm2835-mbox";
+			reg = <0x7c013880 0x40>;
+			interrupts = <0 33 4>;
+			#mbox-cells = <0>;
+		};
+
+		// Its 0x200-byte block ends before the ID registers at 0xFE0.
+		serial@7d001000 {
+			compatible = "arm,pl011-axi", "arm,pl011", "arm,primecell";
+			reg = <0x7d001000 0x200>;
+			interrupts = <0 121 4>;
+			clocks = <&clk_uart>;
+			clock-names = "uartclk";
+			arm,primecell-periphid = <0x341011>;
+			status = "okay";
+		};
+
+		gio_aon: gpio@7d517c00 {
+			compatible = "brcm,brcmstb-gpio";
+			reg = <0x7d517c00 0x40>;
+			gpio-controller;
+			#gpio-cells = <2>;
+		};
+
+		gicv2: interrupt-controller@7fff9000 {
+			compatible = "arm,gic-400";
+			reg = <0x7fff9000 0x1000>, <0x7fffa000 0x2000>,
+			      <0x7fffc000 0x2000>, <0x7fffe000 0x2000>;
+			interrupt-controller;
+			#address-cells = <0>;
+			interrupts = <1 9 0xf04>;
+			#interrupt-cells = <3>;
+		};
+	};
+
+	axi {
+		compatible = "simple-bus";
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges = <0x0 0x0 0x0 0x0 0x10 0x0>,
+			 <0x10 0x0 0x10 0x0 0x1 0x0>,
+			 <0x14 0x0 0x14 0x0 0x4 0x0>,
+			 <0x18 0x0 0x18 0x0 0x4 0x0>,
+			 <0x1c 0x0 0x1c 0x0 0x4 0x0>;
+		dma-ranges = <0x0 0x0 0x0 0x0 0x10 0x0>,
+			     <0x10 0x0 0x10 0x0 0x1 0x0>,
+			     <0x14 0x0 0x14 0x0 0x4 0x0>,
+			     <0x18 0x0 0x18 0x0 0x4 0x0>,
+			     <0x1c 0x0 0x1c 0x0 0x4 0x0>;
+
+		// Two outbound windows; inbound: RP1's peripherals, all of RAM at
+		// 64 GiB on the PCI side, and the MIP's doorbell page.
+		pcie@1000120000 {
+			compatible = "brcm,bcm2712-pcie";
+			reg = <0x10 0x120000 0x0 0x9310>;
+			device_type = "pci";
+			#address-cells = <3>;
+			#interrupt-cells = <1>;
+			#size-cells = <2>;
+			interrupts = <0 233 4>, <0 234 4>;
+			interrupt-names = "pcie", "msi";
+			resets = <&pcie_rescal>, <&bcm_reset 44>;
+			reset-names = "rescal", "bridge";
+			msi-controller;
+			msi-parent = <&mip0>;
+			ranges = <0x2000000 0x0 0x0 0x1f 0x0 0x0 0xfffffffc>,
+				 <0x43000000 0x4 0x0 0x1c 0x0 0x3 0x0>;
+			dma-ranges = <0x2000000 0x0 0x0 0x1f 0x0 0x0 0x400000>,
+				     <0x43000000 0x10 0x0 0x0 0x0 0x10 0x0>,
+				     <0x3000000 0xff 0xfffff000 0x10 0x130000 0x0 0x1000>;
+			status = "okay";
+
+			// No `reg`: the function behind the root port.
+			rp1 {
+				compatible = "simple-bus";
+				#address-cells = <2>;
+				#size-cells = <2>;
+				ranges = <0xc0 0x40000000 0x2000000 0x0 0x0 0x0 0x410000>;
+			};
+		};
+
+		// 64 vectors from GIC SPI 128 up, rising edge.
+		mip0: msi-controller@1000130000 {
+			compatible = "brcm,bcm2712-mip";
+			reg = <0x10 0x130000 0x0 0xc0>, <0xff 0xfffff000 0x0 0x1000>;
+			msi-controller;
+			msi-ranges = <&gicv2 0 128 1 64>;
+			brcm,msi-offset = <0>;
+		};
+
+		// The Wi-Fi chip's controller, with the chip as its SDIO device.
+		mmc@1100000 {
+			compatible = "brcm,bcm2712-sdhci";
+			reg = <0x10 0x1100000 0x0 0x260>, <0x10 0x1100400 0x0 0x200>;
+			reg-names = "host", "cfg";
+			interrupts = <0 274 4>;
+			clocks = <&clk_emmc2>;
+			non-removable;
+			status = "okay";
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			wifi@1 {
+				reg = <1>;
+				compatible = "brcm,bcm4329-fmac";
+			};
+		};
+	};
+
+	timer {
+		compatible = "arm,armv8-timer";
+		interrupts = <1 13 0xf08>, <1 14 0xf08>, <1 11 0xf08>, <1 10 0xf08>;
+	};
+
+	memory@0 {
+		device_type = "memory";
+		reg = <0x0 0x0 0x0 0x28000000>;
+	};
+
+	leds {
+		compatible = "gpio-leds";
+
+		led-act {
+			label = "ACT";
+			gpios = <&gio_aon 9 1>;
+		};
+	};
+
+	chosen {
+		stdout-path = "serial10:115200n8";
+	};
+
+	aliases {
+		serial10 = "/soc@107c000000/serial@7d001000";
+	};
+};

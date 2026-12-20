@@ -18,6 +18,36 @@ Maintainer decisions, 2026-12-12:
 - Every repo keeps its interfaces in `interfaces/` at its root, as this tree does, so the one directory name in `build/profiles.kdl` covers all repos. A repo manifest that lists its own interface directories may come later, for repos with a more complex layout.
 - An interface name found in two include directories (different files) fails the build: which one is meant is never left to the order of the directories. Two paths to the same file (a symbolic link) count once. Loud failure is the default.
 
+Maintainer decisions, 2026-12-20, on what the virtual check failed on:
+
+- The tests of `libs/print` and `libs/address` are host tests: they use nothing of the target. The
+  device test harness `tests/common` serves only nucleus crates, and the nucleus claims it where it
+  is.
+- `libs/image-build` has no test that reads the repository's image lists: each kernel's build script
+  checks its list, with what it includes, against the schema, and the virtual check builds every
+  kernel.
+- The 8x8 console font belongs to `metta-gui`, at `libs/graphics/fonts/font8x8.bin`: its readers
+  draw with `libs/graphics`.
+- `midi-player`, the synthesiser's test program, belongs to `metta-synth`, with its song test; the
+  midi-test kernel stays in `vesper` until [7a](split.md#steps-7-and-8-the-split) and bundles it.
+- The `libs/devicetree` tests read fixtures made for their cases, in `libs/devicetree/tests/fixtures`:
+  device tree sources compiled with dtc (`just devicetree-fixtures`), both committed. The checks of
+  the board trees themselves (they index in `INDEX_BUFFER_BYTES`, their device regions fit
+  Kickstart's array, `Soc::fallback_boot_hardware` is what they say) are the BSP's tests, in
+  `drivers/rpi-board-trees` beside the trees.
+- The BSP config names the roles lists the BSP carries (`roles "kernel/kickstart/roles.compdl"` in
+  `build/bsp/raspberry-pi.kdl`), and `alruna` resolves them: in the tree, in the tree; in a virtual
+  check, in the one repo whose copy carries each. It hands every build their paths in `VESPER_ROLES`,
+  and the image build merges them into every image list, as if each included them. No image list
+  names them, and a build that does not go through `alruna` fails.
+
+Maintainer decisions, 2026-12-22 ([split.md](split.md#decisions), decision 15):
+
+- Kickstart bundles its boot set and the image list `alruna` hands it. In a virtual check each repo
+  names its own (`image` in its manifest): `vesper-nucleus` hands its boot set, so Kickstart builds
+  there with nothing else, and `vesper` hands `images/vesper.compdl`. A repo without one hands none.
+- `kernel/kickstart/platform.compdl` is the BSP's, at the same path.
+
 ## The idea
 
 A source in a `.compdl` list can point at a **virtual manifest** instead of a repo:
@@ -54,7 +84,7 @@ repo "vesper-rig" {
    directory, with:
    - a **copy** of each listed crate and file (without `target/`), at the same relative path, less
      what another repo claims inside it (`drivers/usb/protocol` inside `drivers/usb`,
-     `kernel/kickstart/roles.compdl` inside `kernel/kickstart`);
+     `kernel/kickstart/roles.compdl` and `platform.compdl` inside `kernel/kickstart`);
    - a generated root `Cargo.toml`: `[workspace] members`, then `[workspace.package]`,
      `[workspace.lints]` and `[profile.*]` from the tree, then `[workspace.dependencies]` with the
      outside crates as in the tree, the repo's own crates as `path`, and every other repo's crates as
@@ -104,35 +134,29 @@ boot files).
 ### Dependencies across the planned repo graph
 
 What `just virtual-check --graph-only` reports against the tables and arrows of
-[split-repos.md](split-repos.md), 15 dependencies:
+[split-repos.md](split-repos.md), 5 dependencies, all normal ones:
 
 | From | To | Dependencies |
 |---|---|---|
-| `vesper-rig`, `vesper-driver-rig` | `vesper-nucleus` | `libs/print` (in the rig) and `libs/address` (in the driver rig) have dev-dependencies on `libs/boot`, `libs/console`, `libs/log`, `libs/test`: their device tests run on the kernel's test harness (8) |
 | `metta-system` | `metta-gui` | `userspace/shell` on `compositor-core` and `libs/graphics` (2) |
 | `vesper` | `metta-gui` | the window-events test (`userspace/tests/compositor/events`) on `compositor-core` (1) |
 | `vesper` | `vesper-bsp-bcm` | the mailbox test client on `drivers/mailbox`, the tone test on `drivers/audio-pwm-bcm2835` (2) |
-| `vesper` | `metta-synth` | the midi-player test on `userspace/midi-synth/protocol` and `userspace/synth` (2) |
-
-The device tests are dev-dependencies only; the others are normal ones.
 
 ### Files reached outside a crate (only a copy catches these)
 
-| Who | Reaches | Why it breaks |
-|---|---|---|
-| The device tests of `libs/print`, `libs/address`, `libs/locking`, `libs/exception`, `kernel/nucleus` | the top-level `tests/common/mod.rs` | It is in no repo |
-| `libs/image-build`'s schema test | every `.compdl` under `../../kernel` | The kernel's lists are in the nucleus |
-| Kickstart and every test kernel (`bundle_components("image.compdl", &["../.."])`) | the whole tree, to find component crates of image lists | The components are in other repos; this is step 5's fetch |
-| `libs/devicetree` tests | `targets/*.dtb`, `tools/makesd/boot/*.dtb` | The device trees are in the BSP or `vesper-build` |
-| `libs/graphics` tests | `kernel/kickstart/resources/font8x8.bin` | The font is in the nucleus |
-| `libs/image-build` | `schemas/component-list.schema.kdl` | `schemas/` is not in any table yet |
-| `userspace/tests/audio/midi-player` tests | `userspace/midi-synth/fixtures/` | The fixture is in `metta-synth` |
+An image list's `include` and `resource` paths are looked up in its own directory, then in the
+building crate's repo root (`bundle_components("image.compdl", &["../.."])`). A list that names
+another repo's file (`kernel/kickstart/platform.compdl`, which is the BSP's, the font in `metta-gui`,
+the midi-test soundfont) fails in a copy; finding those files is step 5's fetch.
+
+`just virtual-check` still fails on one step: `vesper`'s clippy, which builds Kickstart with
+`images/vesper.compdl`, and that list includes `kernel/kickstart/platform.compdl` (the BSP's). The
+build stops there; behind it, not reached yet, are the font (`metta-gui`'s) and the test kernels'
+own lists, which include `kernel/kickstart/boot.compdl` (the nucleus's).
 
 ## Open questions
 
 - **Syntax:** a `repo` node per file, as implemented, or `crate` nodes directly under the `source`.
-- **The device tests of `libs/print` and `libs/address`:** they use the nucleus's test harness, so
-  they move to the nucleus, or the harness moves to a rig.
 - **Profiles naming files:** a profile's `target` and `linker-script` name a file in a source
   (`source="vesper-rig" path="userspace/runtime/user.ld"`), or `alruna` looks them up in the
   sources' directories. The virtual check does the second for now: the repo's own copy first, then

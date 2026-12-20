@@ -17,18 +17,19 @@ publish = false
 [badges]
 maintenance = { status = "experimental" }
 
-[dependencies]
+[features]
+# Opt in to the host tests of formatting into a buffer.
+host-tests = []
 
-[dev-dependencies]
-libboot = { workspace = true }
-libconsole = { workspace = true }
-liblog = { workspace = true }
-libqemu = { workspace = true }
-libtest = { workspace = true }
+[dependencies]
 
 [lib]
 test = false
 harness = false
+
+[[test]]
+name = "print"
+required-features = ["host-tests"]
 
 [lints]
 workspace = true

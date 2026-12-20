@@ -24,6 +24,7 @@ repo "vesper-rig" {
     host-test "vesper-io-channel" "io_channel"
     host-test "metta-meddle-runtime" "words"
     host-test "vesper-stacktrace" "stacktrace"
+    host-test "vesper-print" "print"
     host-test "vesper-device-driver" "areas"
     host-test "vesper-device-driver" "masters"
     host-test "vesper-device-driver" "carving"

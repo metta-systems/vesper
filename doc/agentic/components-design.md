@@ -46,7 +46,7 @@ Which one an import uses:
 - `via role` when the image chooses who provides it: a board's device (the firmware mailbox, the power control, the USB host, the SD card, the audio output, a framebuffer) or one of several implementations (the integer or floating-point synthesiser, the input source, the PCI host bridge).
 - `via device <property>` when the client's own node already names the provider (the panel's `dc-gpios`).
 
-A component that is not built for one SoC names no board compatible string in its `imports.if`; the SoC's own drivers (`*-bcm2835`, `power`, `fb`) keep theirs. The Raspberry Pi roles are in `kernel/kickstart/roles.compdl`, which the boot set includes, so every image binds them. `via every` stays as it is: several outputs (the compositor's displays) are every exporter the image loads, and a role resolves to one provider.
+A component that is not built for one SoC names no board compatible string in its `imports.if`; the SoC's own drivers (`*-bcm2835`, `power`, `fb`) keep theirs. The Raspberry Pi roles are in `kernel/kickstart/roles.compdl`, which the BSP config names (`roles` in `build/bsp/raspberry-pi.kdl`); `alruna` hands every build the BSP's roles lists (`VESPER_ROLES`) and the image build merges them into every list, so every image binds them and no image list names the board. `via every` stays as it is: several outputs (the compositor's displays) are every exporter the image loads, and a role resolves to one provider.
 
 #### COMPONENTS-6: target stacks
 
@@ -110,7 +110,7 @@ Kickstart hands out device Untypeds covering the device-tree MMIO ranges, exclud
 
 #### COMPONENTS-19: the ARM local interrupt block is withheld
 
-2026-10-11. The `brcm,bcm2836-l1-intc` block is withheld on every board, even where no loaded component drives it (the Raspberry Pi 4), because it is an interrupt controller and also holds the core timer controls. 2026-12-10: Kickstart holds no list of such nodes; an image list names them with `withhold`, and `kernel/kickstart/boot.compdl`, which every image includes, withholds this block beside the `bcm2836` interrupt controller.
+2026-10-11. The `brcm,bcm2836-l1-intc` block is withheld on every board, even where no loaded component drives it (the Raspberry Pi 4), because it is an interrupt controller and also holds the core timer controls. 2026-12-10: Kickstart holds no list of such nodes; an image list names them with `withhold`, and `kernel/kickstart/boot.compdl`, which every image has, withholds this block beside the `bcm2836` interrupt controller.
 
 #### COMPONENTS-20: other interrupt-controller nodes
 

@@ -1,0 +1,111 @@
+// The MSP2202 ILI9341 panel on SPI0 CE0 of a BCM2711, as the board's
+// `mipi-dbi-spi` overlay puts it: chip selects as GPIOs, the panel's D/C and
+// reset pins and a `gpio-backlight` it links to; PWM1's generic pin groups;
+// and a Bluetooth node whose GPIO is on the firmware's expander, not on the
+// GPIO block. `just devicetree-fixtures` compiles it to spi-panel.dtb.
+
+/dts-v1/;
+
+/ {
+	compatible = "raspberrypi,4-model-b", "brcm,bcm2711";
+	#address-cells = <2>;
+	#size-cells = <1>;
+
+	backlight: backlight_gpio {
+		compatible = "gpio-backlight";
+		gpios = <&gpio 23 0>;
+	};
+
+	soc {
+		compatible = "simple-bus";
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges = <0x7e000000 0x0 0xfe000000 0x1800000>;
+
+		gpio: gpio@7e200000 {
+			compatible = "brcm,bcm2711-gpio";
+			reg = <0x7e200000 0xb4>;
+			gpio-controller;
+			#gpio-cells = <2>;
+
+			// MISO, MOSI and SCLK on ALT0.
+			spi0_pins: spi0_pins {
+				brcm,pins = <9 10 11>;
+				brcm,function = <4>;
+			};
+
+			// CE0 and CE1 as outputs.
+			spi0_cs_pins: spi0_cs_pins {
+				brcm,pins = <8 7>;
+				brcm,function = <1>;
+			};
+
+			pwm1_0_gpio40: pwm1_0_gpio40 {
+				pin-pwm {
+					pins = "gpio40";
+					function = "alt0";
+					bias-disable;
+				};
+			};
+
+			pwm1_1_gpio41: pwm1_1_gpio41 {
+				pin-pwm {
+					pins = "gpio41";
+					function = "alt0";
+					bias-disable;
+				};
+			};
+		};
+
+		serial@7e201000 {
+			compatible = "arm,pl011", "arm,primecell";
+			reg = <0x7e201000 0x200>;
+			status = "okay";
+
+			bluetooth {
+				compatible = "brcm,bcm43438-bt";
+				shutdown-gpios = <&expgpio 0 0>;
+				status = "disabled";
+			};
+		};
+
+		spi@7e204000 {
+			compatible = "brcm,bcm2835-spi";
+			reg = <0x7e204000 0x200>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&spi0_pins &spi0_cs_pins>;
+			// Chip select 0 is GPIO 8, 1 is GPIO 7, both active low.
+			cs-gpios = <&gpio 8 1>, <&gpio 7 1>;
+			status = "okay";
+
+			panel@0 {
+				compatible = "ili9341", "panel-mipi-dbi-spi";
+				reg = <0>;
+				backlight = <&backlight>;
+				dc-gpios = <&gpio 25 0>;
+				reset-gpios = <&gpio 24 0>;
+				spi-max-frequency = <32000000>;
+			};
+		};
+
+		pwm@7e20c800 {
+			compatible = "brcm,bcm2835-pwm";
+			reg = <0x7e20c800 0x28>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&pwm1_0_gpio40 &pwm1_1_gpio41>;
+			status = "okay";
+		};
+
+		firmware {
+			compatible = "raspberrypi,bcm2835-firmware", "simple-mfd";
+
+			expgpio: gpio {
+				compatible = "raspberrypi,firmware-gpio";
+				gpio-controller;
+				#gpio-cells = <2>;
+			};
+		};
+	};
+};

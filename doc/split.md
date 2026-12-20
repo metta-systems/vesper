@@ -33,7 +33,7 @@ Each open item has a label (`2a`, `6a`, ...); work and prompts refer to it by th
 
 ### Step 4: prove the boundaries
 
-- **4** Build the interfaces, the drivers and userspace as separate cargo workspaces, without `kernel/`. `just test` must still pass.
+- **4** Build the interfaces, the drivers and userspace as separate cargo workspaces, without `kernel/`. `just test` must still pass. What `just virtual-check` failed on, and where each part went: [virtual-manifests.md](virtual-manifests.md).
 
 ### Step 5: assembly in `alruna`
 
@@ -91,7 +91,7 @@ Code and other documents cite these decisions by number.
 10. **An archive replaces the generated statics.**
     - Assembly breaks each component's ELF into its loadable pages and a set of fixed-layout records. The pages are page-aligned, so the read-only ones can be mapped where they lie, without copying. The records come from the ELF's description and the image list's settings.
     - Kickstart (and later the userspace loader) reads the archive where it lies. It needs no memory allocator, no postcard decoder and no ELF parser.
-    - An image has one archive, holding everything it bundles: the nucleus, the privileged and cpu-start components, the userspace components and the resources. Every image list includes `kernel/kickstart/boot.compdl`.
+    - An image has one archive, holding everything it bundles: the nucleus, the privileged and cpu-start components, the userspace components and the resources. Every image has Kickstart's boot set, `kernel/kickstart/boot.compdl`: Kickstart's build bundles it before the list it is handed (decision 15), and every test kernel's list includes it.
     - A test kernel names a component by its name in the image list and finds it in the archive at boot.
 
 2026-12-08:
@@ -114,6 +114,14 @@ Code and other documents cite these decisions by number.
       - When the remote cannot be reached, it warns and builds the checkout as it is.
     - Wood is an application with a workspace of its own. It names Vesper's crates as git dependencies, and its own `Cargo.lock` is the authority. When `alruna` builds Wood from this tree, it patches those dependencies to the tree's crates and resolves them in a lock file of its own under `target/`, started over from Wood's whenever Wood's changes.
     - The patch is a bridge for as long as the SDK and the interfaces live in this tree without a stable ABI: the Wood in a test image is built against the same tree as the kernel (decision 1). After the split, Wood builds on its own, and assembly takes its prebuilt ELF (decision 4).
+
+2026-12-22:
+
+15. **Kickstart packages only what boot needs, and is handed the rest.**
+    - The kickstart binary stays the kernel the bootloader loads (`kernel=kernel8.img`), in `vesper-nucleus`. It inits the system and starts the init process.
+    - Its build bundles its boot set, `kernel/kickstart/boot.compdl`, and the image list `alruna` hands it (`--image`, which it passes in `VESPER_IMAGE`). Without a list the build fails. Built in `vesper-nucleus`, it is handed the boot set alone.
+    - Vesper's image list, `images/vesper.compdl`, is `vesper`'s: the platform's drivers, the compositor, the shell, the root dispatcher and the font. `kernel/kickstart/platform.compdl` is the BSP's.
+    - Not done yet: Kickstart starts one init process, which comes from the image list and decides what else to load. It reaches Kickstart as an ELF, built into Kickstart or read from an initrd on the card. Until then Kickstart starts every driver and program the list names.
 
 ## Three layers of a running system
 

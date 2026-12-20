@@ -1,4 +1,6 @@
-//! Host tests against the real Raspberry Pi device trees in `targets/`.
+//! Host tests against the device tree fixtures in `tests/fixtures/`: Raspberry Pi
+//! trees cut down to the nodes each case reads, and trees made for one case.
+//! `just devicetree-fixtures` compiles their sources.
 
 #[cfg(test)]
 mod tests {
@@ -57,16 +59,30 @@ mod tests {
         with_tree(bytes, |tree| check(tree.index()));
     }
 
-    const RPI3: &[u8] = include_bytes!("../../../targets/bcm2710-rpi-3-b-plus.dtb");
-    const RPI4: &[u8] = include_bytes!("../../../targets/bcm2711-rpi-4-b.dtb");
-    /// The Pi 4 tree the SD image carries for the firmware.
-    const RPI4_FIRMWARE: &[u8] = include_bytes!("../../../tools/makesd/boot/bcm2711-rpi-4-b.dtb");
-    const RPI5: &[u8] = include_bytes!("../../../targets/bcm2712-rpi-5-b.dtb");
-    /// The Pi 5 tree with the `simple-framebuffer` its firmware adds at boot.
-    const RPI5_FIRMWARE_FB: &[u8] =
-        include_bytes!("../../../targets/firmware-framebuffer-test.dtb");
-    /// The Pi 4 tree with the MSP2202 SPI panel on SPI0 CE0 (`just spi-panel-dtb`).
-    const SPI_PANEL: &[u8] = include_bytes!("../../../targets/spi-panel-test.dtb");
+    /// The Raspberry Pi 3 B+ tree, cut down.
+    const RPI3: &[u8] = include_bytes!("fixtures/bcm2837.dtb");
+    /// The Raspberry Pi 4 B tree, cut down.
+    const RPI4: &[u8] = include_bytes!("fixtures/bcm2711.dtb");
+    /// The PCIe bridge as the tree the Pi 4 firmware ships describes it.
+    const RPI4_FIRMWARE: &[u8] = include_bytes!("fixtures/bcm2711-firmware-pcie.dtb");
+    /// The Raspberry Pi 5 tree, cut down.
+    const RPI5: &[u8] = include_bytes!("fixtures/bcm2712.dtb");
+    /// The `simple-framebuffer` the Pi 5 firmware adds at boot.
+    const RPI5_FIRMWARE_FB: &[u8] = include_bytes!("fixtures/framebuffer.dtb");
+    /// The MSP2202 SPI panel on SPI0 CE0 of a BCM2711.
+    const SPI_PANEL: &[u8] = include_bytes!("fixtures/spi-panel.dtb");
+    /// A node whose `interrupts-extended` routes to two controllers.
+    const INTERRUPTS_EXTENDED: &[u8] = include_bytes!("fixtures/interrupts-extended.dtb");
+    /// Every fixture.
+    const FIXTURES: [&[u8]; 7] = [
+        RPI3,
+        RPI4,
+        RPI4_FIRMWARE,
+        RPI5,
+        RPI5_FIRMWARE_FB,
+        SPI_PANEL,
+        INTERRUPTS_EXTENDED,
+    ];
 
     mod pci {
         use {
@@ -530,33 +546,31 @@ mod tests {
 
     #[test]
     fn rpi4_generic_pin_groups_route_the_jack_to_pwm1() {
-        for tree in [RPI4, RPI4_FIRMWARE] {
-            with_index(tree, |index| {
-                // `pwm1` links `pwm1_0_gpio40` and `pwm1_1_gpio41`, each with a
-                // `pin-pwm` child: `pins = "gpio40"; function = "alt0";
-                // bias-disable;` (BCM2711 ARM Peripherals, section 5.3: GPIO 40
-                // and 41 ALT0 are PWM1_0 and PWM1_1).
-                let pwm1 = index
-                    .nodes()
-                    .find(|node| node.name() == Ok("pwm@7e20c800"))
-                    .expect("pwm1");
-                assert_eq!(
-                    brcm_pins(index, &pwm1).collect::<Vec<_>>(),
-                    [
-                        BrcmPin {
-                            pin: 40,
-                            function: 4,
-                            pull: Some(0),
-                        },
-                        BrcmPin {
-                            pin: 41,
-                            function: 4,
-                            pull: Some(0),
-                        },
-                    ]
-                );
-            });
-        }
+        with_index(RPI4, |index| {
+            // `pwm1` links `pwm1_0_gpio40` and `pwm1_1_gpio41`, each with a
+            // `pin-pwm` child: `pins = "gpio40"; function = "alt0";
+            // bias-disable;` (BCM2711 ARM Peripherals, section 5.3: GPIO 40
+            // and 41 ALT0 are PWM1_0 and PWM1_1).
+            let pwm1 = index
+                .nodes()
+                .find(|node| node.name() == Ok("pwm@7e20c800"))
+                .expect("pwm1");
+            assert_eq!(
+                brcm_pins(index, &pwm1).collect::<Vec<_>>(),
+                [
+                    BrcmPin {
+                        pin: 40,
+                        function: 4,
+                        pull: Some(0),
+                    },
+                    BrcmPin {
+                        pin: 41,
+                        function: 4,
+                        pull: Some(0),
+                    },
+                ]
+            );
+        });
     }
 
     #[test]
@@ -846,25 +860,15 @@ mod tests {
             );
             assert!(tree.devices().all(|device| device.name != "framebuffer"));
             assert_eq!(
-                tree.devices().count(),
-                81,
-                "the same devices as the Pi 5 tree"
+                tree.devices().map(|device| device.name).collect::<Vec<_>>(),
+                ["mailbox"],
+                "only the device beside it"
             );
         });
         for dtb in [RPI3, RPI4, RPI5] {
             with_tree(dtb, |tree| {
                 assert_eq!(tree.simple_framebuffers().count(), 0);
             });
-        }
-    }
-
-    #[test]
-    fn device_region_counts_per_board() {
-        // kickstart sorts the device regions in a fixed array
-        // (`MAX_DEVICE_REGIONS`, 256): the Raspberry Pi 4 tree has over a
-        // hundred, which overflowed the 100 it once had.
-        for (dtb, regions) in [(RPI3, 48), (RPI4, 101), (RPI5, 81)] {
-            with_tree(dtb, |tree| assert_eq!(tree.devices().count(), regions));
         }
     }
 
@@ -1017,82 +1021,9 @@ mod tests {
         });
     }
 
-    /// A minimal flattened device tree: `/` with the controllers `a`
-    /// (phandle 1, one cell) and `b` (phandle 2, two cells) and a node `dev`
-    /// whose `interrupts-extended` routes one interrupt to each.
-    fn extended_interrupts_blob() -> Vec<u8> {
-        const BEGIN_NODE: u32 = 1;
-        const END_NODE: u32 = 2;
-        const PROP: u32 = 3;
-        const END: u32 = 9;
-        const HEADER: usize = 40;
-        const RESERVE_MAP: usize = 16;
-        let mut strings = Vec::new();
-        let mut structure = Vec::new();
-        let word = |structure: &mut Vec<u8>, value: u32| {
-            structure.extend_from_slice(&value.to_be_bytes());
-        };
-        let begin = |structure: &mut Vec<u8>, name: &str| {
-            structure.extend_from_slice(&BEGIN_NODE.to_be_bytes());
-            structure.extend_from_slice(name.as_bytes());
-            structure.push(0);
-            while !structure.len().is_multiple_of(4) {
-                structure.push(0);
-            }
-        };
-        let mut prop = |structure: &mut Vec<u8>, name: &str, cells: &[u32]| {
-            let offset = u32::try_from(strings.len()).unwrap();
-            strings.extend_from_slice(name.as_bytes());
-            strings.push(0);
-            structure.extend_from_slice(&PROP.to_be_bytes());
-            structure.extend_from_slice(&u32::try_from(cells.len() * 4).unwrap().to_be_bytes());
-            structure.extend_from_slice(&offset.to_be_bytes());
-            for cell in cells {
-                structure.extend_from_slice(&cell.to_be_bytes());
-            }
-        };
-        begin(&mut structure, "");
-        for (name, phandle, cells) in [("a", 1, 1), ("b", 2, 2)] {
-            begin(&mut structure, name);
-            prop(&mut structure, "interrupt-controller", &[]);
-            prop(&mut structure, "#interrupt-cells", &[cells]);
-            prop(&mut structure, "phandle", &[phandle]);
-            word(&mut structure, END_NODE);
-        }
-        begin(&mut structure, "dev");
-        prop(&mut structure, "interrupts-extended", &[1, 7, 2, 5, 6]);
-        word(&mut structure, END_NODE);
-        word(&mut structure, END_NODE);
-        word(&mut structure, END);
-
-        let structure_offset = HEADER + RESERVE_MAP;
-        let strings_offset = structure_offset + structure.len();
-        let total = strings_offset + strings.len();
-        let mut blob = Vec::new();
-        for value in [
-            0xd00d_feed,
-            total,
-            structure_offset,
-            strings_offset,
-            HEADER,
-            17,
-            16,
-            0,
-            strings.len(),
-            structure.len(),
-        ] {
-            blob.extend_from_slice(&u32::try_from(value).unwrap().to_be_bytes());
-        }
-        blob.extend_from_slice(&[0; RESERVE_MAP]);
-        blob.extend_from_slice(&structure);
-        blob.extend_from_slice(&strings);
-        blob
-    }
-
     #[test]
     fn interrupts_extended_names_each_entrys_controller() {
-        let blob = extended_interrupts_blob();
-        with_tree(&blob, |tree| {
+        with_tree(INTERRUPTS_EXTENDED, |tree| {
             let index = tree.index();
             let device = tree.node("/dev").expect("dev node");
             assert_eq!(
@@ -1118,7 +1049,7 @@ mod tests {
 
     mod board {
         use {
-            super::{RPI3, RPI4, RPI5, with_tree},
+            super::{FIXTURES, RPI3, RPI4, RPI5, with_tree},
             vesper_devicetree::{
                 ActivityLed, Board, ConsoleUart, DeviceTree, FlatNode, FlatTree, Gpio, GpioKind,
                 Mailbox, Soc, Tree, UartClock, brcm_pins, find_compatible, fixed_clock_rate,
@@ -1127,24 +1058,8 @@ mod tests {
         };
 
         #[test]
-        fn every_board_tree_indexes_in_the_fixed_index_buffer() {
-            for dtb in [RPI3, RPI4, RPI5] {
-                let blob = super::AlignedBlob::new(dtb);
-                // SAFETY: the blob is u32-aligned, complete, and outlives the call.
-                let raw =
-                    unsafe { DeviceTree::blob_from_raw(blob.bytes().as_ptr()) }.expect("valid DTB");
-                let layout = DeviceTree::index_layout(&raw).expect("index layout");
-                assert!(
-                    layout.size() + layout.align() <= vesper_devicetree::INDEX_BUFFER_BYTES,
-                    "{} bytes",
-                    layout.size() + layout.align()
-                );
-            }
-        }
-
-        #[test]
         fn a_copy_reads_in_place_as_the_index_does() {
-            for dtb in [RPI3, RPI4, RPI5] {
+            for dtb in FIXTURES {
                 // A driver's copy may run past the tree, to the end of its pages.
                 let padded = [dtb, &[0; 64]].concat();
                 let blob = super::AlignedBlob::new(&padded);
@@ -1192,20 +1107,6 @@ mod tests {
                 FlatTree::new(&blob.bytes()[4..]).unwrap_err();
                 FlatTree::new(&blob.bytes()[1..]).unwrap_err();
                 FlatTree::new(&[0; 8]).unwrap_err();
-            }
-        }
-
-        #[test]
-        fn the_fallback_hardware_is_what_each_boards_tree_says() {
-            for (dtb, soc) in [
-                (RPI3, Soc::Bcm2837),
-                (RPI4, Soc::Bcm2711),
-                (RPI5, Soc::Bcm2712),
-            ] {
-                with_tree(dtb, |tree| {
-                    assert_eq!(tree.board().soc, Some(soc));
-                    assert_eq!(tree.boot_hardware(), Some(soc.fallback_boot_hardware()));
-                });
             }
         }
 

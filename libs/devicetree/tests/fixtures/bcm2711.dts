@@ -1,0 +1,263 @@
+// A Raspberry Pi 4 B (BCM2711) tree cut down to what the tests read, with the
+// nodes and values of the upstream tree: two-cell root addresses, the GIC as
+// the root interrupt controller (the BCM2836 local block is no interrupt
+// controller here), the PL011, the generic pin groups of PWM1, the DMA
+// channels, the firmware mailbox, EMMC2 on the clock manager's clock, the PCIe
+// bridge with the VL805 behind its root port, the spin-table CPUs and the
+// activity LED. `just devicetree-fixtures` compiles it to bcm2711.dtb.
+
+/dts-v1/;
+
+/memreserve/ 0x0 0x1000;
+
+/ {
+	compatible = "raspberrypi,4-model-b", "brcm,bcm2711";
+	model = "Raspberry Pi 4 Model B";
+	#address-cells = <2>;
+	#size-cells = <1>;
+	interrupt-parent = <&gicv2>;
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <1>;
+		ranges;
+
+		// Disabled and empty: no reservation.
+		nvram@0 {
+			compatible = "raspberrypi,bootloader-config", "nvmem-rmem";
+			reg = <0x0 0x0 0x0>;
+			no-map;
+			status = "disabled";
+		};
+	};
+
+	soc {
+		compatible = "simple-bus";
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges = <0x7e000000 0x0 0xfe000000 0x1800000>,
+			 <0x7c000000 0x0 0xfc000000 0x2000000>,
+			 <0x40000000 0x0 0xff800000 0x800000>;
+		dma-ranges = <0xc0000000 0x0 0x0 0x40000000>;
+
+		clocks: cprman@7e101000 {
+			compatible = "brcm,bcm2711-cprman";
+			#clock-cells = <1>;
+			reg = <0x7e101000 0x2000>;
+		};
+
+		mailbox: mailbox@7e00b880 {
+			compatible = "brcm,bcm2835-mbox";
+			reg = <0x7e00b880 0x40>;
+			interrupts = <0 33 4>;
+			#mbox-cells = <0>;
+		};
+
+		gpio: gpio@7e200000 {
+			compatible = "brcm,bcm2711-gpio";
+			reg = <0x7e200000 0xb4>;
+			interrupts = <0 113 4>, <0 114 4>;
+			gpio-controller;
+			#gpio-cells = <2>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+
+			// Generic pin groups: GPIO 40 and 41 on ALT0 are PWM1_0 and PWM1_1.
+			pwm1_0_gpio40: pwm1_0_gpio40 {
+				pin-pwm {
+					pins = "gpio40";
+					function = "alt0";
+					bias-disable;
+				};
+			};
+
+			pwm1_1_gpio41: pwm1_1_gpio41 {
+				pin-pwm {
+					pins = "gpio41";
+					function = "alt0";
+					bias-disable;
+				};
+			};
+		};
+
+		serial@7e201000 {
+			compatible = "arm,pl011", "arm,primecell";
+			reg = <0x7e201000 0x200>;
+			interrupts = <0 121 4>;
+			clocks = <&clocks 19>, <&clocks 20>;
+			clock-names = "uartclk", "apb_pclk";
+			arm,primecell-periphid = <0x241011>;
+			status = "okay";
+		};
+
+		// Described, but not as an interrupt controller.
+		local_intc@40000000 {
+			compatible = "brcm,bcm2836-l1-intc";
+			reg = <0x40000000 0x100>;
+		};
+
+		gicv2: interrupt-controller@40041000 {
+			interrupt-controller;
+			#interrupt-cells = <3>;
+			compatible = "arm,gic-400";
+			reg = <0x40041000 0x1000>, <0x40042000 0x2000>,
+			      <0x40044000 0x2000>, <0x40046000 0x2000>;
+			interrupts = <1 9 0xf04>;
+		};
+
+		dma@7e007000 {
+			compatible = "brcm,bcm2835-dma";
+			reg = <0x7e007000 0xb00>;
+			interrupts = <0 80 4>, <0 81 4>, <0 82 4>, <0 83 4>, <0 84 4>,
+				     <0 85 4>, <0 86 4>, <0 87 4>, <0 87 4>, <0 88 4>,
+				     <0 88 4>;
+			#dma-cells = <1>;
+			brcm,dma-channel-mask = <0x7f5>;
+		};
+
+		pwm@7e20c800 {
+			compatible = "brcm,bcm2835-pwm";
+			reg = <0x7e20c800 0x28>;
+			#pwm-cells = <2>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&pwm1_0_gpio40 &pwm1_1_gpio41>;
+			status = "disabled";
+		};
+
+		interrupt-controller@7ef00100 {
+			compatible = "brcm,bcm2711-l2-intc", "brcm,l2-intc";
+			reg = <0x7ef00100 0x30>;
+			interrupts = <0 96 4>;
+			interrupt-controller;
+			#interrupt-cells = <1>;
+			status = "disabled";
+		};
+
+		firmware: firmware {
+			compatible = "raspberrypi,bcm2835-firmware", "simple-mfd";
+			mboxes = <&mailbox>;
+		};
+
+		power {
+			compatible = "raspberrypi,bcm2835-power";
+			firmware = <&firmware>;
+			#power-domain-cells = <1>;
+		};
+	};
+
+	emmc2bus {
+		compatible = "simple-bus";
+		#address-cells = <2>;
+		#size-cells = <1>;
+		ranges = <0x0 0x7e000000 0x0 0xfe000000 0x1800000>;
+		dma-ranges = <0x0 0xc0000000 0x0 0x0 0x40000000>;
+
+		// On the clock manager's clock, whose rate the firmware tells.
+		emmc2@7e340000 {
+			compatible = "brcm,bcm2711-emmc2";
+			reg = <0x0 0x7e340000 0x100>;
+			interrupts = <0 126 4>;
+			clocks = <&clocks 51>;
+			status = "okay";
+		};
+	};
+
+	// Its interrupt parent is the root's.
+	timer {
+		compatible = "arm,armv8-timer";
+		// Secure physical, non-secure physical, virtual, hypervisor PPIs.
+		interrupts = <1 13 0xf08>, <1 14 0xf08>, <1 11 0xf08>, <1 10 0xf08>;
+	};
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		cpu@0 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a72";
+			reg = <0>;
+			enable-method = "spin-table";
+			cpu-release-addr = <0x0 0xd8>;
+		};
+
+		cpu@1 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a72";
+			reg = <1>;
+			enable-method = "spin-table";
+			cpu-release-addr = <0x0 0xe0>;
+		};
+
+		cpu@2 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a72";
+			reg = <2>;
+			enable-method = "spin-table";
+			cpu-release-addr = <0x0 0xe8>;
+		};
+
+		cpu@3 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a72";
+			reg = <3>;
+			enable-method = "spin-table";
+			cpu-release-addr = <0x0 0xf0>;
+		};
+	};
+
+	scb {
+		compatible = "simple-bus";
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges = <0x0 0x7c000000 0x0 0xfc000000 0x0 0x3800000>,
+			 <0x0 0x40000000 0x0 0xff800000 0x0 0x800000>,
+			 <0x6 0x0 0x6 0x0 0x0 0x40000000>,
+			 <0x0 0x0 0x0 0x0 0x0 0xfc000000>;
+		dma-ranges = <0x0 0x0 0x0 0x0 0x4 0x0>;
+
+		// Its own MSI controller; one outbound window and the first 3 GiB of
+		// RAM inbound. Both interrupts are SPI 148.
+		pcie0: pcie@7d500000 {
+			compatible = "brcm,bcm2711-pcie";
+			reg = <0x0 0x7d500000 0x0 0x9310>;
+			device_type = "pci";
+			#address-cells = <3>;
+			#interrupt-cells = <1>;
+			#size-cells = <2>;
+			interrupts = <0 148 4>, <0 148 4>;
+			interrupt-names = "pcie", "msi";
+			msi-controller;
+			msi-parent = <&pcie0>;
+			ranges = <0x2000000 0x0 0xc0000000 0x6 0x0 0x0 0x40000000>;
+			dma-ranges = <0x2000000 0x0 0x0 0x0 0x0 0x0 0xc0000000>;
+
+			// The root port: a PCI node, no host bridge.
+			pci@1,0 {
+				#address-cells = <3>;
+				#size-cells = <2>;
+				ranges;
+				reg = <0x0 0x0 0x0 0x0 0x0>;
+
+				// The VL805: bus 1, device 0, function 0.
+				usb@1,0 {
+					reg = <0x10000 0x0 0x0 0x0 0x0>;
+				};
+			};
+		};
+	};
+
+	leds {
+		compatible = "gpio-leds";
+
+		act {
+			label = "led0";
+			gpios = <&gpio 42 0>;
+		};
+	};
+
+	memory@0 {
+		device_type = "memory";
+		reg = <0x0 0x0 0x0>;
+	};
+};

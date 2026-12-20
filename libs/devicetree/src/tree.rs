@@ -9,8 +9,8 @@ use {
 };
 
 /// Bytes of an index buffer that holds the index of any supported board's
-/// tree, for programs that keep it in a static buffer (the host tests check
-/// the trees in `targets/` fit, with room for the alignment).
+/// tree, for programs that keep it in a static buffer (`rpi-board-trees`
+/// checks the trees in `targets/` fit, with room for the alignment).
 pub const INDEX_BUFFER_BYTES: usize = 128 * 1024;
 
 /// An indexed flattened device tree.

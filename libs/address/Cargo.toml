@@ -23,15 +23,17 @@ bitbybit = { workspace = true }
 num = { workspace = true }
 usize_conversions = { workspace = true }
 
-[dev-dependencies]
-libboot = { workspace = true }
-libconsole = { workspace = true }
-liblog = { workspace = true }
-libqemu = { workspace = true }
-libtest = { workspace = true }
+[features]
+# Opt in to the host tests of the address types.
+host-tests = []
 
-# [lib]
-# test = false
+[lib]
+test = false
+harness = false
+
+[[test]]
+name = "address"
+required-features = ["host-tests"]
 
 [lints]
 workspace = true

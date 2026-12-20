@@ -1,0 +1,32 @@
+// The `simple-framebuffer` the Raspberry Pi 5 firmware adds at boot, at the top
+// of the first RAM region, beside one device on the peripheral bus.
+// `just devicetree-fixtures` compiles it to framebuffer.dtb.
+
+/dts-v1/;
+
+/ {
+	compatible = "raspberrypi,5-model-b", "brcm,bcm2712";
+	#address-cells = <2>;
+	#size-cells = <2>;
+
+	framebuffer@3f800000 {
+		compatible = "simple-framebuffer";
+		reg = <0x0 0x3f800000 0x0 0x3f4800>;
+		width = <1024>;
+		height = <768>;
+		stride = <4096>;
+		format = "a8r8g8b8";
+	};
+
+	soc@107c000000 {
+		compatible = "simple-bus";
+		ranges = <0x0 0x10 0x0 0x80000000>;
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		mailbox@7c013880 {
+			compatible = "brcm,bcm2835-mbox";
+			reg = <0x7c013880 0x40>;
+		};
+	};
+};
