@@ -201,6 +201,7 @@ members = [
   "userspace/tests/wood/driver",
   "userspace/tests/input/trace",
   "userspace/tests/compositor/events",
+  "userspace/tests/compositor/draw-demo",
   "userspace/gui/compositor",
   "userspace/tests/irq/receiver",
   "userspace/dispatcher",

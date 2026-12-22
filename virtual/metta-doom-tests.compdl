@@ -1,0 +1,14 @@
+// Wood's test set: wood-test, the platform with the compositor, draw-demo's lava-lamp window and
+// Wood, with its test driver. Wood builds in its checkout (sources.compdl), patched onto the copies
+// of the crates this set may use. Until 7a (doc/split.md) wood-test is a test kernel, built on
+// kicktest, so the set needs the nucleus's source; its image list includes the BSP's platform list
+// and metta-gui's font.
+repo "metta-doom-tests" {
+    depends "vesper-nucleus" "vesper-bsp-bcm" "metta-gui" "metta-synth"
+
+    crate "kernel/tests/wood-test"
+    crate "userspace/tests/wood/driver"
+
+    build "user" "wood-test-driver" rustflags="--cfg test_image"
+    build "user" "wood" source="metta-doom"
+}

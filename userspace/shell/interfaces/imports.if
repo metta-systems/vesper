@@ -4,12 +4,9 @@
 #
 # The shell switches the LED through the mailbox and resets the board through
 # the power control, which the image binds to the `firmware` and `power`
-# roles. It draws in a window of the
-# compositor, a program in the same image; the window's events arrive on the
-# interface's io-channel, and an Alt-drag moves the window through
-# `window_placement_v1`. Its `layout` commands read, turn and move the
-# compositor's displays through the keys `display_layout` installs.
+# roles. Its `layout` commands read, turn and move the displays of the
+# compositor, a program in the same image, through the keys `display_layout`
+# installs.
 uses mailbox_v1 via role firmware { set_led }
 uses power_v1 via role power { reset }
-uses compositor_v1 via component compositor { pixel_order, create_window, commit, set_title, destroy, display_layout }
-uses window_placement_v1 via component compositor { move_window, position }
+uses compositor_v1 via component compositor { display_layout }

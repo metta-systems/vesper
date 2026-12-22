@@ -1,0 +1,20 @@
+// The generic drivers' test set: whole-image tests of the UART, USB, SDHCI and the SPI panel, with
+// their programs. Until 7a (doc/split.md) they are test kernels, built on kicktest, so the set needs
+// the nucleus's source beside the drivers'.
+repo "vesper-drivers-tests" {
+    depends "vesper-nucleus-tests" "vesper-drivers"
+
+    crate "kernel/tests/uart-test"
+    crate "kernel/tests/usb-test"
+    crate "kernel/tests/usb-core-test"
+    crate "kernel/tests/usb-hid-test"
+    crate "kernel/tests/sdhci-test"
+    crate "kernel/tests/panel-test"
+    crate "userspace/tests/usb/client"
+    crate "userspace/tests/input/trace"
+    crate "userspace/tests/panel/probe"
+    // Also what sd-test (vesper-bsp-bcm-tests) bundles
+    crate "userspace/tests/sd/client"
+
+    build "user" "usb-test-client" "input-trace" "panel-test-probe" "sd-test-client" rustflags="--cfg test_image"
+}

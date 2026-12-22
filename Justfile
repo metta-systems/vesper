@@ -44,7 +44,7 @@ stacktrace_rustflags := if stacktrace == 'on' { ' --cfg stacktrace -C force-fram
 # EL0 userspace components, linked with the userspace runtime's user.ld. Those that need hard
 # float (`[package.metadata.vesper] hard-float` in their Cargo.toml: the compositor, fp-worker,
 # fp-bench-worker) alruna builds for the hard-float `fp_target`, with the user-fp profile.
-user_components := 'audio-pwm-bcm2835 audio-test-client compositor cprman-bcm2835 dispatch-actor dispatch-child dispatch-dispatcher dma-bcm2835 driver-probe endpoint-client endpoint-component endpoint-server fault-bare fault-faulter fb-impl fp-bench-worker fp-probe fp-worker gpio-bcm2835 hello input-trace irq-receiver mailbox-impl mailbox-test-client panel-ili9341 pci-probe pcie-brcmstb power-impl preempt-reader preempt-spinner root-dispatcher sd-test-client sdhci sdhost-bcm2835 shell spi-bcm2835 spi-test-probe uart-pl011 usb-core usb-hcd-dwc2 usb-hcd-xhci usb-hid usb-test-client window-events'
+user_components := 'audio-pwm-bcm2835 audio-test-client compositor cprman-bcm2835 dispatch-actor dispatch-child dispatch-dispatcher dma-bcm2835 draw-demo driver-probe endpoint-client endpoint-component endpoint-server fault-bare fault-faulter fb-impl fp-bench-worker fp-probe fp-worker gpio-bcm2835 hello input-trace irq-receiver mailbox-impl mailbox-test-client panel-ili9341 pci-probe pcie-brcmstb power-impl preempt-reader preempt-spinner root-dispatcher sd-test-client sdhci sdhost-bcm2835 shell spi-bcm2835 spi-test-probe uart-pl011 usb-core usb-hcd-dwc2 usb-hcd-xhci usb-hid usb-test-client window-events'
 fp_target       := 'aarch64-metta-none-hardfloat'
 # Privileged components every kickstart image bundles (see kernel/kickstart/boot.compdl)
 privileged_components := 'irqchip-bcm2836 irqchip-gicv2'
@@ -1271,18 +1271,13 @@ _test-wood board=boards seconds='90' features=test_kernel_features config=(board
 # Boot the production image (rpi3, QEMU) and type commands at the shell on the serial console (the kernel's semihosting output goes to its own file), from a slow feeder so the UART's FIFO never overflows: the commands must answer, and `end` must shut QEMU down with a success status. The feeder starts once the shell's banner is on the console (at most two minutes), since a line typed before it is lost
 _test-shell: (build boards 'qemu')
     @rm -f qemu.log target/shell-test.log target/shell-semihosting.log
-    (waited=0; until grep -q "Vesper shell, type 'help'" target/shell-test.log 2>/dev/null || [ $waited -ge 240 ]; do sleep 0.5; waited=$((waited + 1)); done; sleep 1; printf 'help\n'; sleep 2; printf 'led on\n'; sleep 2; printf 'led off\n'; sleep 2; printf 'feats\n'; sleep 2; printf 'draw\n'; sleep 2; printf 'end\n'; sleep 3) | {{ qemu }} -M raspi3b -display none -monitor none {{ qemu_usb }} -chardev stdio,id=uart,signal=off -serial chardev:uart -chardev file,id=semihosting,path=target/shell-semihosting.log -semihosting-config enable=on,userspace=on,chardev=semihosting -dtb "{{ rpi3_dtb }}" -kernel "{{ kernel_qemu_bin }}" > target/shell-test.log
+    (waited=0; until grep -q "Vesper shell, type 'help'" target/shell-test.log 2>/dev/null || [ $waited -ge 240 ]; do sleep 0.5; waited=$((waited + 1)); done; sleep 1; printf 'help\n'; sleep 2; printf 'led on\n'; sleep 2; printf 'led off\n'; sleep 2; printf 'feats\n'; sleep 2; printf 'end\n'; sleep 3) | {{ qemu }} -M raspi3b -display none -monitor none {{ qemu_usb }} -chardev stdio,id=uart,signal=off -serial chardev:uart -chardev file,id=semihosting,path=target/shell-semihosting.log -semihosting-config enable=on,userspace=on,chardev=semihosting -dtb "{{ rpi3_dtb }}" -kernel "{{ kernel_qemu_bin }}" > target/shell-test.log
     @grep -q "Supported console commands" target/shell-test.log || { echo "shell-test: help printed nothing"; exit 1; }
     @grep -q "Unknown command feats, try 'help'" target/shell-test.log || { echo "shell-test: an unknown command was not reported"; exit 1; }
     @if grep -q "led on failed\|led off failed" target/shell-test.log; then echo "shell-test: the LED command failed"; exit 1; fi
-    @grep -q "font: 95 glyphs mapped" target/shell-test.log || { echo "shell-test: the font resource was not mapped"; exit 1; }
-    @if grep -q "draw failed" target/shell-test.log; then echo "shell-test: draw failed"; exit 1; fi
-    @grep -q "lamp: frame 1, [1-9][0-9]* sampled cells lit" target/shell-semihosting.log || { echo "shell-test: the lamp drew nothing"; exit 1; }
-    @grep -q "lamp: frame 20," target/shell-semihosting.log || { echo "shell-test: the lamp stopped animating"; exit 1; }
     @grep -q "compositor: frame 1 drew the background: true" target/shell-semihosting.log || { echo "shell-test: the compositor drew no background"; exit 1; }
-    @grep -q "compositor: frame [0-9]*: 1 windows, [1-9][0-9]* sampled pixels differ from the background" target/shell-semihosting.log || { echo "shell-test: the shell's window did not reach the framebuffer"; exit 1; }
     @grep -q "Bye" target/shell-test.log || { echo "shell-test: end did not say goodbye"; exit 1; }
-    @echo "{{ ok_label }} shell answered help, the LED commands, an unknown command and end, and drew in a window of the compositor"
+    @echo "{{ ok_label }} shell answered help, the LED commands, an unknown command and end"
 
 # Run chainboot tests in QEMU (rpi3) with its own linker script
 _test-chainboot: _alruna

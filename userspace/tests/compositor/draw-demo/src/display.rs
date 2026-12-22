@@ -1,16 +1,16 @@
-//! The shell's display: a window of the compositor, the static scene `draw`
+//! draw-demo's window: a window of the compositor, the static scene `draw`
 //! paints in it, and the background Thread that keeps animating lava blobs
 //! beside it.
 //!
-//! `draw` runs on the shell's first Thread. The first time, it asks the
+//! `draw` runs on the program's first Thread. The first time, it asks the
 //! compositor for a window (`compositor_v1.create_window`), lending a table for
 //! the Frames of the window's surface, and maps them in the surface window
 //! Kickstart provisioned (`SURFACE_WINDOW_VA`). Every time, it paints the static
 //! scene in the surface (some text and shapes) and tells the compositor what
 //! changed. After the first, it releases the extra Thread (`driver_threads!`),
 //! which waits on the component's `EventCount` and then draws the lava lamp
-//! continuously, a frame every few tens of milliseconds, while the prompt stays
-//! available, whether or not the window has the keyboard focus. Between
+//! continuously, a frame every few tens of milliseconds, whether or not the
+//! window has the keyboard focus. Between
 //! frames it follows the compositor's events on the client's event channel:
 //! dragging the window with Alt held moves it (`compositor_core::drag`), from
 //! the place the compositor gave it (`window_placement_v1.position`). The
@@ -37,7 +37,6 @@ use {
         EventCountKey, FrameAttribute, FrameKey, KeySlot, KeyTableKey, NotificationKey, ObjectType,
         RawKey, Rights, UntypedKey,
     },
-    shell::Failure,
 };
 
 /// The size of the window `draw` asks for. A surface is whole 2 MiB Frames and
@@ -62,9 +61,11 @@ const LAMP_ROWS: u32 = 120;
 /// Time between lamp frames.
 const FRAME_NS: u64 = 40_000_000;
 
-/// `Failure::status` of a display step that failed; `detail` is the step in
-/// the high half and what the call answered in the low half.
-const DISPLAY_FAILED: u64 = 0x4000;
+/// What failed: the step in the high half and what the call answered in the
+/// low half.
+pub type Failure = u64;
+
+/// The steps of `draw`.
 const ORDER: u64 = 1;
 const TABLE: u64 = 2;
 const WINDOW: u64 = 3;
@@ -82,11 +83,8 @@ static RGB: AtomicU64 = AtomicU64::new(0);
 /// Whether the window exists already.
 static CREATED: AtomicU64 = AtomicU64::new(0);
 
-fn failure(step: u64, answer: u64) -> Failure {
-    Failure {
-        status: DISPLAY_FAILED,
-        detail: step << 32 | answer & 0xffff_ffff,
-    }
+const fn failure(step: u64, answer: u64) -> Failure {
+    step << 32 | answer & 0xffff_ffff
 }
 
 fn compositor_failure(step: u64, error: &CompositorError) -> Failure {
@@ -363,7 +361,7 @@ impl WindowEvents {
 
 libdevice_driver::driver_threads!(lamp);
 
-/// The shell's second Thread: once `draw` has released it, animate the lava
+/// The program's second Thread: once `draw` has released it, animate the lava
 /// lamp beside the static scene for good, following the window's events
 /// between frames.
 fn lamp(init_va: u64) -> ! {

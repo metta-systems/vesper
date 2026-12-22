@@ -120,7 +120,7 @@ question to the maintainer.
   runs at a higher priority than its clients, so their lines reach semihosting before a
   test exits. Still on semihosting directly: debug lines of the drivers under the log
   server (uart-pl011), QEMU-only test checks inside components (the compositor's frame
-  read-back, the shell's lamp), panics and exits, the kernel's early console and the
+  read-back, draw-demo's lamp), panics and exits, the kernel's early console and the
   test kernels' own output (`doc/split.md`, decision 11). Not chosen: copying every
   line to semihosting in the client libraries (each line twice where the log server
   writes the UART); copying only when a component has no channel (the component would

@@ -24,18 +24,10 @@ program "compositor" {
 // The shell: an EL0 program, loaded once without a device tree node. It has a
 // command prompt on the PL011's serial channel (`serial #true`), switches the
 // LED through the mailbox component and resets the board through the power
-// component. Its `draw` command asks the compositor for a window, which
-// `memory` leaves room for (the table the window's Frames are lent into). Its
-// `layout` commands turn and move the compositor's displays (`layout #true`).
+// component. Its `layout` commands turn and move the compositor's displays
+// (`layout #true`).
 program "shell" {
     binary "shell"
     serial #true
     layout #true
-    memory 131072
-    resources "font"
 }
-
-// Data files Kickstart maps read-only into the components that name them in
-// `resources`. The first is the 8x8 console font: 95 glyphs for the characters
-// from space to `~`, 8 bytes each, top row first, bit 0 the leftmost pixel.
-resource "font" file="libs/graphics/fonts/font8x8.bin"

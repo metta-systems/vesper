@@ -115,17 +115,56 @@ impl Sources {
 /// brought to its ref, or a dependency on this tree's crates that this tree
 /// does not have.
 pub fn place(root: &Path, list: &Path, name: &str) -> Result<Place> {
+    let tree: DocumentMut = read_text(&root.join("Cargo.toml"))?.parse()?;
+    patched_place(
+        root,
+        list,
+        name,
+        Onto {
+            manifest: &tree,
+            root,
+            state: &root.join("target/sources"),
+            search: vec![root.to_path_buf()],
+        },
+    )
+}
+
+/// What a source is patched onto, and where its build keeps its state.
+pub struct Onto<'a> {
+    /// A manifest whose `[workspace.dependencies]` are the crates the source
+    /// may build against, at paths under `root`
+    pub manifest: &'a DocumentMut,
+    pub root: &'a Path,
+    /// The directory the patch and the lock file go to, per source
+    pub state: &'a Path,
+    /// Where a profile's files are looked for after the checkout
+    pub search: Vec<PathBuf>,
+}
+
+/// Where the source `name` of the list at `list` (relative to `root`, this
+/// tree) builds, brought to its ref: cargo runs in its checkout, with the
+/// patch onto the crates of `onto`. A profile's files are found in the
+/// checkout, then in `onto`'s search directories.
+///
+/// # Errors
+///
+/// An unreadable or malformed list or manifest, a source that cannot be
+/// brought to its ref, or a dependency on this tree's crates that `onto` does
+/// not have.
+pub fn patched_place(root: &Path, list: &Path, name: &str, onto: Onto<'_>) -> Result<Place> {
     let sources = Sources::parse(&read_text(list)?).with_context(|| list.display().to_string())?;
     let source = sources.source(name)?;
     let checkout = root.join(&source.path);
     source.update(&checkout)?;
 
-    let tree: DocumentMut = read_text(&root.join("Cargo.toml"))?.parse()?;
     let own: DocumentMut = read_text(&checkout.join("Cargo.toml"))?.parse()?;
-    let state = root.join("target/sources").join(name);
+    let state = onto.state.join(name);
     fs::create_dir_all(&state)?;
     let patch_file = state.join("patch.toml");
-    fs::write(&patch_file, patch(&tree, &own, &sources.tree, root)?)?;
+    fs::write(
+        &patch_file,
+        patch(onto.manifest, &own, &sources.tree, onto.root)?,
+    )?;
     let lock = state.join("Cargo.lock");
     seed_lock(
         &checkout.join("Cargo.lock"),
@@ -134,7 +173,7 @@ pub fn place(root: &Path, list: &Path, name: &str) -> Result<Place> {
     )?;
 
     Ok(Place {
-        search: vec![checkout.clone(), root.to_path_buf()],
+        search: [checkout.clone()].into_iter().chain(onto.search).collect(),
         root: checkout,
         // shortcut: -Zbuild-std resolves the standard library with these
         // patches too and warns that each went unused there; harmless noise
@@ -180,7 +219,9 @@ pub fn patch(
         let path = crate_here
             .and_then(|found| found.get("path"))
             .and_then(Item::as_str)
-            .with_context(|| format!("`{name}` is not a crate of this tree's workspace"))?;
+            .with_context(|| {
+                format!("`{name}` is not among the crates the source is patched onto")
+            })?;
         let mut local_crate = InlineTable::new();
         local_crate.insert("path", root.join(path).display().to_string().into());
         if let Some(package) = crate_here

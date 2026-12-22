@@ -33,7 +33,8 @@
 //! ```
 //!
 //! A path in a list is looked for in the list's own directory, then in the
-//! include directories the build script gives, in order (as `-I` of `meddler`).
+//! directories `alruna` gives (`VESPER_LIST_DIRECTORIES`), in order (as `-I` of
+//! `meddler`).
 //! It cannot be absolute or contain `..`.
 //!
 //! `schemas/component-list.schema.kdl` says what a list may hold; every list is

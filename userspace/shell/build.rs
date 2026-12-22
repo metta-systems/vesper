@@ -1,11 +1,5 @@
-//! Record the imports of the shell and of the draw demo in their ELFs.
+//! Record the shell's imports in its ELF.
 
 fn main() {
-    let include = ["interfaces"];
-    libmeddle::build::component_imports("interfaces/imports.if", &include);
-    libmeddle::build::component_imports_as(
-        "demo-interfaces/imports.if",
-        &include,
-        "demo-imports.rs",
-    );
+    libmeddle::build::component_imports("interfaces/imports.if", &["interfaces"]);
 }

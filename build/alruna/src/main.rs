@@ -159,6 +159,14 @@ impl Place {
         });
         Ok(env::join_paths(found)?)
     }
+
+    /// The directories image lists' paths are looked for in, as the path list
+    /// of `VESPER_LIST_DIRECTORIES`: every search directory, in order.
+    fn list_directories(&self) -> Result<OsString> {
+        Ok(env::join_paths(
+            self.search.iter().map(|search| self.root.join(search)),
+        )?)
+    }
 }
 
 /// Print the hard-float binaries, or packages, of the workspace, separated by
@@ -484,8 +492,9 @@ impl Settings<'_> {
     /// `command` with what any build needs to know of the tree's shape and the
     /// BSP: the include directories of Meddle's build scripts, the core limit
     /// that sizes the nucleus's and Kickstart's per-core tables
-    /// (`libcpu::smp::MAX_CPUS`, SMP-40), the roles lists every image binds
-    /// and the image list Kickstart bundles (without one, its build fails).
+    /// (`libcpu::smp::MAX_CPUS`, SMP-40), the roles lists every image binds,
+    /// the directories image lists' paths are found in and the image list
+    /// Kickstart bundles (without one, its build fails).
     fn shape(&self, mut command: Command, place: &Place) -> Result<Command> {
         // libmeddle::build::INCLUDE_VARIABLE
         command
@@ -495,7 +504,9 @@ impl Settings<'_> {
             )
             .env("VESPER_MAX_CPUS", self.bsp.max_cpus().to_string())
             // vesper_image_build::ROLES_VARIABLE
-            .env("VESPER_ROLES", env::join_paths(self.roles)?);
+            .env("VESPER_ROLES", env::join_paths(self.roles)?)
+            // vesper_image_build::LIST_DIRECTORIES_VARIABLE
+            .env("VESPER_LIST_DIRECTORIES", place.list_directories()?);
         // vesper_image_build::IMAGE_VARIABLE
         match self.image {
             Some(image) => command.env("VESPER_IMAGE", image),
@@ -650,7 +661,11 @@ fn main() -> Result<ExitCode> {
             };
             execute(command)?
         }
-        Action::Virtual(request) => repos::check(&settings(&request.boards, false), &request)?,
+        Action::Virtual(request) => repos::check(
+            &settings(&request.boards, false),
+            &request,
+            &arguments.sources,
+        )?,
         Action::HardFloat(list) => {
             let names = if list.packages {
                 &hard_float.packages
@@ -747,6 +762,17 @@ mod tests {
                 scratch.join("build/interfaces")
             ]
         );
+        // Image lists' paths: every repo, in order, whether it has the file or not.
+        assert_eq!(
+            std::env::split_paths(&place.list_directories().unwrap()).collect::<Vec<_>>(),
+            ["own", "rig", "build"].map(|repo| scratch.join(repo))
+        );
+        let here = Place {
+            root: PathBuf::from("/tree"),
+            search: vec![PathBuf::new()],
+            config: Vec::new(),
+        };
+        assert_eq!(here.list_directories().unwrap(), "/tree/");
         std::fs::remove_dir_all(&scratch).unwrap();
     }
 

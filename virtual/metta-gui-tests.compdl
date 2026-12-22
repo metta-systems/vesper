@@ -1,0 +1,14 @@
+// The compositor's test set: its whole-image tests, with their programs. Until 7a (doc/split.md)
+// they are test kernels, built on kicktest, so the set needs the nucleus's source.
+repo "metta-gui-tests" {
+    depends "vesper-nucleus-tests" "metta-gui"
+
+    crate "kernel/tests/compositor-test"
+    crate "kernel/tests/window-events-test"
+    crate "kernel/tests/layout-test"
+    crate "userspace/tests/compositor/events"
+    crate "userspace/tests/layout/client"
+    crate "userspace/tests/compositor/draw-demo"
+
+    build "user" "window-events" "layout-client" "draw-demo" rustflags="--cfg test_image"
+}

@@ -162,11 +162,11 @@ Maintainer direction, 2026-10-12. `property` accepts only a whitelist of tags kn
 
 ### The shell and loading components
 
-The shell is the first EL0 component without a device node. It ports the commands of `userspace/shell.rs` the maintainer marked: `help`, `led on`, `led off` (through the mailbox), `draw` (the former `disp`: it paints some static graphics, text and shapes, and the first time releases an extra Thread of the shell that keeps rendering lava blobs, metaballs, continuously) and `end`. `feats`, `mmu`, `map` and `trap` are not ported. It lives in `userspace/shell/`. The sections below are the maintainer's decisions of 2026-10-13 unless dated otherwise.
+The shell is the first EL0 component without a device node. It ports the commands of `userspace/shell.rs` the maintainer marked: `help`, `led on`, `led off` (through the mailbox) and `end`. `feats`, `mmu`, `map` and `trap` are not ported, and `disp` is draw-demo ([COMPONENTS-46](#components-46-the-shell-does-not-draw)). It lives in `userspace/shell/`. The sections below are the maintainer's decisions of 2026-10-13 unless dated otherwise.
 
 #### COMPONENTS-28: component loading
 
-Kickstart loads the `component` entries of its image (today only test builders load them), with their imports. An entry can ask for extra Threads, since the shell needs one for background framebuffer rendering.
+Kickstart loads the `component` entries of its image (today only test builders load them), with their imports. An entry can ask for extra Threads, since draw-demo needs one for its lava lamp.
 
 #### COMPONENTS-29: console wiring
 
@@ -180,7 +180,7 @@ A component that imports `fb_v1` receives, in `DriverInit::map_window`, its seco
 
 #### COMPONENTS-31: fonts as resources
 
-The boot image carries a `resource` entry, a new kind of image content that Kickstart wires up; a component names the resources it maps in the `resources` list of its manifest entry. Kickstart maps each read-only at `libimage::RESOURCE_BASE` (page-aligned, one after another) and reports `(base, len)` in `DriverInit::resources` in that order. (The maintainer expected the shell to name the font in `uses`; the manifest list is the current form, pending that decision: N-COMPONENTS-3.)
+The boot image carries a `resource` entry, a new kind of image content that Kickstart wires up; a component names the resources it maps in the `resources` list of its manifest entry. Kickstart maps each read-only at `libimage::RESOURCE_BASE` (page-aligned, one after another) and reports `(base, len)` in `DriverInit::resources` in that order. (The maintainer expected a component to name the font in `uses`; the manifest list is the current form, pending that decision: N-COMPONENTS-3.)
 
 #### COMPONENTS-32: the surface window
 
@@ -198,6 +198,10 @@ Ported from the kernel-era display code; a more flexible type may follow.
 
 Provided by the [MEMORY-4](memory-design.md#memory-4-frame-memory-attributes): `fb` carves the framebuffer Frames with a `WriteCombining` ceiling.
 
+#### COMPONENTS-46: the shell does not draw
+
+2026-12-23. The shell has no `draw` command and maps no font. Its window, the static scene with the lava lamp on an extra Thread, is draw-demo (`userspace/tests/compositor/draw-demo`), a test program that compositor-test and wood-test bundle as the window to move the cursor over. So the shell builds on no crate of `metta-gui`, and of the compositor it imports only `compositor_v1.display_layout`, for its `layout` commands.
+
 ### Image manifests
 
 #### COMPONENTS-36: component declaration lists
@@ -206,7 +210,7 @@ Provided by the [MEMORY-4](memory-design.md#memory-4-frame-memory-attributes): `
 
 #### COMPONENTS-37: include directories
 
-2026-12-01. Paths in a list are relative and never contain `..`: each is looked for in the list's own directory, then in the include directories given to the image build, in order, as with `-I` of `meddler`. The build scripts give the repository root.
+2026-12-01. Paths in a list are relative and never contain `..`: each is looked for in the list's own directory, then in the include directories given to the image build, in order, as with `-I` of `meddler`. `alruna` gives them (`VESPER_LIST_DIRECTORIES`): the repository root, or in a virtual check the building repo's copy and those of the repos it depends on.
 
 #### COMPONENTS-41: a type of another interface, by its qualified name
 

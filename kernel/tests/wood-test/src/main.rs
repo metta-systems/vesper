@@ -7,7 +7,7 @@
 //! mailbox, power and fb components, the SD controller, the gpio component,
 //! the clock manager, the DMA controller, the DWC2 or the PCIe root complex and
 //! xHCI controller, the USB core, the USB HID component and the root
-//! dispatcher), the compositor with the shell's lava-lamp window, Wood, the
+//! dispatcher), the compositor with draw-demo's lava-lamp window, Wood, the
 //! Room Doom engine, the MIDI synthesiser, the PWM audio driver and the log
 //! server, loaded by Kickstart where the board's device tree has their nodes.
 //! One image boots on the Raspberry Pi 3, 4 and 5 and under QEMU.

@@ -1,0 +1,36 @@
+[package]
+name = "draw-demo"
+
+description = "Compositor test program: a window of the compositor with a static scene and an animated lava lamp, for the test images that need a window to move the cursor over."
+
+authors = { workspace = true }
+categories = { workspace = true }
+documentation = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+publish = { workspace = true }
+readme = { workspace = true }
+repository = { workspace = true }
+version = { workspace = true }
+
+[features]
+default = []
+
+[target.'cfg(target_os = "vesper")'.dependencies]
+compositor-client = { workspace = true }
+libcompositor-core = { workspace = true }
+libdevice-driver = { workspace = true }
+libgraphics = { workspace = true }
+libobject = { workspace = true }
+libuser = { workspace = true }
+
+[[bin]]
+name = "draw-demo"
+test = false
+
+[build-dependencies]
+# Records the imports in the ELF (build.rs).
+libmeddle = { workspace = true }
+
+[lints]
+workspace = true

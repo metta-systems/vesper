@@ -408,7 +408,7 @@ exceptions there take precedence over this sketch.
   now in `window_placement_v1`, UI-COMPOSITOR-14). Supporting changes:
   - The router now sends a window that gains the focus a `Key` down for every
     key already held, so a click made with Alt held starts a move.
-  - draw-demo, the shell and Wood use the Mover.
+  - draw-demo and Wood use the Mover.
   - window-events-test feeds every record to a Mover and checks that a drag
     without Alt never moves its windows.
 

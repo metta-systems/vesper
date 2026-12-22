@@ -9,11 +9,11 @@ mechanism. No compositor decision is open. Open tasks are in
 Only one component can hold the framebuffer: `fb_v1.frames lends (key_table)`
 hands its Frames out once. The compositor holds it. `userspace/libs/framebuffer`
 configures it through `fb_v1`, receives the Frames and maps them write-combining
-in `FB_WINDOW_VA`. The shell draws in a window (its static scene on the first
+in `FB_WINDOW_VA`. draw-demo draws in a window (its static scene on the first
 Thread, the lava lamp on the second) and has no mapping of the framebuffer.
 
 The compositor is the only holder of the framebuffer mapping.
-Clients (the shell first, later any program) draw into surfaces they own and ask
+Clients (draw-demo, Wood, the test programs) draw into surfaces they own and ask
 the compositor to show them. The compositor also routes input to the window that
 should receive it.
 
@@ -205,8 +205,9 @@ flowchart LR
   `Dropped`.
 - **Decorations (UI-COMPOSITOR-5).** A client-side library. Version 1 has none;
   Alt-drag moves windows.
-- **Shell.** `draw` creates a window. The lava thread draws into the surface and
-  commits each frame. The shell's direct mapping of the framebuffer is removed.
+- **draw-demo.** It creates a window. The lava thread draws into the surface
+  and commits each frame. The shell no longer draws
+  ([COMPONENTS-46](components-design.md#components-46-the-shell-does-not-draw)).
 
 ## Constraints observed in the code
 

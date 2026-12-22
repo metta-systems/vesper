@@ -1,7 +1,8 @@
 // The future repos of the split (doc/split-repos.md), each a virtual manifest: `alruna virtual`
 // builds and tests every one as a workspace of its own, from copies of its crates, before any
 // crate moves (doc/virtual-manifests.md). Listed in the order they build. metta-doom is a repo
-// of its own already (sources.compdl).
+// of its own already (sources.compdl). A `-tests` manifest is a repo's test set: its tests that
+// also need the nucleus's source (doc/split-repos.md, open point 4).
 
 source "vesper-build" rel="virtual/vesper-build.compdl"
 source "vesper-rig" rel="virtual/vesper-rig.compdl"
@@ -14,4 +15,11 @@ source "metta-system" rel="virtual/metta-system.compdl"
 source "metta-gui" rel="virtual/metta-gui.compdl"
 source "metta-synth" rel="virtual/metta-synth.compdl"
 source "vesper-nucleus" rel="virtual/vesper-nucleus.compdl"
+source "vesper-nucleus-tests" rel="virtual/vesper-nucleus-tests.compdl"
+source "vesper-drivers-tests" rel="virtual/vesper-drivers-tests.compdl"
+source "vesper-bsp-bcm-tests" rel="virtual/vesper-bsp-bcm-tests.compdl"
+source "metta-system-tests" rel="virtual/metta-system-tests.compdl"
+source "metta-gui-tests" rel="virtual/metta-gui-tests.compdl"
+source "metta-synth-tests" rel="virtual/metta-synth-tests.compdl"
+source "metta-doom-tests" rel="virtual/metta-doom-tests.compdl"
 source "vesper" rel="virtual/vesper.compdl"

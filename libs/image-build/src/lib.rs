@@ -533,15 +533,14 @@ fn out_dir() -> PathBuf {
 /// Load the image manifest `manifest` (a path relative to the building
 /// crate), with its includes merged, and register it and them for rebuilds.
 ///
-/// `include` lists the directories (also relative to the building crate) its
-/// paths are looked for in after its own directory, as `-I` of `meddler`.
+/// Its paths are looked for in its own directory, then in the
+/// [`LIST_DIRECTORIES_VARIABLE`] directories, as `-I` of `meddler`.
 /// The BSP's roles lists ([`ROLES_VARIABLE`]) come with it.
 /// Binaries are cargo binary names, located by [`find_artifact`].
-fn load_manifest(manifest: &str, include: &[&str]) -> Manifest {
-    let directory = crate_directory();
+fn load_manifest(manifest: &str) -> Manifest {
     Manifest::read(
-        &directory.join(manifest),
-        &include_directories(&directory, include),
+        &crate_directory().join(manifest),
+        &list_directories(),
         &bsp_roles(),
     )
 }
@@ -549,9 +548,8 @@ fn load_manifest(manifest: &str, include: &[&str]) -> Manifest {
 /// Load the image list handed to the build in [`IMAGE_VARIABLE`], with the
 /// crate's `boot` list (Kickstart's boot set) merged in after the BSP's roles
 /// lists, as if the image list included it. The paths in both are looked for
-/// in the `include` directories (relative to the crate) after the list's own
-/// directory.
-fn load_handed_manifest(boot: &str, include: &[&str]) -> Manifest {
+/// as [`load_manifest`]'s.
+fn load_handed_manifest(boot: &str) -> Manifest {
     let directory = crate_directory();
     println!("cargo::rerun-if-env-changed={IMAGE_VARIABLE}");
     let image = env::var_os(IMAGE_VARIABLE).unwrap_or_else(|| {
@@ -561,20 +559,29 @@ fn load_handed_manifest(boot: &str, include: &[&str]) -> Manifest {
     });
     let mut first = bsp_roles();
     first.push(directory.join(boot));
-    Manifest::read(
-        Path::new(&image),
-        &include_directories(&directory, include),
-        &first,
-    )
+    Manifest::read(Path::new(&image), &list_directories(), &first)
 }
 
 fn crate_directory() -> PathBuf {
     PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default())
 }
 
-fn include_directories(directory: &Path, include: &[&str]) -> Vec<PathBuf> {
-    include.iter().map(|base| directory.join(base)).collect()
+/// The directories of [`LIST_DIRECTORIES_VARIABLE`].
+fn list_directories() -> Vec<PathBuf> {
+    println!("cargo::rerun-if-env-changed={LIST_DIRECTORIES_VARIABLE}");
+    let directories = env::var_os(LIST_DIRECTORIES_VARIABLE).unwrap_or_else(|| {
+        panic!(
+            "{LIST_DIRECTORIES_VARIABLE} is not set: build through alruna, which sets it from the shape of the build"
+        )
+    });
+    env::split_paths(&directories).collect()
 }
+
+/// The directories the paths in image lists (`include`, a resource's `file`)
+/// are looked for in, after the list's own directory: absolute paths, as a
+/// path list. `alruna` sets it: the tree's root; in a virtual check, the
+/// building repo's copy, then those of the repos it depends on.
+pub const LIST_DIRECTORIES_VARIABLE: &str = "VESPER_LIST_DIRECTORIES";
 
 /// The lists of [`ROLES_VARIABLE`].
 fn bsp_roles() -> Vec<PathBuf> {
@@ -1045,31 +1052,27 @@ fn import_problems(described: &[(String, String, Vec<Description>)]) -> Vec<Stri
 /// node. The bundling image's linker script must place `.components`
 /// page-aligned inside its retained image.
 ///
-/// `include` lists the directories (relative to the crate) that the paths in
-/// the manifest and the lists it includes are looked for in, after the list's
-/// own directory.
-pub fn bundle_components(manifest: &str, include: &[&str]) {
-    bundle_components_replacing(manifest, include, &[]);
+/// The paths in the manifest and the lists it includes are looked for in the
+/// list's own directory, then in the [`LIST_DIRECTORIES_VARIABLE`]
+/// directories.
+pub fn bundle_components(manifest: &str) {
+    bundle_components_replacing(manifest, &[]);
 }
 
 /// [`bundle_components`] for Kickstart: its `boot` list (relative to the
 /// crate) with the image list handed to the build in [`IMAGE_VARIABLE`], which
 /// names the init process and what else Kickstart starts. Without one the
 /// build fails.
-pub fn bundle_handed_image(boot: &str, include: &[&str]) {
-    bundle(load_handed_manifest(boot, include), &[]);
+pub fn bundle_handed_image(boot: &str) {
+    bundle(load_handed_manifest(boot), &[]);
 }
 
 /// [`bundle_components`], with the `component` and `program` entries whose binary is
 /// the first of a pair of `replacements` bundling the second instead: one
 /// manifest for an image and its variant (midi-test with `midi-synth-fp` in
 /// place of `midi-synth`).
-pub fn bundle_components_replacing(
-    manifest: &str,
-    include: &[&str],
-    replacements: &[(&str, &str)],
-) {
-    bundle(load_manifest(manifest, include), replacements);
+pub fn bundle_components_replacing(manifest: &str, replacements: &[(&str, &str)]) {
+    bundle(load_manifest(manifest), replacements);
 }
 
 /// Bundle the entries of `manifest`, with `replacements` as

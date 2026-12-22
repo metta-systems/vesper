@@ -8,13 +8,11 @@
 // libqemu's semihosting `println!` (the lamp's progress under QEMU) expands to it.
 #![cfg_attr(all(target_os = "vesper", qemu), feature(format_args_nl))]
 
-//! `draw-demo`: the shell's `draw` without the shell. It asks the compositor for
-//! a window as soon as it starts, paints the shell's scene in it and leaves the
-//! lava lamp animating, for an image whose serial channel belongs to someone
-//! else (the compositor test image).
+//! `draw-demo`: a window to move the cursor over, for the compositor's test
+//! images. It asks the compositor for a window as soon as it starts, paints a
+//! static scene in it and leaves the lava lamp animating.
 
 #[cfg(target_os = "vesper")]
-#[path = "display.rs"]
 mod display;
 
 #[cfg(target_os = "vesper")]
@@ -29,8 +27,8 @@ mod program {
 
     libuser::entry!(main);
 
-    // The imports this component records in its ELF (`demo-interfaces/imports.if`).
-    include!(concat!(env!("OUT_DIR"), "/demo-imports.rs"));
+    // The imports this component records in its ELF (`interfaces/imports.if`).
+    include!(concat!(env!("OUT_DIR"), "/imports.rs"));
 
     /// Milliseconds between two tries while the compositor cannot make the
     /// window yet.

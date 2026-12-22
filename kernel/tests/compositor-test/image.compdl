@@ -47,18 +47,19 @@ program "compositor" {
     memory 67108864
 }
 
-// The shell's `draw` started by itself: a window of the compositor with the
-// shell's scene and the lava lamp, so the board shows a window to move the
-// cursor over. `memory` leaves room for the table the window's Frames are lent
-// into.
+// draw-demo (userspace/tests/compositor/draw-demo): a window of the compositor
+// with a static scene and the lava lamp, so the board shows a window to move
+// the cursor over. `memory` leaves room for the table the window's Frames are
+// lent into.
 program "draw_demo" {
     binary "draw-demo"
     memory 131072
     resources "font"
 }
 
-// The 8x8 console font the scene's text is drawn with (see
-// images/vesper.compdl).
+// The 8x8 console font the scene's text is drawn with: 95 glyphs for the
+// characters from space to `~`, 8 bytes each, top row first, bit 0 the leftmost
+// pixel.
 resource "font" file="libs/graphics/fonts/font8x8.bin"
 
 // The root dispatcher: Kickstart binds it once every other program and driver

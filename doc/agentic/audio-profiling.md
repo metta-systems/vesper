@@ -617,7 +617,7 @@ All three ran 5 187–5 195 tics (35 per second).
   path; `userspace/tests/driver/probe`: its QEMU check.
 - `userspace/wood/vesper/src/sound.rs`: priority, pre-fill, 8 buffers;
   `userspace/wood/room/src/engine/sound/mixer.rs`: proposal 5;
-  `userspace/shell/src/display.rs`: the lamp's pause.
+  `userspace/tests/compositor/draw-demo/src/display.rs`: the lamp's pause.
 - `userspace/synth/src/voice.rs`, `sf2.rs` and `synth.rs`: proposal 4.
 - `userspace/synth/tests/doom_music.rs`: `profile_render` (ignored test),
   `unaligned_bank_renders_the_same`.

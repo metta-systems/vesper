@@ -18,7 +18,9 @@
 //!     crate "bin/chainboot" device-tests=#false
 //!     file "linker/privileged.ld"              // a file or directory that is not a crate
 //!     build "user" "sdhci"                      // a profile and its packages; features=, rustflags=,
-//!                                               // in= (a repo it depends on, to build there)
+//!                                               // in= (a repo it depends on, to build there),
+//!                                               // source= (a source of sources.compdl, to build
+//!                                               // in its checkout, on the copies it may use)
 //!     host-test "sdhci" "sdhci"                 // package and test; features=, rustflags=
 //!     cargo-test "makesd"                       // `cargo test -p` on the host; features=
 //!     image "images/vesper.compdl"              // the image list its Kickstart builds bundle
@@ -30,7 +32,7 @@
 //! a repo depends only on repos listed before it.
 
 use {
-    crate::{Build, Place, Settings, Virtual},
+    crate::{Build, Place, Settings, Virtual, sources},
     anyhow::{Context, Result, anyhow, bail},
     kdl::{KdlDocument, KdlNode},
     serde_json::Value,
@@ -63,8 +65,9 @@ struct Outcome {
 ///
 /// # Errors
 ///
-/// A malformed list or manifest, or a workspace that cannot be made.
-pub fn check(settings: &Settings, request: &Virtual) -> Result<bool> {
+/// A malformed list or manifest, a workspace that cannot be made, or a
+/// source (of the list at `sources`) that cannot be brought to its ref.
+pub fn check(settings: &Settings, request: &Virtual, sources: &Path) -> Result<bool> {
     let root = env::current_dir()?;
     let directory = request
         .dir
@@ -126,6 +129,7 @@ pub fn check(settings: &Settings, request: &Virtual) -> Result<bool> {
     let mut outcomes = Vec::new();
 
     // Every build first: an image bundles what repos listed before and after it build.
+    let tree: DocumentMut = read_text(&root.join("Cargo.toml"))?.parse()?;
     for &index in &selected {
         let repo = &repos[index];
         let place = place(&repos, index, &directory);
@@ -137,8 +141,24 @@ pub fn check(settings: &Settings, request: &Virtual) -> Result<bool> {
         for step in &repo.builds {
             // A binary of a repo this one depends on, with this repo's image list.
             let within_place;
-            let step_place = match &step.within {
-                Some(name) => {
+            let step_place = match (&step.within, &step.source) {
+                // A binary of a repo built outside this tree, patched onto the copies of the
+                // crates this repo may use.
+                (None, Some(name)) => {
+                    within_place = sources::patched_place(
+                        &root,
+                        sources,
+                        name,
+                        sources::Onto {
+                            manifest: &reachable_crates(&tree, &repos, index)?,
+                            root: &directory,
+                            state: &directory.join("target/sources"),
+                            search: place.search.clone(),
+                        },
+                    )?;
+                    &within_place
+                }
+                (Some(name), _) => {
                     let Some(within) = closure(&repos, index)
                         .into_iter()
                         .find(|&reached| repos[reached].name == *name)
@@ -151,7 +171,7 @@ pub fn check(settings: &Settings, request: &Virtual) -> Result<bool> {
                     within_place = self::place(&repos, within, &directory);
                     &within_place
                 }
-                None => &place,
+                (None, None) => &place,
             };
             let build = Build {
                 boards: settings.boards.to_owned(),
@@ -400,6 +420,9 @@ pub struct BuildStep {
     /// The repo, one this one depends on, whose workspace the packages build
     /// in (`in=`), with this repo's image list; this repo's own without one
     pub within: Option<String>,
+    /// The source of `sources.compdl` whose checkout the packages build in
+    /// (`source=`), on the copies of the crates this repo may use
+    pub source: Option<String>,
     /// Added to `--cfg qemu` (`--cfg test_image` for test programs)
     pub rustflags: String,
 }
@@ -475,11 +498,17 @@ impl Repo {
                     let Some((profile, names)) = values.split_first() else {
                         bail!("`build` takes a profile and its packages");
                     };
+                    let within = text_property(child, "in")?;
+                    let source = text_property(child, "source")?;
+                    if within.is_some() && source.is_some() {
+                        bail!("a `build` has in= or source=, not both");
+                    }
                     repo.builds.push(BuildStep {
                         profile: profile.clone(),
                         packages: names.to_vec(),
                         features: text_property(child, "features")?.unwrap_or_default(),
-                        within: text_property(child, "in")?,
+                        within,
+                        source,
                         rustflags: text_property(child, "rustflags")?.unwrap_or_default(),
                     });
                 }
@@ -925,6 +954,43 @@ pub fn root_manifest(tree: &DocumentMut, repos: &[Repo], index: usize) -> Result
     Ok(document.to_string())
 }
 
+/// The crates the repo at `index` may use, as `[workspace.dependencies]`: the
+/// tree's dependencies on the crates of the repos in its closure, each at its
+/// repo's copy (relative to the directory the workspaces are in). A source
+/// built for the repo is patched onto them, so its dependency on any other
+/// crate of the tree fails its build.
+///
+/// # Errors
+///
+/// When the tree's manifest lacks `[workspace.dependencies]`.
+pub fn reachable_crates(tree: &DocumentMut, repos: &[Repo], index: usize) -> Result<DocumentMut> {
+    let owners = owners(repos);
+    let reachable = closure(repos, index);
+    let tree_dependencies = tree
+        .get("workspace")
+        .and_then(|workspace| workspace.get("dependencies"))
+        .and_then(Item::as_table)
+        .context("the tree's Cargo.toml has no [workspace.dependencies]")?;
+    let mut dependencies = Table::new();
+    for (name, item) in tree_dependencies {
+        let Some(path) = item.get("path").and_then(Item::as_str) else {
+            continue;
+        };
+        if let Some(&owner) = owners.get(path)
+            && reachable.contains(&owner)
+        {
+            let mut copy = item.clone();
+            copy["path"] = value(format!("{}/{path}", repos[owner].name));
+            dependencies.insert(name, copy);
+        }
+    }
+    let mut workspace = Table::new();
+    workspace.insert("dependencies", Item::Table(dependencies));
+    let mut document = DocumentMut::new();
+    document.insert("workspace", Item::Table(workspace));
+    Ok(document)
+}
+
 /// The packages of the repo cargo builds for the target: all but the host
 /// crates.
 pub fn target_packages<'a>(repo: &Repo, packages: &'a [Package]) -> Vec<&'a str> {
@@ -995,7 +1061,7 @@ mod tests {
     use {
         super::{
             Package, Repo, carried_roles, check_coverage, check_graph, closure, materialize,
-            parse_list, parse_packages, root_manifest,
+            parse_list, parse_packages, reachable_crates, root_manifest,
         },
         std::{fs, path::Path},
         toml_edit::DocumentMut,
@@ -1036,6 +1102,7 @@ mod tests {
                 file "linker/privileged.ld" "targets"
                 build "user" "sdhci" "uart"
                 build "user" "probe" rustflags="--cfg test_image" features="image" in="rig"
+                build "user" "wood" source="metta-doom"
                 host-test "sdhci" "sdhci"
                 host-test "objects" "object_type" features="extra" rustflags="--cfg debug_kernel"
                 cargo-test "makesd" "fp-scan" features="a/alloc"
@@ -1068,6 +1135,9 @@ mod tests {
         assert_eq!(parsed.builds[1].features, "image");
         assert_eq!(parsed.builds[0].within, None);
         assert_eq!(parsed.builds[1].within.as_deref(), Some("rig"));
+        assert_eq!(parsed.builds[1].source, None);
+        assert_eq!(parsed.builds[2].within, None);
+        assert_eq!(parsed.builds[2].source.as_deref(), Some("metta-doom"));
         assert_eq!(parsed.clippy_features, ["kickstart/image", "a/b"]);
         assert_eq!(parsed.host_tests[0].features, "host-tests");
         assert_eq!(parsed.host_tests[1].features, "extra");
@@ -1090,6 +1160,7 @@ mod tests {
             "repo a { crate x y }",
             "repo a { crate x host=1 }",
             "repo a { build }",
+            "repo a { build user p in=b source=c }",
             "repo a { host-test p }",
             "repo a { image }",
             "repo a { image x; image y }",
@@ -1221,6 +1292,28 @@ mod tests {
             Some("deny")
         );
         assert_eq!(manifest["profile"]["release"]["lto"].as_bool(), Some(true));
+    }
+
+    /// What a source built for a repo is patched onto: only the crates of the
+    /// repo's closure, at their copies.
+    #[test]
+    fn a_source_reaches_only_the_crates_of_the_closure() {
+        let tree: DocumentMut = r#"
+            [workspace.dependencies]
+            a = { path = "libs/a", package = "lib-a" }
+            b = { path = "libs/b" }
+            c = { path = "apps/c" }
+            serde = { version = "1" }
+        "#
+        .parse()
+        .unwrap();
+        let reachable = reachable_crates(&tree, &three(), 1).unwrap();
+        let dependencies = reachable["workspace"]["dependencies"].as_table().unwrap();
+        let names: Vec<_> = dependencies.iter().map(|(name, _)| name).collect();
+        assert_eq!(names, ["a", "b"]);
+        assert_eq!(dependencies["a"]["path"].as_str(), Some("low/libs/a"));
+        assert_eq!(dependencies["a"]["package"].as_str(), Some("lib-a"));
+        assert_eq!(dependencies["b"]["path"].as_str(), Some("mid/libs/b"));
     }
 
     /// A crate inside another comes with it, once; a symbolic link stays a

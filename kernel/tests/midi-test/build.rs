@@ -4,14 +4,12 @@
 
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
-    let include = ["../../.."];
     if std::env::var_os("CARGO_FEATURE_FP_MODE").is_some() {
         libimage_build::bundle_components_replacing(
             "image.compdl",
-            &include,
             &[("midi-synth", "midi-synth-fp")],
         );
     } else {
-        libimage_build::bundle_components("image.compdl", &include);
+        libimage_build::bundle_components("image.compdl");
     }
 }

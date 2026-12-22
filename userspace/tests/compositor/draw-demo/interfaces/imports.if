@@ -2,9 +2,8 @@
 # SPDX-License-Identifier: BlueOak-1.0.0
 # Copyright (c) Berkus Decker <berkus+vesper@metta.systems>
 #
-# `draw-demo`: the functions of the compositor the shell's `draw` calls. The
-# window's events arrive on the interface's io-channel, and an Alt-drag moves
-# the window: `window_placement_v1.position` says where it starts,
-# `move_window` moves it.
+# `draw-demo` draws in a window of the compositor. The window's events arrive
+# on the interface's io-channel, and an Alt-drag moves the window:
+# `window_placement_v1.position` says where it starts, `move_window` moves it.
 uses compositor_v1 via component compositor { pixel_order, create_window, commit, set_title, destroy }
 uses window_placement_v1 via component compositor { move_window, position }

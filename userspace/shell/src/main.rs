@@ -1,8 +1,6 @@
 // Host builds only check the command interpreter; the program itself runs on
 // Vesper.
 #![cfg_attr(target_os = "vesper", no_std, no_main)]
-// libqemu's semihosting `println!` (the lamp's progress under QEMU) expands to it.
-#![cfg_attr(all(target_os = "vesper", qemu), feature(format_args_nl))]
 
 //! The shell: a command prompt on the serial console.
 //!
@@ -12,10 +10,8 @@
 //! `libserial-channel` fixes, and its `EventCount`s are in `DriverInit::serial`.
 //! The shell echoes what it receives, collects lines (`shell::LineEditor`),
 //! and runs the commands of `shell::parse` against the mailbox (the LED), the
-//! power component (resetting the board) and the compositor (the display).
-
-#[cfg(target_os = "vesper")]
-mod display;
+//! power component (resetting the board) and the compositor (the layout of its
+//! displays).
 
 #[cfg(target_os = "vesper")]
 mod program {
@@ -44,10 +40,6 @@ mod program {
 
     /// Keys of `display_layout_v1`: one per function.
     const LAYOUT_KEYS: usize = 7;
-
-    /// Where in the shell's table the layout keys go: past the table and the
-    /// copy slot `draw` takes from the first free slot.
-    const LAYOUT_SLOT_OFFSET: u32 = 2;
 
     /// `Failure::status` of the layout's own refusals; `detail` says which.
     const LAYOUT_REFUSED: u64 = 0x4000;
@@ -314,9 +306,9 @@ mod program {
                     detail: 0,
                 };
                 let own = KeyTableKey::from_key(RawKey::from_wire(self.init.table));
-                let first_slot = u32::try_from(self.init.first_free_slot)
-                    .map_err(|_overflow| not_granted)?
-                    + LAYOUT_SLOT_OFFSET;
+                // The layout keys go in the shell's first free slots.
+                let first_slot =
+                    u32::try_from(self.init.first_free_slot).map_err(|_overflow| not_granted)?;
                 self.compositor
                     .display_layout(&own, first_slot)
                     .map_err(|_error| not_granted)?;
@@ -337,10 +329,6 @@ mod program {
     impl Board for Services {
         fn set_led(&mut self, on: bool) -> Result<(), Failure> {
             self.mailbox.set_led(on).map_err(mailbox_failure)
-        }
-
-        fn draw(&mut self) -> Result<(), Failure> {
-            crate::display::draw(self.init, &self.compositor)
         }
 
         fn outputs(&mut self, into: &mut [Output; MAX_OUTPUTS]) -> Result<usize, Failure> {
@@ -407,11 +395,6 @@ mod program {
         };
 
         console.print("Vesper shell, type 'help'\r\n");
-        let font = init.resource(0).and_then(libgraphics::Font::new);
-        console.print(match font {
-            Some(_) => "font: 95 glyphs mapped\r\n",
-            None => "font: missing\r\n",
-        });
         console.print(PROMPT);
         let mut editor = LineEditor::new();
         loop {

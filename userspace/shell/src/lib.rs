@@ -4,8 +4,8 @@
 //! commands themselves, independent of the hardware so they run on the host
 //! as well.
 //!
-//! The commands (see [`HELP`]) are `help`, `led on`, `led off`, `draw`,
-//! `layout` (list, turn and move the compositor's outputs) and `end`. They act
+//! The commands (see [`HELP`]) are `help`, `led on`, `led off`, `layout`
+//! (list, turn and move the compositor's outputs) and `end`. They act
 //! through a [`Board`], which the EL0 program implements with calls into the
 //! mailbox and power components and the compositor, and print through a
 //! [`Console`], which it implements on the serial channel.
@@ -24,7 +24,6 @@ pub enum Command<'line> {
     Help,
     LedOn,
     LedOff,
-    Draw,
     /// List the compositor's outputs
     Layout,
     /// Turn output `id` to `turns` clockwise quarter turns
@@ -111,7 +110,6 @@ pub fn parse(line: &[u8]) -> Command<'_> {
         [b"help"] => Some(Command::Help),
         [b"led", b"on"] => Some(Command::LedOn),
         [b"led", b"off"] => Some(Command::LedOff),
-        [b"draw"] => Some(Command::Draw),
         [b"layout"] => Some(Command::Layout),
         [b"layout", b"turn", id, degrees] => number(id)
             .zip(quarter_turns(degrees))
@@ -236,9 +234,6 @@ pub trait Board {
     /// Switch the activity LED.
     fn set_led(&mut self, on: bool) -> Result<(), Failure>;
 
-    /// Paint the static graphics and start the lava blobs.
-    fn draw(&mut self) -> Result<(), Failure>;
-
     /// The compositor's outputs, into `into`; how many there are.
     fn outputs(&mut self, into: &mut [Output; MAX_OUTPUTS]) -> Result<usize, Failure>;
 
@@ -262,7 +257,6 @@ pub const HELP: &[&str] = &[
     "Supported console commands:",
     "  help          - print this help",
     "  led [on|off]  - change RPi LED status",
-    "  draw          - draw some graphics and lava blobs on the display",
     "  layout        - list the displays: id, place on the desktop, turn, size",
     "  layout turn <id> <0|90|180|270> - turn display <id> clockwise",
     "  layout move <id> <x> <y>        - put display <id>'s corner at <x>,<y>",
@@ -287,7 +281,6 @@ pub fn execute(command: Command<'_>, console: &mut dyn Console, board: &mut dyn 
         Command::Help => print_lines(console, HELP),
         Command::LedOn => report(console, "led on", board.set_led(true)),
         Command::LedOff => report(console, "led off", board.set_led(false)),
-        Command::Draw => report(console, "draw", board.draw()),
         Command::Layout => list_outputs(console, board),
         Command::LayoutTurn { id, turns } => {
             report(console, "layout turn", board.turn_output(id, turns));

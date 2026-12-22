@@ -1,0 +1,20 @@
+// The Raspberry Pi's test set: whole-image tests of its drivers, with their programs. Until 7a
+// (doc/split.md) they are test kernels, built on kicktest, so the set needs the nucleus's source
+// beside the BSP's.
+repo "vesper-bsp-bcm-tests" {
+    depends "vesper-nucleus-tests" "vesper-bsp-bcm"
+
+    crate "kernel/tests/audio-test"
+    crate "kernel/tests/board-test"
+    crate "kernel/tests/display-test"
+    crate "kernel/tests/mailbox-test"
+    crate "kernel/tests/sd-test"
+    crate "kernel/tests/spi-test"
+    crate "userspace/tests/audio/tone"
+    crate "userspace/tests/display/probe"
+    crate "userspace/tests/mailbox/client"
+    crate "userspace/tests/pci/probe"
+    crate "userspace/tests/spi/probe"
+
+    build "user" "audio-test-client" "display-test-probe" "mailbox-test-client" "pci-probe" "spi-test-probe" rustflags="--cfg test_image"
+}

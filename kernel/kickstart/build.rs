@@ -7,6 +7,6 @@
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
     if std::env::var_os("CARGO_FEATURE_IMAGE").is_some() {
-        libimage_build::bundle_handed_image("boot.compdl", &["../.."]);
+        libimage_build::bundle_handed_image("boot.compdl");
     }
 }

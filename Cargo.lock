@@ -800,6 +800,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "draw-demo"
+version = "0.0.1"
+dependencies = [
+ "compositor-client",
+ "metta-compositor-core",
+ "metta-meddle",
+ "vesper-device-driver",
+ "vesper-graphics",
+ "vesper-objects",
+ "vesper-user-runtime",
+]
+
+[[package]]
 name = "driver-echo"
 version = "0.0.1"
 dependencies = [
@@ -2891,12 +2904,10 @@ version = "0.0.1"
 dependencies = [
  "compositor-client",
  "mailbox-client",
- "metta-compositor-core",
  "metta-meddle",
  "metta-meddle-runtime",
  "power-client",
  "vesper-device-driver",
- "vesper-graphics",
  "vesper-io-channel",
  "vesper-objects",
  "vesper-serial-channel",

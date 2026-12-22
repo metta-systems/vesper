@@ -29,7 +29,7 @@ Maintainer decisions, 2026-12-20, on what the virtual check failed on:
 - The 8x8 console font belongs to `metta-gui`, at `libs/graphics/fonts/font8x8.bin`: its readers
   draw with `libs/graphics`.
 - `midi-player`, the synthesiser's test program, belongs to `metta-synth`, with its song test; the
-  midi-test kernel stays in `vesper` until [7a](split.md#steps-7-and-8-the-split) and bundles it.
+  midi-test kernel bundles it.
 - The `libs/devicetree` tests read fixtures made for their cases, in `libs/devicetree/tests/fixtures`:
   device tree sources compiled with dtc (`just devicetree-fixtures`), both committed. The checks of
   the board trees themselves (they index in `INDEX_BUFFER_BYTES`, their device regions fit
@@ -54,6 +54,23 @@ Maintainer decisions, 2026-12-22 ([split.md](split.md#decisions), decision 15):
   packages and builds no dependency's binary. After the split this is
   `alruna build --source vesper-nucleus --image images/vesper.compdl kickstart`.
 - `kernel/kickstart/platform.compdl` is the BSP's, at the same path.
+- The tests are in test sets, one per repo they test, each a virtual manifest of its own
+  (`virtual/<repo>-tests.compdl`, [split-repos.md](split-repos.md), open point 4):
+  `vesper-nucleus-tests` holds the kernel tests and their programs and depends on `vesper-nucleus`;
+  each other set holds the whole-image tests of its repo with their programs and depends on the
+  repo and on `vesper-nucleus-tests` (whose `driver-protocol` the programs report through).
+- The paths in image lists (`include`, a resource's `file`) are looked for in the list's own
+  directory, then in the directories `alruna` hands in `VESPER_LIST_DIRECTORIES`: the tree's root;
+  in a virtual check, the building repo's copy, then those of the repos it depends on, as for `.if`
+  files. Build scripts do not name them, and a build that does not go through `alruna` fails.
+
+Maintainer decisions, 2026-12-23:
+
+- Wood's test and its driver are in `metta-doom-tests`, and the virtual check builds Wood from its
+  checkout for it.
+- The shell has no `draw` command; draw-demo, the window the compositor's test images move the
+  cursor over, is a test program of `metta-gui-tests` (`userspace/tests/compositor/draw-demo`), so
+  the shell no longer uses `metta-gui` ([COMPONENTS-46](agentic/components-design.md#components-46-the-shell-does-not-draw)).
 
 ## The idea
 
@@ -107,6 +124,10 @@ repo "vesper-rig" {
    that all repos share (so `-Zbuild-std` builds `core` once, and an image finds the binaries of the
    repos it bundles); then per repo the target clippy, the device tests and the host tests. Every
    step's output goes to a log; the run continues past failures and ends with a list of them.
+   A build step with `source=` builds in the checkout of a source of `sources.compdl` (Wood, for
+   `metta-doom-tests`), brought to its ref and patched onto the copies of the crates of the repo's
+   closure alone, so the source's dependency on any other crate fails its build. That closure is the
+   test set's, which has `metta-gui`, so it does not check Wood's own graph.
 
 The generated root is also the first version of the copy of profiles, lints and dependency versions
 that each repo keeps for its own CI ([split.md, build configuration](split.md#build-configuration)).
@@ -140,29 +161,24 @@ boot files).
 
 ### Dependencies across the planned repo graph
 
-What `just virtual-check --graph-only` reports against the tables and arrows of
-[split-repos.md](split-repos.md), 5 dependencies, all normal ones:
-
-| From | To | Dependencies |
-|---|---|---|
-| `metta-system` | `metta-gui` | `userspace/shell` on `compositor-core` and `libs/graphics` (2) |
-| `vesper` | `metta-gui` | the window-events test (`userspace/tests/compositor/events`) on `compositor-core` (1) |
-| `vesper` | `vesper-bsp-bcm` | the mailbox test client on `drivers/mailbox`, the tone test on `drivers/audio-pwm-bcm2835` (2) |
+`just virtual-check --graph-only` reports none against the tables and arrows of
+[split-repos.md](split-repos.md).
 
 ### Files reached outside a crate (only a copy catches these)
 
 An image list's `include` and `resource` paths are looked up in its own directory, then in the
-building crate's repo root (`bundle_components("image.compdl", &["../.."])`). A list that names
-another repo's file (`kernel/kickstart/platform.compdl`, which is the BSP's, the font in `metta-gui`,
-the midi-test soundfont) fails in a copy; finding those files is step 5's fetch.
+building repo's copy and those of the repos it depends on (`VESPER_LIST_DIRECTORIES`). A list that
+names a file of a repo outside them fails in a copy; for `vesper`, which takes built packages,
+finding those files is step 5's fetch.
 
-`just virtual-check` still fails on two steps of `vesper`:
+`just virtual-check` still fails on two steps:
 
-- its build of the kickstart binary (in `vesper-nucleus`'s workspace): `images/vesper.compdl`
+- `vesper`'s build of the kickstart binary (in `vesper-nucleus`'s workspace): `images/vesper.compdl`
   includes `kernel/kickstart/platform.compdl`, which is the BSP's, and `vesper` does not depend on
   the BSP. Behind it, not reached yet: the font (`metta-gui`'s);
-- its clippy: the test kernels' lists include `kernel/kickstart/boot.compdl`, which is
-  `vesper-nucleus`'s.
+- `metta-doom-tests`' clippy: Wood's test kernel names the IWAD in Wood's checkout
+  (`userspace/wood/wad/doom1.wad`), which is in none of the set's directories. Behind it, not
+  reached yet: the SoundFont, a build output of the tree (`target/wood/sc55-doom1.sf2`).
 
 ## Open questions
 
@@ -177,5 +193,5 @@ the midi-test soundfont) fails in a copy; finding those files is step 5's fetch.
 
 ## Not covered
 
-How the shell and Wood should stop depending on `compositor-core`; which items move out of
-`libs/device-driver` (open point 7); building the test kernels outside the nucleus (open point 4).
+How Wood should stop depending on `compositor-core`; which items move out of
+`libs/device-driver` (open point 7); where the test sets live after the split (open point 4).

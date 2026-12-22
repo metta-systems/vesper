@@ -19,7 +19,6 @@ mod tests {
     #[derive(Default)]
     struct FakeBoard {
         led: Option<bool>,
-        drawn: usize,
         fail: Option<Failure>,
         outputs: Vec<Output>,
     }
@@ -76,16 +75,6 @@ mod tests {
             }
         }
 
-        fn draw(&mut self) -> Result<(), Failure> {
-            match self.fail {
-                Some(failure) => Err(failure),
-                None => {
-                    self.drawn += 1;
-                    Ok(())
-                }
-            }
-        }
-
         fn outputs(&mut self, into: &mut [Output; MAX_OUTPUTS]) -> Result<usize, Failure> {
             if let Some(failure) = self.fail {
                 return Err(failure);
@@ -128,7 +117,6 @@ mod tests {
         assert_eq!(parse(b"led on"), Command::LedOn);
         assert_eq!(parse(b"led   off"), Command::LedOff);
         assert_eq!(parse(b"\tled\ton "), Command::LedOn);
-        assert_eq!(parse(b"draw"), Command::Draw);
         assert_eq!(parse(b"end"), Command::End);
         assert_eq!(parse(b"layout"), Command::Layout);
         assert_eq!(
@@ -202,7 +190,7 @@ mod tests {
             b"led on now",
             b"led blink",
             b"help me",
-            b"draw twice",
+            b"draw",
             b"end it",
             b"HELP",
         ] {
@@ -276,10 +264,10 @@ mod tests {
         for line in HELP {
             assert!(output.contains(line), "{line}");
         }
-        for command in ["help", "led", "draw", "end"] {
+        for command in ["help", "led", "layout", "end"] {
             assert!(output.contains(command));
         }
-        for dropped in ["mmu", "feats", "trap", "map"] {
+        for dropped in ["mmu", "feats", "trap", "map", "draw"] {
             assert!(!output.contains(dropped), "{dropped} is not a command");
         }
         assert!(output.ends_with("\r\n"));
@@ -301,10 +289,8 @@ mod tests {
     }
 
     #[test]
-    fn draw_and_empty_lines_and_end() {
+    fn empty_lines_and_end() {
         let mut board = FakeBoard::default();
-        assert_eq!(run("draw", &mut board).0, Outcome::Continue);
-        assert_eq!(board.drawn, 1);
         assert_eq!(run("", &mut board), (Outcome::Continue, String::new()));
         assert_eq!(run("end", &mut board), (Outcome::End, String::new()));
     }
@@ -336,7 +322,7 @@ mod tests {
             "[!] led on failed: status 5, detail 18446744073709551615\r\n"
         );
         assert_eq!(board.led, None);
-        assert!(run("draw", &mut board).1.starts_with("[!] draw failed"));
+        assert!(run("layout", &mut board).1.starts_with("[!] layout failed"));
     }
 
     #[test]
