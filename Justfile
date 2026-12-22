@@ -204,7 +204,7 @@ build board=boards features='': (_build-kernel board features)
 
 alias b := build
 
-_build-kernel board features config=(board + (if features == '' { '' } else { '-' + replace(features, ',', '+') }) + profile_suffix): (_alruna-build 'nucleus' board 'nucleus' features) (_build-privileged board features) (_build-drivers board features) (_alruna-build 'kickstart' board 'kickstart' features)
+_build-kernel board features config=(board + (if features == '' { '' } else { '-' + replace(features, ',', '+') }) + profile_suffix): (_alruna-build 'nucleus' board 'nucleus' features) (_build-privileged board features) (_build-drivers board features) (_alruna-build 'kickstart' board 'kickstart' (if features == '' { 'image' } else { features + ',image' }) features)
     @mkdir -p "{{ images_dir }}"
     {{ objcopy }} --strip-all -O binary "{{ target_root / config / target / image_profile / 'kickstart' }}" "{{ images_dir / 'kernel-' + config + '.bin' }}"
     @# TODO: print final binary size!
@@ -1375,12 +1375,12 @@ _profile-synth: _wood-soundfont _alruna
 
 # Cross-clippy the workspace for a board with a feature set (`qemu` and `debug_kernel` as cfgs).
 # Every run has `--cfg test_image`: the workspace holds the test kernels and their programs,
-# which build only as test images
+# which build only as test images. `kickstart/image` lints the kickstart binary, which needs it
 _cross-clippy board=boards features='' cargo_features=trim_start_match(trim_end_match(replace(replace(',' + features + ',', ',qemu,', ','), ',debug_kernel,', ','), ','), ','): _alruna
     VESPER_ARTIFACT_DIR="{{ qemu_test_artifacts }}" {{ alruna }} run --boards '{{ board }}' --profile lint \
       --rustflags '--cfg test_image {{ if features =~ 'debug_kernel' { '--cfg debug_kernel ' } else { '' } }}{{ if features =~ 'qemu' { '--cfg qemu ' } else { '' } }}{{ extra_rustflags }}{{ stacktrace_rustflags }}' -- \
     cargo clippy {{ target_json }} \
-      {{ if cargo_features != '' { '--features=' + cargo_features } else { '' } }} \
+      --features=kickstart/image{{ if cargo_features != '' { ',' + cargo_features } else { '' } }} \
       {{ rust_std }} \
       --workspace --exclude=chainofcommand --exclude=alruna --exclude=makesd --exclude=fp-scan --exclude=vesper-image-build --exclude=metta-meddle --exclude=meddler --exclude=sf2-trim \
       -- --deny warnings --allow deprecated

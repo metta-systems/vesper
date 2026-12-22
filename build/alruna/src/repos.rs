@@ -17,10 +17,12 @@
 //!     crate "tools/makesd" host=#true          // built and tested on the host only
 //!     crate "bin/chainboot" device-tests=#false
 //!     file "linker/privileged.ld"              // a file or directory that is not a crate
-//!     build "user" "sdhci"                      // a profile and its packages
+//!     build "user" "sdhci"                      // a profile and its packages; features=, rustflags=,
+//!                                               // in= (a repo it depends on, to build there)
 //!     host-test "sdhci" "sdhci"                 // package and test; features=, rustflags=
 //!     cargo-test "makesd"                       // `cargo test -p` on the host; features=
 //!     image "images/vesper.compdl"              // the image list its Kickstart builds bundle
+//!     clippy-features "kickstart/image"         // features the target clippy turns on
 //! }
 //! ```
 //!
@@ -133,17 +135,35 @@ pub fn check(settings: &Settings, request: &Virtual) -> Result<bool> {
             ..*settings
         };
         for step in &repo.builds {
+            // A binary of a repo this one depends on, with this repo's image list.
+            let within_place;
+            let step_place = match &step.within {
+                Some(name) => {
+                    let Some(within) = closure(&repos, index)
+                        .into_iter()
+                        .find(|&reached| repos[reached].name == *name)
+                    else {
+                        bail!(
+                            "`{}` builds in `{name}`, which it does not depend on",
+                            repo.name
+                        );
+                    };
+                    within_place = self::place(&repos, within, &directory);
+                    &within_place
+                }
+                None => &place,
+            };
             let build = Build {
                 boards: settings.boards.to_owned(),
                 profile: step.profile.clone(),
                 target_dir: target_dir.clone(),
                 cargo_profile: "release".to_owned(),
-                features: String::new(),
+                features: step.features.clone(),
                 rustflags: format!("--cfg qemu {}", step.rustflags).trim().to_owned(),
                 source: None,
                 crates: step.packages.clone(),
             };
-            for command in settings.cargo_builds(&build, &place)? {
+            for command in settings.cargo_builds(&build, step_place)? {
                 let label = format!("build {}", step.profile);
                 outcomes.push(run(&logs, &repo.name, &label, outcomes.len(), command)?);
             }
@@ -190,6 +210,9 @@ pub fn check(settings: &Settings, request: &Virtual) -> Result<bool> {
                 &["clippy"],
                 &host_packages(repo, &packages),
             )?;
+            if !repo.clippy_features.is_empty() {
+                command.arg(format!("--features={}", repo.clippy_features.join(",")));
+            }
             command.args(["--", "--deny", "warnings", "--allow", "deprecated"]);
             outcomes.push(run(&logs, &repo.name, "clippy", outcomes.len(), command)?);
         }
@@ -372,6 +395,11 @@ pub struct Crate {
 pub struct BuildStep {
     pub profile: String,
     pub packages: Vec<String>,
+    /// The packages' features, joined by commas
+    pub features: String,
+    /// The repo, one this one depends on, whose workspace the packages build
+    /// in (`in=`), with this repo's image list; this repo's own without one
+    pub within: Option<String>,
     /// Added to `--cfg qemu` (`--cfg test_image` for test programs)
     pub rustflags: String,
 }
@@ -407,6 +435,8 @@ pub struct Repo {
     /// The image list, one of its own files, that the builds of Kickstart in
     /// this repo bundle after the boot set
     pub image: Option<String>,
+    /// Features the target clippy turns on, for binaries that need them
+    pub clippy_features: Vec<String>,
 }
 
 impl Repo {
@@ -448,6 +478,8 @@ impl Repo {
                     repo.builds.push(BuildStep {
                         profile: profile.clone(),
                         packages: names.to_vec(),
+                        features: text_property(child, "features")?.unwrap_or_default(),
+                        within: text_property(child, "in")?,
                         rustflags: text_property(child, "rustflags")?.unwrap_or_default(),
                     });
                 }
@@ -472,8 +504,9 @@ impl Repo {
                         bail!("a repo has one `image`");
                     }
                 }
+                "clippy-features" => repo.clippy_features.extend(values),
                 other => bail!(
-                    "unknown node `{other}` (depends, crate, file, build, host-test, cargo-test, image)"
+                    "unknown node `{other}` (depends, crate, file, build, host-test, cargo-test, image, clippy-features)"
                 ),
             }
         }
@@ -1002,11 +1035,12 @@ mod tests {
                 crate "bin/chainboot" device-tests=#false
                 file "linker/privileged.ld" "targets"
                 build "user" "sdhci" "uart"
-                build "user" "probe" rustflags="--cfg test_image"
+                build "user" "probe" rustflags="--cfg test_image" features="image" in="rig"
                 host-test "sdhci" "sdhci"
                 host-test "objects" "object_type" features="extra" rustflags="--cfg debug_kernel"
                 cargo-test "makesd" "fp-scan" features="a/alloc"
                 image "images/vesper.compdl"
+                clippy-features "kickstart/image" "a/b"
             }"#,
         );
         assert_eq!(parsed.name, "drivers");
@@ -1030,6 +1064,11 @@ mod tests {
         assert_eq!(parsed.builds[0].rustflags, "");
         assert_eq!(parsed.builds[1].packages, ["probe"]);
         assert_eq!(parsed.builds[1].rustflags, "--cfg test_image");
+        assert_eq!(parsed.builds[0].features, "");
+        assert_eq!(parsed.builds[1].features, "image");
+        assert_eq!(parsed.builds[0].within, None);
+        assert_eq!(parsed.builds[1].within.as_deref(), Some("rig"));
+        assert_eq!(parsed.clippy_features, ["kickstart/image", "a/b"]);
         assert_eq!(parsed.host_tests[0].features, "host-tests");
         assert_eq!(parsed.host_tests[1].features, "extra");
         assert_eq!(parsed.host_tests[1].rustflags, "--cfg debug_kernel");

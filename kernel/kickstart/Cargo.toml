@@ -22,6 +22,9 @@ noserial = [] #"libplatform/noserial"
 # smp-test's cross-core coherency round: each secondary core takes part in it before it
 # idles.
 smp_test = []
+# The kickstart binary (kernel8.img): the build script packs the boot set and the image list
+# alruna hands it. The test kernels link the library without it and pack their own lists.
+image = []
 
 [dependencies]
 aarch64-cpu = { workspace = true }
@@ -68,6 +71,7 @@ doctest = false
 [[bin]]
 name = "kickstart"
 test = false  # the real boot kernel; e2e tests live in the kernel/tests crates
+required-features = ["image"]
 
 [lints]
 workspace = true

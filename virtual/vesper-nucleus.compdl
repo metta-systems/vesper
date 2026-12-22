@@ -35,10 +35,11 @@ repo "vesper-nucleus" {
     file "tests/common"
 
     build "nucleus" "nucleus"
-    build "kickstart" "kickstart"
+    build "kickstart" "kickstart" features="image"
     build "chainboot" "chainboot"
-    // Kickstart built here bundles its boot set alone; vesper hands it an image
+    // The kickstart binary built here bundles its boot set alone; vesper hands it an image
     image "kernel/kickstart/boot.compdl"
+    clippy-features "kickstart/image"
 
     host-test "vesper-locking" "ticket_lock"
     host-test "vesper-chainboot-protocol" "chainboot_protocol"

@@ -120,6 +120,7 @@ Code and other documents cite these decisions by number.
 15. **Kickstart packages only what boot needs, and is handed the rest.**
     - The kickstart binary stays the kernel the bootloader loads (`kernel=kernel8.img`), in `vesper-nucleus`. It inits the system and starts the init process.
     - Its build bundles its boot set, `kernel/kickstart/boot.compdl`, and the image list `alruna` hands it (`--image`, which it passes in `VESPER_IMAGE`). Without a list the build fails. Built in `vesper-nucleus`, it is handed the boot set alone.
+    - Only the binary bundles: the bundling is behind Kickstart's `image` feature, which the binary requires. The test kernels link Kickstart's library without it and bundle their own lists.
     - Vesper's image list, `images/vesper.compdl`, is `vesper`'s: the platform's drivers, the compositor, the shell, the root dispatcher and the font. `kernel/kickstart/platform.compdl` is the BSP's.
     - Not done yet: Kickstart starts one init process, which comes from the image list and decides what else to load. It reaches Kickstart as an ELF, built into Kickstart or read from an initrd on the card. Until then Kickstart starts every driver and program the list names.
 

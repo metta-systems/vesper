@@ -43,9 +43,16 @@ Maintainer decisions, 2026-12-20, on what the virtual check failed on:
 
 Maintainer decisions, 2026-12-22 ([split.md](split.md#decisions), decision 15):
 
-- Kickstart bundles its boot set and the image list `alruna` hands it. In a virtual check each repo
-  names its own (`image` in its manifest): `vesper-nucleus` hands its boot set, so Kickstart builds
-  there with nothing else, and `vesper` hands `images/vesper.compdl`. A repo without one hands none.
+- The kickstart binary bundles its boot set and the image list `alruna` hands it (Kickstart's
+  `image` feature, which the test kernels leave off). In a virtual check each repo names its own
+  list (`image` in its manifest): `vesper-nucleus` hands its boot set, so the binary builds there
+  with nothing else, and `vesper` hands `images/vesper.compdl` and builds the binary with it. A repo
+  without one hands none. A build step takes `features=`, and `clippy-features` turns features on
+  for a repo's clippy (`kickstart/image` in `vesper-nucleus`, so the binary is linted).
+- `vesper` builds the kickstart binary in `vesper-nucleus`'s workspace (`in="vesper-nucleus"` on
+  the build step), handing it `vesper`'s list: cargo takes features only for its workspace's own
+  packages and builds no dependency's binary. After the split this is
+  `alruna build --source vesper-nucleus --image images/vesper.compdl kickstart`.
 - `kernel/kickstart/platform.compdl` is the BSP's, at the same path.
 
 ## The idea
@@ -149,10 +156,13 @@ building crate's repo root (`bundle_components("image.compdl", &["../.."])`). A 
 another repo's file (`kernel/kickstart/platform.compdl`, which is the BSP's, the font in `metta-gui`,
 the midi-test soundfont) fails in a copy; finding those files is step 5's fetch.
 
-`just virtual-check` still fails on one step: `vesper`'s clippy, which builds Kickstart with
-`images/vesper.compdl`, and that list includes `kernel/kickstart/platform.compdl` (the BSP's). The
-build stops there; behind it, not reached yet, are the font (`metta-gui`'s) and the test kernels'
-own lists, which include `kernel/kickstart/boot.compdl` (the nucleus's).
+`just virtual-check` still fails on two steps of `vesper`:
+
+- its build of the kickstart binary (in `vesper-nucleus`'s workspace): `images/vesper.compdl`
+  includes `kernel/kickstart/platform.compdl`, which is the BSP's, and `vesper` does not depend on
+  the BSP. Behind it, not reached yet: the font (`metta-gui`'s);
+- its clippy: the test kernels' lists include `kernel/kickstart/boot.compdl`, which is
+  `vesper-nucleus`'s.
 
 ## Open questions
 

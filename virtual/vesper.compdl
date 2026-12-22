@@ -52,9 +52,11 @@ repo "vesper" {
     // The test interfaces of the `every` programs, beside them
     file "userspace/tests/every/interfaces"
 
-    // Vesper's image: what the kickstart binary bundles after its boot set
+    // Vesper's image: what the kickstart binary bundles after its boot set. The binary is the
+    // nucleus's, so it builds in the nucleus's workspace, handed this list
     file "images"
     image "images/vesper.compdl"
+    build "kickstart" "kickstart" features="image" in="vesper-nucleus"
 
     // Whole-image tests: drivers, system components and apps
     crate "kernel/tests/audio-test"
