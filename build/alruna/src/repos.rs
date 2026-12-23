@@ -42,16 +42,17 @@
 //! with their hashes in `package.kdl` after what it was built with (the
 //! toolchain, its settings' hash, the versions of the repos of its closure). A
 //! repo that `takes` packages refuses packages built against different
-//! versions, writes the record of what was built (`<repo>-output.lock`, in its
-//! copy), and finds its image
-//! lists' paths only in its own copy and those packages, and their binaries
-//! only in the packages. A package some repo takes goes into the package store
-//! (see [`crate::store`]); the image is then built a second time from the
-//! lock's packages, fetched from the store, and must come out the same.
+//! versions, and finds its image lists' paths only in its own copy and those
+//! packages, and their binaries only in the packages.
+//!
+//! [`build_image`] makes an image the same way, but in the tree's own
+//! workspace, for hardware or with build variants: it also puts the packages into the store
+//! (see [`crate::store`]), writes the record of what was built
+//! (`<repo>-output.lock`), and builds the image again from that record.
 
 use {
     crate::{
-        Build, Place, Settings, Virtual,
+        Build, BuildImage, Place, Settings, Virtual,
         components::{self, HardFloat},
         sources::{self, Version},
         store,
@@ -93,7 +94,6 @@ struct Outcome {
 /// source (of the list at `sources`) that cannot be brought to its ref.
 pub fn check(settings: &Settings, request: &Virtual, sources: &Path) -> Result<bool> {
     let root = env::current_dir()?;
-    let store = &root.join(&request.store);
     let directory = request
         .dir
         .clone()
@@ -167,14 +167,11 @@ pub fn check(settings: &Settings, request: &Virtual, sources: &Path) -> Result<b
     for &index in &selected {
         let repo = &repos[index];
         for generated in &repo.generated {
-            let mut command = Command::new("just");
-            command
-                .arg("--justfile")
-                .arg(root.join("Justfile"))
-                .arg("--working-directory")
-                .arg(&root)
-                .arg(&generated.recipe)
-                .arg(directory.join(&repo.name).join(&generated.path));
+            let command = generate(
+                &root,
+                &generated.recipe,
+                &directory.join(&repo.name).join(&generated.path),
+            );
             let label = format!("generate {}", generated.path);
             outcomes.push(run(&logs, &repo.name, &label, outcomes.len(), command)?);
         }
@@ -188,29 +185,20 @@ pub fn check(settings: &Settings, request: &Virtual, sources: &Path) -> Result<b
     for (&index, checkouts) in selected.iter().zip(&checkouts) {
         let repo = &repos[index];
         let place = place(&repos, index, &directory, checkouts);
-        let image = repo_image(repo, &directory)?;
+        let image = repo_image(repo, &directory.join(&repo.name))?;
         let roles = repo_roles(repo, settings, &target_dir);
-        let lock_path = directory
-            .join(&repo.name)
-            .join(format!("{}-output.lock", repo.name));
-        let mut locked_ok = false;
         if !repo.takes.is_empty() {
-            let locked = lock(repo, &tree_version, &target_dir)
-                .and_then(|text| Ok(fs::write(&lock_path, text)?))
-                .and_then(|()| match &roles {
-                    Ok(_) => Ok(()),
-                    Err(error) => Err(anyhow!("{error:#}")),
-                });
-            locked_ok = locked.is_ok();
-            if locked_ok {
-                eprintln!("alruna: {}: lock in {}", repo.name, lock_path.display());
-            }
+            // The packages must agree; the record of what was built is the build command's.
+            let taken = lock(repo, &tree_version, &target_dir).and_then(|_| match &roles {
+                Ok(_) => Ok(()),
+                Err(error) => Err(anyhow!("{error:#}")),
+            });
             outcomes.push(record(
                 &logs,
                 &repo.name,
                 "take packages",
                 outcomes.len(),
-                locked,
+                taken,
             )?);
         }
         // Recorded as the failed take step above: nothing to build an image from.
@@ -220,9 +208,7 @@ pub fn check(settings: &Settings, request: &Virtual, sources: &Path) -> Result<b
             roles: &roles,
             ..*settings
         };
-        let mut builds = Vec::new();
-        let mut commands = Vec::new();
-        for step in &repo.builds {
+        let place_of = |step: &BuildStep| {
             let step_place = match (&step.within, &step.source) {
                 // A binary of a repo built outside this tree, patched onto the copies of the
                 // crates this repo may use.
@@ -252,37 +238,33 @@ pub fn check(settings: &Settings, request: &Virtual, sources: &Path) -> Result<b
                 }
                 (None, None) => place.clone(),
             };
-            let step_place = take(step_place, repo, &directory, &target_dir);
-            let build = step_build(settings, step, &target_dir);
-            for command in settings.cargo_builds(&build, &step_place)? {
-                let label = format!("build {}", step.profile);
-                commands.push(described(&command, &directory, &root));
+            Ok(take(step_place, repo, &directory, &target_dir))
+        };
+        let output = Output {
+            target_dir: &target_dir,
+            cfgs: QEMU_CFGS,
+            cargo_profile: CARGO_PROFILE,
+        };
+        let built = build_steps(
+            settings,
+            repo,
+            output,
+            place_of,
+            |label, command| {
                 outcomes.push(run(&logs, &repo.name, &label, outcomes.len(), command)?);
-            }
-            builds.push((step_place, step));
-        }
-        let published = built_binaries(&builds).and_then(|binaries| {
-            let built_with = BuiltWith::of(
-                &repos,
-                index,
-                &builds,
-                &commands,
-                &tree_version,
-                (&source_list, &root),
-            )?;
-            publish_package(
-                repo,
-                &binaries,
-                &built_with,
-                &target_dir,
-                settings.hard_float,
-                (
-                    &directory.join(&repo.name),
-                    &package_directory(&target_dir, &repo.name),
-                ),
-            )
-        });
-        let published_ok = published.is_ok();
+                Ok(())
+            },
+            |command| described(command, &[(&directory, "<virtual>"), (&root, "<tree>")]),
+        )?;
+        let published = publish(
+            &repos,
+            index,
+            &built,
+            &tree_version,
+            (&source_list, &root),
+            (output, &directory.join(&repo.name)),
+            settings.hard_float,
+        );
         outcomes.push(record(
             &logs,
             &repo.name,
@@ -290,61 +272,6 @@ pub fn check(settings: &Settings, request: &Virtual, sources: &Path) -> Result<b
             outcomes.len(),
             published,
         )?);
-        // A package an image is made of goes to the store, where a lock finds it.
-        if published_ok && repos.iter().any(|other| other.takes.contains(&repo.name)) {
-            let kept = store::put(
-                &repo.name,
-                &package_directory(&target_dir, &repo.name),
-                store,
-            );
-            outcomes.push(record(
-                &logs,
-                &repo.name,
-                "store package",
-                outcomes.len(),
-                kept,
-            )?);
-        }
-        if locked_ok {
-            // The image again, from the packages the lock names, fetched from the store: it must
-            // be the same, byte for byte.
-            let fetched = read_text(&lock_path)
-                .and_then(|lock| store::fetch(&lock, store, &target_dir.join("fetched")))
-                .and_then(|fetched| Ok((carried_roles(settings.bsp.roles(), &fetched)?, fetched)));
-            let fetch_outcome = match &fetched {
-                Ok(_) => Ok(()),
-                Err(error) => Err(anyhow!("{error:#}")),
-            };
-            outcomes.push(record(
-                &logs,
-                &repo.name,
-                "fetch packages from the lock",
-                outcomes.len(),
-                fetch_outcome,
-            )?);
-            if let Ok((roles, fetched)) = fetched {
-                let settings = &Settings {
-                    roles: &roles,
-                    ..*settings
-                };
-                for (place, step) in &builds {
-                    let place = made_of(place.clone(), directory.join(&repo.name), &fetched);
-                    let build = step_build(settings, step, &target_dir);
-                    for command in settings.cargo_builds(&build, &place)? {
-                        let label = format!("rebuild {} from the lock", step.profile);
-                        outcomes.push(run(&logs, &repo.name, &label, outcomes.len(), command)?);
-                    }
-                }
-                let same = same_binaries(&package_directory(&target_dir, &repo.name), &target_dir);
-                outcomes.push(record(
-                    &logs,
-                    &repo.name,
-                    "same image from the lock",
-                    outcomes.len(),
-                    same,
-                )?);
-            }
-        }
     }
 
     for (&index, checkouts) in selected.iter().zip(&checkouts) {
@@ -355,7 +282,7 @@ pub fn check(settings: &Settings, request: &Virtual, sources: &Path) -> Result<b
             &directory,
             &target_dir,
         );
-        let image = repo_image(repo, &directory)?;
+        let image = repo_image(repo, &directory.join(&repo.name))?;
         // Packages it cannot take failed its take step already.
         let Ok(roles) = repo_roles(repo, settings, &target_dir) else {
             continue;
@@ -476,6 +403,166 @@ pub fn check(settings: &Settings, request: &Virtual, sources: &Path) -> Result<b
     Ok(findings.is_empty() && failed.is_empty())
 }
 
+/// Build the image of the repo `request.repo` from this tree's directories,
+/// for hardware or with build variants, into the target directory of its
+/// [`configuration`] (`doc/split.md`, decisions 20 and 22).
+/// First every repo it takes, in the tree's own workspace, each cut into its
+/// package by its manifest and put into the store; then the image, from those
+/// packages only. It writes the record of what was built
+/// (`<repo>-output.lock`, beside the packages), then builds the image again from
+/// the packages the record names, fetched from the store: it must come out the
+/// same, byte for byte.
+///
+/// # Errors
+///
+/// A malformed list, a repo that takes nothing, a build that fails, packages
+/// that disagree, or an image that differs when built from its record.
+pub fn build_image(settings: &Settings, request: &BuildImage, sources: &Path) -> Result<()> {
+    let root = env::current_dir()?;
+    let repos = read(&root, &request.list)?;
+    let Some(assembler) = repos.iter().position(|repo| repo.name == request.repo) else {
+        bail!("the list has no repo `{}`", request.repo);
+    };
+    let assembling = &repos[assembler];
+    if assembling.takes.is_empty() {
+        bail!(
+            "`{}` takes no packages, so it makes no image",
+            assembling.name
+        );
+    }
+    let (config, cfgs) = configuration(settings.boards, &request.variants, &request.cargo_profile)?;
+    let target_dir = root.join("target").join(config);
+    let cfgs = format!("{cfgs} {}", request.rustflags).trim().to_owned();
+    let output = Output {
+        target_dir: &target_dir,
+        cfgs: &cfgs,
+        cargo_profile: &request.cargo_profile,
+    };
+    let store = root.join(&request.store);
+    let source_list = sources::Sources::parse(&read_text(sources)?)
+        .with_context(|| sources.display().to_string())?;
+    // Every repo is a directory of the tree, so the tree's commit stands for each repo's.
+    let tree_version = sources::version(&root)?;
+    let here = Place::here(sources)?;
+    let place_of = |step: &BuildStep| match &step.source {
+        Some(name) => Place::of(Some(name), sources),
+        None => Ok(here.clone()),
+    };
+    let describe = |command: &Command| described(command, &[(&root, "<tree>")]);
+
+    let mut members = Vec::new();
+    for name in &assembling.takes {
+        members.push(
+            repos
+                .iter()
+                .position(|repo| repo.name == *name)
+                .with_context(|| format!("the list has no repo `{name}`"))?,
+        );
+    }
+    // In the list's order, as the check builds them: the nucleus's kickstart bundles the boot
+    // set's binaries, which the drivers and the BSP build before it.
+    members.sort_unstable();
+    for &index in members.iter().chain([&assembler]) {
+        let repo = &repos[index];
+        for generated in &repo.generated {
+            let path = root.join(&generated.path);
+            let command = generate(&root, &generated.recipe, &path);
+            executed(&repo.name, &format!("generate {}", generated.path), command)?;
+        }
+    }
+    for &index in &members {
+        let repo = &repos[index];
+        let image = repo_image(repo, &root)?;
+        let settings = &Settings {
+            image: image.as_deref(),
+            ..*settings
+        };
+        let built = build_steps(
+            settings,
+            repo,
+            output,
+            &place_of,
+            |label, command| executed(&repo.name, &label, command),
+            describe,
+        )?;
+        publish(
+            &repos,
+            index,
+            &built,
+            &tree_version,
+            (&source_list, &root),
+            (output, &root),
+            settings.hard_float,
+        )?;
+        store::put(
+            &repo.name,
+            &package_directory(&target_dir, &repo.name),
+            &store,
+        )?;
+    }
+
+    let record = lock(assembling, &tree_version, &target_dir)?;
+    let record_path = target_dir.join(format!("{}-output.lock", assembling.name));
+    fs::write(&record_path, &record)?;
+    let image = repo_image(assembling, &root)?;
+    let assemble = |packages: &[PathBuf], suffix: &str| {
+        let roles = carried_roles(settings.bsp.roles(), packages)?;
+        let settings = &Settings {
+            image: image.as_deref(),
+            roles: &roles,
+            ..*settings
+        };
+        build_steps(
+            settings,
+            assembling,
+            output,
+            |step| Ok(made_of(place_of(step)?, root.clone(), packages)),
+            |label, command| executed(&assembling.name, &format!("{label}{suffix}"), command),
+            describe,
+        )
+    };
+    let packages: Vec<PathBuf> = assembling
+        .takes
+        .iter()
+        .map(|name| package_directory(&target_dir, name))
+        .collect();
+    let built = assemble(&packages, "")?;
+    publish(
+        &repos,
+        assembler,
+        &built,
+        &tree_version,
+        (&source_list, &root),
+        (output, &root),
+        settings.hard_float,
+    )?;
+    let fetched = store::fetch(&record, &store, &target_dir.join("fetched"))?;
+    assemble(&fetched, " from the record")?;
+    same_binaries(
+        &package_directory(&target_dir, &assembling.name),
+        &target_dir,
+    )?;
+    eprintln!(
+        "alruna: {}: the same image from its record; the record is {}",
+        assembling.name,
+        record_path.display()
+    );
+    Ok(())
+}
+
+/// Run `command`, step `label` of `repo`, failing when it does.
+///
+/// # Errors
+///
+/// A command that cannot start or that fails.
+fn executed(repo: &str, label: &str, command: Command) -> Result<()> {
+    eprintln!("alruna: {repo}: {label}");
+    if !crate::execute(command)? {
+        bail!("`{repo}`: {label} failed");
+    }
+    Ok(())
+}
+
 /// The roles lists the builds of `repo` bind: for a repo that takes packages,
 /// those of the packages, under `target_dir`; for any other, the lists of the
 /// repos' copies that `settings` holds.
@@ -522,21 +609,22 @@ pub(crate) fn carried_roles(lists: &[String], carriers: &[PathBuf]) -> Result<Ve
         .collect()
 }
 
-/// Where the image list of `repo` is: in its own workspace in `directory`.
-/// Without one, a build of Kickstart in the repo fails.
+/// Where the image list of `repo` is: in its directory `directory` (its copy,
+/// or the tree). Without one, a build of Kickstart in the repo fails.
 ///
 /// # Errors
 ///
-/// A list the repo's copy does not have.
+/// A list the directory does not have.
 fn repo_image(repo: &Repo, directory: &Path) -> Result<Option<PathBuf>> {
     repo.image
         .as_ref()
         .map(|list| {
-            let path = directory.join(&repo.name).join(list);
+            let path = directory.join(list);
             if !path.is_file() {
                 bail!(
-                    "the image list {list} of `{}` is not in its copy",
-                    repo.name
+                    "the image list {list} of `{}` is not in {}",
+                    repo.name,
+                    directory.display()
                 );
             }
             Ok(path)
@@ -564,18 +652,161 @@ fn place(repos: &[Repo], index: usize, directory: &Path, checkouts: &[PathBuf]) 
 /// The cargo profile every build of a check is made with.
 const CARGO_PROFILE: &str = "release";
 
-/// The build of `step` into `target_dir`, for QEMU.
-fn step_build(settings: &Settings, step: &BuildStep, target_dir: &Path) -> Build {
+/// The rustflags a QEMU build adds before each step's own.
+const QEMU_CFGS: &str = "--cfg qemu";
+
+/// The build variants an image can be built for (`doc/split.md`, decisions 11
+/// to 13), in the order their cfgs are passed, as the Justfile's
+/// `_alruna-build` passes them.
+const VARIANTS: [&str; 3] = ["debug_kernel", "qemu", "test_image"];
+
+/// The configuration of an image for `boards` with `variants` (joined by
+/// commas) and `cargo_profile`: its name, `<boards>[-<variant>+…][-debug]` as
+/// the Justfile names it, and the cfgs of its variants.
+///
+/// # Errors
+///
+/// A variant that is not one of [`VARIANTS`].
+fn configuration(boards: &str, variants: &str, cargo_profile: &str) -> Result<(String, String)> {
+    let named: Vec<&str> = variants
+        .split(',')
+        .filter(|variant| !variant.is_empty())
+        .collect();
+    if let Some(unknown) = named.iter().find(|variant| !VARIANTS.contains(variant)) {
+        bail!(
+            "`{unknown}` is no build variant; the variants are {}",
+            VARIANTS.join(", ")
+        );
+    }
+    let mut name = boards.to_owned();
+    if !named.is_empty() {
+        name = format!("{name}-{}", named.join("+"));
+    }
+    if cargo_profile == "dev" {
+        name.push_str("-debug");
+    }
+    let cfgs: Vec<String> = VARIANTS
+        .iter()
+        .filter(|variant| named.contains(variant))
+        .map(|variant| format!("--cfg {variant}"))
+        .collect();
+    Ok((name, cfgs.join(" ")))
+}
+
+/// Where a run's builds go and how they are made.
+#[derive(Clone, Copy)]
+struct Output<'a> {
+    target_dir: &'a Path,
+    /// The rustflags every step gets before its own
+    cfgs: &'a str,
+    cargo_profile: &'a str,
+}
+
+impl<'a> Output<'a> {
+    /// The directory cargo puts the profile's binaries in: `debug` for `dev`.
+    fn profile_directory(&self) -> &'a str {
+        match self.cargo_profile {
+            "dev" => "debug",
+            other => other,
+        }
+    }
+}
+
+/// The build of `step` into `output`.
+fn step_build(settings: &Settings, step: &BuildStep, output: Output) -> Build {
     Build {
         boards: settings.boards.to_owned(),
         profile: step.profile.clone(),
-        target_dir: target_dir.to_path_buf(),
-        cargo_profile: CARGO_PROFILE.to_owned(),
+        target_dir: output.target_dir.to_path_buf(),
+        cargo_profile: output.cargo_profile.to_owned(),
         features: step.features.clone(),
-        rustflags: format!("--cfg qemu {}", step.rustflags).trim().to_owned(),
+        rustflags: format!("{} {}", output.cfgs, step.rustflags)
+            .trim()
+            .to_owned(),
         source: None,
         crates: step.packages.clone(),
     }
+}
+
+/// What a repo's builds were: each step with the place it built in, and their
+/// cargo commands [`described`], for the settings hash.
+type Built<'repo> = (Vec<(Place, &'repo BuildStep)>, Vec<String>);
+
+/// The builds of `repo` into `output`: each step built where `place_of` puts
+/// it, every cargo command handed to `execute` with its label and described by
+/// `describe`.
+///
+/// # Errors
+///
+/// A step without a place, settings that do not resolve, or `execute` failing.
+fn build_steps<'repo>(
+    settings: &Settings,
+    repo: &'repo Repo,
+    output: Output,
+    mut place_of: impl FnMut(&BuildStep) -> Result<Place>,
+    mut execute: impl FnMut(String, Command) -> Result<()>,
+    describe: impl Fn(&Command) -> String,
+) -> Result<Built<'repo>> {
+    let mut builds = Vec::new();
+    let mut commands = Vec::new();
+    for step in &repo.builds {
+        let place = place_of(step)?;
+        let build = step_build(settings, step, output);
+        for mut command in settings.cargo_builds(&build, &place)? {
+            // Kickstart's build bundles the binaries of the profile it is built with. An
+            // incremental build depends on the builds before it, so an image would not come out
+            // the same from its record.
+            command
+                .env("VESPER_IMAGE_PROFILE", output.profile_directory())
+                .env("CARGO_INCREMENTAL", "0");
+            commands.push(describe(&command));
+            execute(format!("build {}", step.profile), command)?;
+        }
+        builds.push((place, step));
+    }
+    Ok((builds, commands))
+}
+
+/// Publish the package of the repo at `index` under `output` from what it
+/// `built` there, after the version `tree` of every repo of its closure and of
+/// every source of `sources` it built in; its published files from `copy`.
+///
+/// # Errors
+///
+/// See [`built_binaries`], [`BuiltWith::of`] and [`publish_package`].
+fn publish(
+    repos: &[Repo],
+    index: usize,
+    (builds, commands): &Built,
+    tree: &Version,
+    sources: (&sources::Sources, &Path),
+    (output, copy): (Output, &Path),
+    hard_float: &HardFloat,
+) -> Result<()> {
+    let repo = &repos[index];
+    let binaries = built_binaries(builds)?;
+    let built_with = BuiltWith::of(repos, index, builds, commands, tree, sources)?;
+    publish_package(
+        repo,
+        &binaries,
+        &built_with,
+        output,
+        hard_float,
+        (copy, &package_directory(output.target_dir, &repo.name)),
+    )
+}
+
+/// The command that makes the file `path` with the tree's recipe `recipe`.
+fn generate(root: &Path, recipe: &str, path: &Path) -> Command {
+    let mut command = Command::new("just");
+    command
+        .arg("--justfile")
+        .arg(root.join("Justfile"))
+        .arg("--working-directory")
+        .arg(root)
+        .arg(recipe)
+        .arg(path);
+    command
 }
 
 /// That every binary the package at `package` lists is, byte for byte, the one
@@ -599,7 +830,7 @@ fn same_binaries(package: &Path, target_dir: &Path) -> Result<()> {
     }
     if !different.is_empty() {
         bail!(
-            "built from the lock's packages, these differ: {}",
+            "built from the record's packages, these differ: {}",
             different.join(", ")
         );
     }
@@ -764,13 +995,14 @@ fn toolchain_at(directory: &Path) -> Result<String> {
 
 /// The resolved settings of the cargo command `command`, for the settings hash:
 /// its program, arguments, directory and every variable it sets, sorted, with
-/// the check's directory `directory` and the tree `root` written as
-/// `<virtual>` and `<tree>`, so the hash does not depend on where they are.
-fn described(command: &Command, directory: &Path, root: &Path) -> String {
+/// each directory of `named` written as its name (the check's as `<virtual>`,
+/// the tree as `<tree>`), so the hash does not depend on where they are.
+fn described(command: &Command, named: &[(&Path, &str)]) -> String {
     let relative = |text: &std::ffi::OsStr| {
-        text.to_string_lossy()
-            .replace(&directory.display().to_string(), "<virtual>")
-            .replace(&root.display().to_string(), "<tree>")
+        named.iter().fold(
+            text.to_string_lossy().into_owned(),
+            |text, (directory, name)| text.replace(&directory.display().to_string(), name),
+        )
     };
     let mut variables: Vec<String> = command
         .get_envs()
@@ -803,7 +1035,7 @@ pub(crate) fn sha256(contents: &[u8]) -> String {
 }
 
 /// Publish `repo`'s package into `package`, made anew: its `binaries` from
-/// `target_dir`, where image-build looks for them (a `hard_float` binary under
+/// `output`, where image-build looks for them (a `hard_float` binary under
 /// [`FP_TRIPLE`]), and its `publish` files from its copy at `copy`; listed
 /// with their hashes in [`PACKAGE_LISTING`], after what it was `built_with`.
 ///
@@ -815,7 +1047,7 @@ fn publish_package(
     repo: &Repo,
     binaries: &[String],
     built_with: &BuiltWith,
-    target_dir: &Path,
+    output: Output,
     hard_float: &HardFloat,
     (copy, package): (&Path, &Path),
 ) -> Result<()> {
@@ -830,11 +1062,11 @@ fn publish_package(
         } else {
             TRIPLE
         };
-        let path = format!("{triple}/{CARGO_PROFILE}/{binary}");
+        let path = format!("{triple}/{}/{binary}", output.profile_directory());
         listing.nodes_mut().push(listed(
             "binary",
             &path,
-            &target_dir.join(&path),
+            &output.target_dir.join(&path),
             &package.join(&path),
         )?);
     }
@@ -1751,10 +1983,10 @@ fn flag(node: &KdlNode, key: &str, default: bool) -> Result<bool> {
 mod tests {
     use {
         super::{
-            BuiltWith, Generated, HardFloat, Package, Place, Repo, Version, arguments,
-            carried_roles, check_coverage, check_graph, closure, described, document, lock,
-            materialize, package_directory, parse_list, parse_packages, publish_package,
-            reachable_crates, read, root_manifest, sha256, take, used_checkouts,
+            BuiltWith, Generated, HardFloat, Output, Package, Place, Repo, Version, arguments,
+            carried_roles, check_coverage, check_graph, closure, configuration, described,
+            document, lock, materialize, package_directory, parse_list, parse_packages,
+            publish_package, reachable_crates, read, root_manifest, sha256, take, used_checkouts,
         },
         std::{fs, path::Path},
         toml_edit::DocumentMut,
@@ -1927,7 +2159,11 @@ mod tests {
                 repo,
                 binaries,
                 &built_with,
-                &target,
+                Output {
+                    target_dir: &target,
+                    cfgs: "",
+                    cargo_profile: "release",
+                },
                 &hard_float,
                 (&scratch.join("bsp"), &published),
             )
@@ -2057,7 +2293,13 @@ mod tests {
                 .args(["build", &format!("--target={root}/targets/x.json")])
                 .env("RUSTFLAGS", "-C cpu")
                 .env("CARGO_TARGET_DIR", format!("{directory}/target"));
-            described(&command, Path::new(directory), Path::new(root))
+            described(
+                &command,
+                &[
+                    (Path::new(directory), "<virtual>"),
+                    (Path::new(root), "<tree>"),
+                ],
+            )
         };
         assert_eq!(
             describe("/tmp/v", "/home/a/tree"),
@@ -2068,6 +2310,35 @@ mod tests {
             describe("/tmp/v", "/home/a/tree"),
             describe("/w", "/src/tree")
         );
+    }
+
+    /// An image's configuration is named as the Justfile names it, its cfgs
+    /// come in one order whatever order the variants are named in, and an
+    /// unknown variant is refused.
+    #[test]
+    fn a_configuration_is_named_by_its_variants_and_profile() {
+        let configured = |variants: &str, cargo_profile: &str| {
+            configuration("rpi3+rpi4", variants, cargo_profile).unwrap()
+        };
+        assert_eq!(
+            configured("", "release"),
+            ("rpi3+rpi4".into(), String::new())
+        );
+        assert_eq!(
+            configured("qemu,test_image", "release"),
+            (
+                "rpi3+rpi4-qemu+test_image".into(),
+                "--cfg qemu --cfg test_image".into()
+            )
+        );
+        assert_eq!(
+            configured("qemu,debug_kernel", "dev"),
+            (
+                "rpi3+rpi4-qemu+debug_kernel-debug".into(),
+                "--cfg debug_kernel --cfg qemu".into()
+            )
+        );
+        configuration("rpi3", "noserial", "release").unwrap_err();
     }
 
     /// A repo takes only the packages of repos listed before it.

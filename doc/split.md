@@ -39,9 +39,10 @@ Each open item has a label (`2a`, `6a`, ...); work and prompts refer to it by th
 
 - **5** Teach `alruna` to fetch sources, write the lock file, check images and pack them ([Assembly](#assembly)). Each component builds with the `interfaces/` of its own source and of the sources it depends on, from the fetched checkouts ([virtual-manifests.md](virtual-manifests.md#decisions)). What works:
   - Fetching, for one source, Wood (decision 14). The other sources are directories of this repo until they become repos (step 8).
-  - In the virtual check, each repo publishes a package and `vesper` assembles from packages (decision 16). It refuses packages built with another toolchain or against another version of a repo, and writes `vesper-output.lock`, the record of what was built (decision 17).
+  - Each repo publishes a package and `vesper` assembles from packages (decision 16). It refuses packages built with another toolchain or against another version of a repo (decision 17).
+  - `alruna build-image --boards <boards> [--variants <variants>]` (decisions 20 and 22), which `just build` runs, builds the image from the tree's directories into `target/<config>`, such as `target/<boards>` or `target/<boards>-qemu`: each repo the image is made of in the tree's workspace, cut into its package and put into the store, then the image from those packages, the record of what was built (`vesper-output.lock`), and the image again from that record. The virtual check only builds, lints and tests each repo's workspace; `vesper`'s image there is still built only from the packages it takes.
   - Checking the image: image-build's import and target checks run on the packages' ELFs when `vesper`'s kickstart build bundles them.
-  - **5a** An image is built from a lock (decision 18): `alruna assemble --lock vesper-output.lock --image images/vesper.compdl` fetches the lock's packages from the store, checks them and builds the kickstart binary from them. In the virtual check, the packages an image is made of go into the store, and `vesper`'s image is built a second time from its lock, byte for byte the same.
+  - **5a** An image is built from a lock (decision 18): `alruna assemble --lock vesper-output.lock --image images/vesper.compdl` fetches the record's packages from the store, checks them and builds the kickstart binary from them. `build-image` builds its image a second time from its record, byte for byte the same.
   - **5c** The BSP's roles lists reach `vesper` from the BSP's package, which publishes them.
   - **5d** A package's settings hash does not depend on where the check or the tree is: every path in the cargo commands it hashes is under one of the two, written as `<virtual>` or `<tree>`. The BSP's package hashes the same in three check directories.
 
@@ -53,7 +54,7 @@ Each open item has a label (`2a`, `6a`, ...); work and prompts refer to it by th
 
 This step lets an image load components from the card. It needs:
 
-- **6a** a read-only filesystem server;
+- **6a** a read-only filesystem server, FAT32 first (decision 21);
 - **6b** Kickstart's wiring code as a library that also runs in userspace;
 - **6c** a component loader;
 - **6d** a way to find components that were loaded after boot;
@@ -139,14 +140,14 @@ Code and other documents cite these decisions by number.
 16. **Packages are the first piece of step 5 after fetching Wood.** After its builds, each repo publishes a package, and `vesper` assembles its image from packages, not from the other repos' sources.
     - A package holds the binaries the repo's builds make and the files its manifest publishes (the BSP's `kernel/kickstart/platform.compdl`). The rest of the repo stays private.
     - Until the split, a package is a directory under the build's target directory, `target/packages/<repo>/`, with a listing of its files and their hashes. Where packages are stored after the split is still open ([Open decisions](#open-decisions)).
-17. **The lock file comes next, written by every virtual check.**
+17. **The lock file comes next, written by every build.**
     - A package records what it was built with: the version of every repo of its closure (its own and every repo it depends on, directly or not), the toolchain, and a hash of its resolved build settings. Assembly refuses packages that disagree on a repo's version or on the toolchain. The SDK and interfaces commits of [Lockstep with prebuilt ELFs](#lockstep-with-prebuilt-elfs) are two of those versions.
     - Until the split, the tree's commit stands for every repo's. Wood is a checkout of its own, so its commit is its own.
-    - The virtual check writes `vesper-output.lock` into `vesper`'s copy on every run: a record of what was built, not an expectation.
+    - Every image build writes `vesper-output.lock` beside its packages, `target/<config>/vesper-output.lock`: a record of what was built, not an expectation.
     - Hashes are SHA-256, in the package listings too.
 18. **An image is built from a lock.**
     - Until there is a remote store, packages are kept in a local store, keyed by the hash of their listing (`<store>/<repo>/<listing hash>/`). By default it is `target/package-store` in the tree, and it can be named.
-    - `alruna assemble --lock <file>` fetches the packages a lock names from the store and builds the image from them. The virtual check also runs it on the lock it has just written, and the image must be the same, byte for byte.
+    - `alruna assemble --lock <file>` fetches the packages a lock names from the store and builds the image from them. Every image build also builds its image again from the record it has just written, and the image must be the same, byte for byte.
     - A fetched package is checked twice: its listing must have the lock's hash, and every file must have its listing's hash. Any mismatch or missing file fails.
 19. **Packing waits for the boot set archive and the system volume.**
     - Packing (5b) starts with **2a** and step 6. Until then every component is inside the kickstart binary, and nothing on a card loads anything else.
@@ -154,8 +155,14 @@ Code and other documents cite these decisions by number.
 20. **The virtual check only validates boundaries; a build command makes the images.**
     - Images are built from this tree's directories for a while; not everything moves out yet.
     - The virtual check builds, lints and tests each repo's workspace. Of the packages, it keeps only what is a boundary: `vesper`'s image is built only from what the repos it takes publish. The store, the lock and the rebuild from the lock leave it.
-    - A separate alruna command builds for a hardware or a QEMU config. It builds in the tree's own workspace, as `just build` does, and cuts each repo's package out of the outputs, using the binaries and files its manifest lists. The hardware config does everything the QEMU one does except the tests.
-    - The lock alruna writes records what was built, so it is `vesper-output.lock`. Open: whether `vesper.lock` becomes a committed expectation in `vesper` that every build is checked against, what it holds and for which configs.
+    - A separate alruna command builds for a hardware or a QEMU config. It builds in the tree's own workspace, as `just build` does, and cuts each repo's package out of the outputs, using the binaries and files its manifest lists. Both configs do the same steps; the tests are not part of it.
+    - The lock alruna writes records what was built, so it is `vesper-output.lock`. The hardware and the QEMU builds are two different builds, so each config writes its own.
+    - A committed `vesper.lock` that every build is checked against waits until there is a use for it. So does making the binaries independent of where they are built (`--remap-path-prefix`).
+
+2026-12-24:
+
+21. **The filesystem server reads FAT32 first** (**6a**): the boot partition makesd already writes, with long file names. The firmware needs that partition anyway, so makesd needs no change. exFAT and ext4 wait.
+22. **`just build` is `alruna build-image`**, then the raw binary. The command builds every variant `just build` built: none (hardware), `qemu`, `debug_kernel` and `test_image`, at either cargo profile, with the extra rustflags. Every build stores its packages and builds its image a second time from its record.
 
 ## Three layers of a running system
 
@@ -296,7 +303,6 @@ Suggested order:
 
 Platform images:
 
-- **Which filesystem for the boot volume?** The boot partition's (ex)FAT should serve first.
 - **Who decides what loads?** A list on the volume, device tree matching as today, or a device manager that asks drivers (N-COMPONENTS-1).
 - **What authority does a loaded component get?** Where are the grants kept that the image list makes today, and what may a package ask for?
 - **How far are packages trusted?** Not at all, by hashes kept in the boot set, or by signatures. The answer also decides who may update the kernel image on the card.

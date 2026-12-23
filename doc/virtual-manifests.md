@@ -83,8 +83,8 @@ Maintainer decisions, 2026-12-23:
   copy and the tree's recipe that makes it (`_wood-soundfont`, given the file's path), run before
   the builds.
 - Each repo publishes a package after its builds, and `vesper` assembles from packages
-  ([split.md](split.md#decisions), decision 16), writes `vesper-output.lock` (decision 17), and builds its
-  image again from that lock (decision 18).
+  ([split.md](split.md#decisions), decision 16). The record of what was built, the package store and
+  the rebuild from the record belong to `alruna build-image`, not to the check (decision 20).
 
 ## The idea
 
@@ -148,15 +148,9 @@ repo "vesper-rig" {
    the version of every repo of its closure (the tree's `HEAD`, and `dirty` when the tree has
    uncommitted changes) and of every source its builds built in (the checkout's). A repo that `takes` packages
    (`vesper`) first checks that each is published, that they agree on the toolchain and on each
-   version, and that no path is in two of them, and writes the record of what was built (`vesper-output.lock`, in its copy):
-   its own version, those versions, the toolchain, and each package's listing and settings hashes
-   ([split.md](split.md#decisions), decision 17). It binds the BSP's roles lists from the one
-   package that publishes each, not from the BSP's copy. A package some repo takes goes into the
-   package store, under the hash of its listing (`--store`, by default the tree's
-   `target/package-store`). After the assembling repo's own package, its image is built again from
-   its lock: the lock's packages are fetched from the store into `<target-dir>/fetched/`, each
-   checked against the lock and its listing, and the rebuilt binaries must be byte for byte those
-   of the first build (decision 18). Its builds then find
+   version, and that no path is in two of them ([split.md](split.md#decisions), decision 17). It
+   binds the BSP's roles lists from the one package that publishes each, not from the BSP's copy.
+   Its builds then find
    their image lists' paths only in its own copy and those packages, and their binaries only in the
    packages (`VESPER_ARTIFACT_DIR`, a path list).
    A build step with `source=` builds in the checkout of a source of `sources.compdl` (Wood, for

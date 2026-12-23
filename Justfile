@@ -198,17 +198,20 @@ _build-cpu-start board=boards image_features='': (_alruna-build cpu_start_compon
 _build-drivers board=boards features='' image_features=features:
     "{{ just_executable() }}" _alruna-build '{{ driver_components }}' '{{ board }}' user '{{ if features =~ "qemu" { "qemu" } else { "" } }}' '{{ image_features }}'
 
-# Build kernel for a board set (features: '' for hw, 'qemu' for emulation) into target/images/kernel-<config>.bin
+# Build Vesper's image for a board set into target/images/kernel-<config>.bin (features: the
+# build variants, '' for hw, 'qemu' for emulation, also 'debug_kernel' and 'test_image').
+# `alruna build-image` builds every repo the image is made of, cuts each into its package and
+# builds the image from the packages, then again from its record, vesper-output.lock
+# (doc/split.md, decisions 20 and 22)
 [group("build")]
-build board=boards features='': (_build-kernel board features)
-
-alias b := build
-
-_build-kernel board features config=(board + (if features == '' { '' } else { '-' + replace(features, ',', '+') }) + profile_suffix): (_alruna-build 'nucleus' board 'nucleus' features) (_build-privileged board features) (_build-drivers board features) (_alruna-build 'kickstart' board 'kickstart' (if features == '' { 'image' } else { features + ',image' }) features)
+build board=boards features='' config=(board + (if features == '' { '' } else { '-' + replace(features, ',', '+') }) + profile_suffix): _alruna
+    {{ alruna }} build-image --boards '{{ board }}' --variants '{{ features }}' --cargo-profile {{ cargo_profile }} --rustflags '{{ extra_rustflags }}{{ stacktrace_rustflags }}'
     @mkdir -p "{{ images_dir }}"
     {{ objcopy }} --strip-all -O binary "{{ target_root / config / target / image_profile / 'kickstart' }}" "{{ images_dir / 'kernel-' + config + '.bin' }}"
     @# TODO: print final binary size!
     @echo "{{ok_label}} kernel built for {{ board }}{{ if features != '' { ' [' + features + ']' } else { '' } }}: {{ images_dir / 'kernel-' + config + '.bin' }}"
+
+alias b := build
 
 # Build the EL0 userspace components (linked with the userspace runtime's user.ld) for the
 # image configuration `board` + `image_features`

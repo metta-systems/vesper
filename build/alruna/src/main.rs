@@ -65,6 +65,7 @@ struct Arguments {
 enum Action {
     Assemble(Assemble),
     Build(Build),
+    BuildImage(BuildImage),
     Run(Run),
     HardFloat(HardFloatList),
     Virtual(Virtual),
@@ -95,10 +96,6 @@ struct Virtual {
     /// the list of sources (default: virtual/split.compdl)
     #[argh(option, default = "PathBuf::from(\"virtual/split.compdl\")")]
     list: PathBuf,
-    /// the package store the packages images are made of go to, and a lock's
-    /// packages are fetched from (default: target/package-store)
-    #[argh(option, default = "PathBuf::from(store::DEFAULT)")]
-    store: PathBuf,
     /// the repos to build and test (default: all)
     #[argh(positional, greedy)]
     repos: Vec<String>,
@@ -221,6 +218,39 @@ struct Assemble {
     /// more rustflags, after the resolved ones (`--cfg qemu` for a QEMU image)
     #[argh(option, default = "String::new()")]
     rustflags: String,
+}
+
+/// Build an image from this tree's directories, for hardware or with build
+/// variants: every repo it is made of in the tree's workspace, each cut into
+/// its package; then the image from those packages, the record of what was
+/// built (`target/<config>/vesper-output.lock`), and the image again from that
+/// record, which must be the same.
+#[derive(argh::FromArgs)]
+#[argh(subcommand, name = "build-image")]
+struct BuildImage {
+    /// the boards, joined by +
+    #[argh(option)]
+    boards: String,
+    /// the build variants, joined by commas: `qemu`, `debug_kernel`, `test_image`,
+    /// each `--cfg <variant>` for every crate; none builds for hardware. The
+    /// image builds into target/<boards>[-<variant>+…][-debug]
+    #[argh(option, default = "String::new()")]
+    variants: String,
+    /// the cargo profile (default: release)
+    #[argh(option, default = "String::from(\"release\")")]
+    cargo_profile: String,
+    /// more rustflags for every crate, after the variants' cfgs
+    #[argh(option, default = "String::new()")]
+    rustflags: String,
+    /// the repo whose image it is (default: vesper)
+    #[argh(option, default = "String::from(\"vesper\")")]
+    repo: String,
+    /// the list of repos (default: virtual/split.compdl)
+    #[argh(option, default = "PathBuf::from(\"virtual/split.compdl\")")]
+    list: PathBuf,
+    /// the package store the packages go to (default: target/package-store)
+    #[argh(option, default = "PathBuf::from(store::DEFAULT)")]
+    store: PathBuf,
 }
 
 /// Build crates with a profile for a board set.
@@ -740,6 +770,14 @@ fn main() -> Result<ExitCode> {
                 None => settings.shape(command, &place)?,
             };
             execute(command)?
+        }
+        Action::BuildImage(request) => {
+            repos::build_image(
+                &settings(&request.boards, false),
+                &request,
+                &arguments.sources,
+            )?;
+            true
         }
         Action::Virtual(request) => repos::check(
             &settings(&request.boards, false),
