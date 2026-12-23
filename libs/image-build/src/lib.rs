@@ -378,15 +378,16 @@ fn parse_exports(content: &[u8], path: &Path) -> Vec<(String, u64)> {
         .collect()
 }
 
-/// The `<target-dir>/<triple>` directory under which the embedded images
-/// (nucleus, userspace components) are found by [`find_artifact`]:
-/// `VESPER_ARTIFACT_DIR` when set (lints, docs and device tests build the
-/// bundling crate outside the configuration whose images it embeds), else the
+/// The `<target-dir>/<triple>` directories under which the embedded images
+/// (nucleus, userspace components) are found by [`find_artifact`], in order:
+/// the path list `VESPER_ARTIFACT_DIR` when set (lints, docs and device tests
+/// build the bundling crate outside the configuration whose images it embeds;
+/// an image made of packages finds each binary in its package), else the
 /// build's own target directory.
-pub fn artifact_dir() -> PathBuf {
+pub fn artifact_dirs() -> Vec<PathBuf> {
     println!("cargo::rerun-if-env-changed={ARTIFACT_DIR_VARIABLE}");
-    if let Some(directory) = env::var_os(ARTIFACT_DIR_VARIABLE) {
-        return PathBuf::from(directory);
+    if let Some(directories) = env::var_os(ARTIFACT_DIR_VARIABLE) {
+        return env::split_paths(&directories).collect();
     }
     let target_dir = env::var_os("CARGO_TARGET_DIR").map_or_else(
         || {
@@ -401,7 +402,7 @@ pub fn artifact_dir() -> PathBuf {
     );
     let triple = env::var("TARGET").unwrap_or_default();
 
-    target_dir.join(triple)
+    vec![target_dir.join(triple)]
 }
 
 /// The profile whose images are embedded, named by its output directory
@@ -417,25 +418,32 @@ const IMAGE_PROFILE_VARIABLE: &str = "VESPER_IMAGE_PROFILE";
 const ARTIFACT_DIR_VARIABLE: &str = "VESPER_ARTIFACT_DIR";
 
 /// Locate the built binary `binary` in the [`image_profile`] directory under
-/// [`artifact_dir`] and register it for rebuilds.
+/// the first of the [`artifact_dirs`] that has it and register it for
+/// rebuilds.
 ///
 /// # Panics
 ///
 /// If the binary has not been built with that profile.
 pub fn find_artifact(binary: &str) -> PathBuf {
-    find_artifact_in(&artifact_dir(), binary)
+    find_artifact_in(&artifact_dirs(), binary)
 }
 
-fn find_artifact_in(directory: &Path, binary: &str) -> PathBuf {
+fn find_artifact_in(directories: &[PathBuf], binary: &str) -> PathBuf {
     let profile = image_profile();
-    let path = directory.join(&profile).join(binary);
-    assert!(
-        path.is_file(),
-        "cannot find binary `{binary}` at {}; build it with the `{profile}` profile first",
-        path.display()
-    );
-    rerun_if_changed(&path);
-    path
+    let candidates: Vec<PathBuf> = directories
+        .iter()
+        .map(|directory| directory.join(&profile).join(binary))
+        .collect();
+    let path = candidates
+        .iter()
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| {
+            panic!(
+                "cannot find binary `{binary}` at any of {candidates:?}; build it with the `{profile}` profile first"
+            )
+        });
+    rerun_if_changed(path);
+    path.clone()
 }
 
 const FP_COMPONENTS_VARIABLE: &str = "VESPER_FP_COMPONENTS";
@@ -455,13 +463,19 @@ fn fp_components() -> Vec<String> {
 }
 
 /// Locate a component's binary: an [FP component](fp_components) in the
-/// hard-float target's directory beside [`artifact_dir`], any other there.
+/// hard-float target's directories beside the [`artifact_dirs`], any other
+/// there.
 fn find_component_artifact(binary: &str, fp_components: &[String]) -> PathBuf {
     if fp_components.iter().any(|listed| listed == binary) {
-        let directory = artifact_dir()
-            .parent()
-            .map_or_else(|| PathBuf::from(FP_TARGET), |parent| parent.join(FP_TARGET));
-        find_artifact_in(&directory, binary)
+        let directories: Vec<PathBuf> = artifact_dirs()
+            .iter()
+            .map(|directory| {
+                directory
+                    .parent()
+                    .map_or_else(|| PathBuf::from(FP_TARGET), |parent| parent.join(FP_TARGET))
+            })
+            .collect();
+        find_artifact_in(&directories, binary)
     } else {
         find_artifact(binary)
     }

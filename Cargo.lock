@@ -34,6 +34,7 @@ dependencies = [
  "anyhow",
  "argh",
  "kdl",
+ "seahash",
  "serde_json",
  "toml_edit",
 ]

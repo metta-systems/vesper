@@ -26,17 +26,7 @@ impl HardFloat {
     ///
     /// When cargo fails or a `hard-float` setting is malformed.
     pub fn read() -> Result<Self> {
-        let output = Command::new("cargo")
-            .args(["metadata", "--format-version", "1", "--no-deps"])
-            .output()
-            .context("running cargo metadata")?;
-        if !output.status.success() {
-            bail!(
-                "cargo metadata failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
-        Self::parse(&String::from_utf8(output.stdout)?)
+        Self::parse(&metadata(Command::new("cargo"))?)
     }
 
     /// The hard-float components of `json`, the output of `cargo metadata
@@ -51,17 +41,7 @@ impl HardFloat {
         let mut hard_float = Self::default();
         for package in metadata["packages"].as_array().into_iter().flatten() {
             let name = package["name"].as_str().unwrap_or_default();
-            let binaries: Vec<&str> = package["targets"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|target| {
-                    target["kind"]
-                        .as_array()
-                        .is_some_and(|kinds| kinds.iter().any(|kind| kind == "bin"))
-                })
-                .filter_map(|target| target["name"].as_str())
-                .collect();
+            let binaries = binaries_of(package);
             match &package["metadata"]["vesper"]["hard-float"] {
                 Value::Null | Value::Bool(false) => {}
                 Value::Bool(true) => {
@@ -89,9 +69,98 @@ impl HardFloat {
     }
 }
 
+/// The output of `cargo metadata --format-version 1 --no-deps`, run as
+/// `cargo` (its directory and `--config` settings).
+///
+/// # Errors
+///
+/// When cargo fails.
+fn metadata(mut cargo: Command) -> Result<String> {
+    let output = cargo
+        .args(["metadata", "--format-version", "1", "--no-deps"])
+        .output()
+        .context("running cargo metadata")?;
+    if !output.status.success() {
+        bail!(
+            "cargo metadata failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    Ok(String::from_utf8(output.stdout)?)
+}
+
+/// The names of the binaries of `package`, an entry of `cargo metadata`.
+fn binaries_of(package: &Value) -> Vec<&str> {
+    package["targets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|target| {
+            target["kind"]
+                .as_array()
+                .is_some_and(|kinds| kinds.iter().any(|kind| kind == "bin"))
+        })
+        .filter_map(|target| target["name"].as_str())
+        .collect()
+}
+
+/// The binaries of `packages` in the workspace `cargo` runs in.
+///
+/// # Errors
+///
+/// When cargo fails, or a package is not in the workspace.
+pub fn binaries(cargo: Command, packages: &[String]) -> Result<Vec<String>> {
+    parse_binaries(&metadata(cargo)?, packages)
+}
+
+/// The binaries of `packages`, from `json`, the output of `cargo metadata
+/// --format-version 1`.
+///
+/// # Errors
+///
+/// Malformed JSON, or a package `json` does not have.
+pub fn parse_binaries(json: &str, packages: &[String]) -> Result<Vec<String>> {
+    let metadata: Value = serde_json::from_str(json).context("reading cargo metadata")?;
+    let mut binaries = Vec::new();
+    for name in packages {
+        let Some(package) = metadata["packages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|package| package["name"] == name.as_str())
+        else {
+            bail!("the workspace has no package `{name}`");
+        };
+        binaries.extend(binaries_of(package).into_iter().map(str::to_owned));
+    }
+    Ok(binaries)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::HardFloat;
+    use super::{HardFloat, parse_binaries};
+
+    /// A package's binaries are its bin targets, whatever their names; a
+    /// package the workspace lacks is refused.
+    #[test]
+    fn the_binaries_of_named_packages_are_found() {
+        let json = format!(
+            r#"{{"packages":[{},{}]}}"#,
+            package("mailbox-impl", &["mailbox"], "null"),
+            package("libgraphics", &[], "null"),
+        );
+        let named = |names: &[&str]| {
+            names
+                .iter()
+                .map(|&name| name.to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            parse_binaries(&json, &named(&["mailbox-impl", "libgraphics"])).unwrap(),
+            ["mailbox"]
+        );
+        parse_binaries(&json, &named(&["shell"])).unwrap_err();
+    }
 
     fn package(name: &str, binaries: &[&str], vesper: &str) -> String {
         let targets: Vec<String> = binaries

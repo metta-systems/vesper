@@ -8,4 +8,8 @@ repo "vesper" {
     file "images"
     image "images/vesper.compdl"
     build "kickstart" "kickstart" features="image" in="vesper-nucleus"
+
+    // The packages the image is made of: its lists find their files only here and in these, and
+    // their binaries only in these
+    takes "vesper-nucleus" "vesper-drivers" "vesper-bsp-bcm" "metta-system" "metta-gui"
 }

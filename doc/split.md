@@ -20,7 +20,7 @@ Each open item has a label (`2a`, `6a`, ...); work and prompts refer to it by th
 | Order | Item | State |
 |---|---|---|
 | 1 | **4** Prove the boundaries | next |
-| 2 | **5** Assembly in `alruna` | after 4; fetching Wood is done (decision 14) |
+| 2 | **5** Assembly in `alruna` | after 4; fetching Wood (decision 14) and packages in the virtual check (decision 16) are done |
 | 3 | **6a–6e** Boot set and system volume | can start any time, beside 4 and 5 |
 | 4 | **2a** The archive as a separate boot file | with 6 |
 | 5 | **7a, 7b**, then **8** The split | after 5 and 6 |
@@ -37,7 +37,7 @@ Each open item has a label (`2a`, `6a`, ...); work and prompts refer to it by th
 
 ### Step 5: assembly in `alruna`
 
-- **5** Teach `alruna` to fetch sources, write the lock file, check images and pack them ([Assembly](#assembly)). Fetching works for one source, Wood (decision 14); the other sources are still directories of this repo. Each component builds with the `interfaces/` of its own source and of the sources it depends on, from the fetched checkouts ([virtual-manifests.md](virtual-manifests.md#decisions)).
+- **5** Teach `alruna` to fetch sources, write the lock file, check images and pack them ([Assembly](#assembly)). Fetching works for one source, Wood (decision 14); the other sources are still directories of this repo. In the virtual check each repo publishes a package and `vesper` assembles from packages (decision 16); the lock file, the check of a package against what it was built with, and the packing are not done. Each component builds with the `interfaces/` of its own source and of the sources it depends on, from the fetched checkouts ([virtual-manifests.md](virtual-manifests.md#decisions)).
 
 ### Step 6: boot set and system volume
 
@@ -123,6 +123,12 @@ Code and other documents cite these decisions by number.
     - Only the binary bundles: the bundling is behind Kickstart's `image` feature, which the binary requires. The test kernels link Kickstart's library without it and bundle their own lists.
     - Vesper's image list, `images/vesper.compdl`, is `vesper`'s: the platform's drivers, the compositor, the shell and the root dispatcher. `kernel/kickstart/platform.compdl` is the BSP's.
     - Not done yet: Kickstart starts one init process, which comes from the image list and decides what else to load. It reaches Kickstart as an ELF, built into Kickstart or read from an initrd on the card. Until then Kickstart starts every driver and program the list names.
+
+2026-12-23:
+
+16. **Packages are the first piece of step 5 after fetching Wood.** After its builds, each repo publishes a package, and `vesper` assembles its image from packages, not from the other repos' sources.
+    - A package holds the binaries the repo's builds make and the files its manifest publishes (the BSP's `kernel/kickstart/platform.compdl`). The rest of the repo stays private.
+    - Until the split, a package is a directory under the build's target directory, `target/packages/<repo>/`, with a listing of its files and their hashes. Where packages are stored after the split is still open ([Open decisions](#open-decisions)).
 
 ## Three layers of a running system
 

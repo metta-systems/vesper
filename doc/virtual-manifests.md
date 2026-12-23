@@ -82,6 +82,8 @@ Maintainer decisions, 2026-12-23:
 - The virtual check trims Wood's SoundFont itself: a repo's `generated` node names a file of its
   copy and the tree's recipe that makes it (`_wood-soundfont`, given the file's path), run before
   the builds.
+- Each repo publishes a package after its builds, and `vesper` assembles from packages
+  ([split.md](split.md#decisions), decision 16).
 
 ## The idea
 
@@ -136,6 +138,13 @@ repo "vesper-rig" {
    that all repos share (so `-Zbuild-std` builds `core` once, and an image finds the binaries of the
    repos it bundles); then per repo the target clippy, the device tests and the host tests. Every
    step's output goes to a log; the run continues past failures and ends with a list of them.
+   Right after its builds, each repo publishes its package into `<target-dir>/packages/<repo>/`:
+   every binary of the packages its builds name, at `<triple>/release/<binary>` (a hard-float
+   binary under the hard-float target), and the files its `publish` nodes name, at their paths;
+   `package.kdl` lists each with the hash of its contents. A repo that `takes` packages (`vesper`)
+   first checks that each is published and that no path is in two of them; its builds then find
+   their image lists' paths only in its own copy and those packages, and their binaries only in the
+   packages (`VESPER_ARTIFACT_DIR`, a path list).
    A build step with `source=` builds in the checkout of a source of `sources.compdl` (Wood, for
    `metta-doom-tests`), brought to its ref and patched onto the copies of the crates of the repo's
    closure alone, so the source's dependency on any other crate fails its build. That closure is the
@@ -179,13 +188,11 @@ boot files).
 ### Files reached outside a crate (only a copy catches these)
 
 An image list's `include` and `resource` paths are looked up in its own directory, then in the
-building repo's copy and those of the repos it depends on (`VESPER_LIST_DIRECTORIES`). A list that
-names a file of a repo outside them fails in a copy; for `vesper`, which takes built packages,
-finding those files is step 5's fetch.
+building repo's copy and those of the repos it depends on (`VESPER_LIST_DIRECTORIES`), or for
+`vesper` in its copy and the packages it takes. A list that names a file of a repo outside them
+fails in a copy.
 
-`just virtual-check` still fails on one step: `vesper`'s build of the kickstart binary (in
-`vesper-nucleus`'s workspace). `images/vesper.compdl` includes `kernel/kickstart/platform.compdl`,
-which is the BSP's, and `vesper` does not depend on the BSP.
+`just virtual-check` passes every step.
 
 ## Open questions
 

@@ -187,10 +187,12 @@ pub fn patched_place(root: &Path, list: &Path, name: &str, onto: Onto<'_>) -> Re
         &state.join("Cargo.lock.source"),
     )?;
 
+    let search: Vec<PathBuf> = [checkout.clone()].into_iter().chain(onto.search).collect();
     Ok(Place {
-        search: [checkout.clone()].into_iter().chain(onto.search).collect(),
+        lists: search.clone(),
+        search,
         root: checkout,
-        checkouts: Vec::new(),
+        artifacts: Vec::new(),
         // shortcut: -Zbuild-std resolves the standard library with these
         // patches too and warns that each went unused there; harmless noise
         // until build-std stops taking config patches.

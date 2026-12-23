@@ -27,16 +27,30 @@
 //!     cargo-test "makesd"                       // `cargo test -p` on the host; features=
 //!     image "images/vesper.compdl"              // the image list its Kickstart builds bundle
 //!     clippy-features "kickstart/image"         // features the target clippy turns on
+//!     publish "kernel/kickstart/platform.compdl" // files of its package, beside its binaries
+//!     takes "vesper-nucleus" "vesper-bsp-bcm"    // the packages its image lists are made of
 //! }
 //! ```
 //!
 //! A repo may use the crates of the repos it `depends` on, and theirs in turn;
-//! a repo depends only on repos listed before it.
+//! a repo depends only on repos listed before it, and takes only their
+//! packages.
+//!
+//! After its builds, each repo publishes its package into
+//! `<target-dir>/packages/<repo>/`: every binary its builds make, at
+//! `<triple>/release/<binary>`, and its `publish` files at their paths, listed
+//! with their hashes in `package.kdl`. A repo that `takes` packages finds its
+//! image lists' paths only in its own copy and those packages, and their
+//! binaries only in the packages.
 
 use {
-    crate::{Build, Place, Settings, Virtual, sources},
+    crate::{
+        Build, Place, Settings, Virtual,
+        components::{self, HardFloat},
+        sources,
+    },
     anyhow::{Context, Result, anyhow, bail},
-    kdl::{KdlDocument, KdlNode},
+    kdl::{KdlDocument, KdlEntry, KdlNode},
     serde_json::Value,
     std::{
         collections::BTreeMap,
@@ -153,7 +167,8 @@ pub fn check(settings: &Settings, request: &Virtual, sources: &Path) -> Result<b
         }
     }
 
-    // Every build first: an image bundles what repos listed before and after it build.
+    // Every build first, each repo's followed by its package: an image bundles what repos listed
+    // before and after it build, or the packages it takes.
     let tree: DocumentMut = read_text(&root.join("Cargo.toml"))?.parse()?;
     for (&index, checkouts) in selected.iter().zip(&checkouts) {
         let repo = &repos[index];
@@ -163,26 +178,33 @@ pub fn check(settings: &Settings, request: &Virtual, sources: &Path) -> Result<b
             image: image.as_deref(),
             ..*settings
         };
+        if !repo.takes.is_empty() {
+            let checked = check_taken(repo, &target_dir);
+            outcomes.push(record(
+                &logs,
+                &repo.name,
+                "take packages",
+                outcomes.len(),
+                checked,
+            )?);
+        }
+        let mut builds = Vec::new();
         for step in &repo.builds {
-            // A binary of a repo this one depends on, with this repo's image list.
-            let within_place;
             let step_place = match (&step.within, &step.source) {
                 // A binary of a repo built outside this tree, patched onto the copies of the
                 // crates this repo may use.
-                (None, Some(name)) => {
-                    within_place = sources::patched_place(
-                        &root,
-                        sources,
-                        name,
-                        sources::Onto {
-                            manifest: &reachable_crates(&tree, &repos, index)?,
-                            root: &directory,
-                            state: &directory.join("target/sources"),
-                            search: place.search.clone(),
-                        },
-                    )?;
-                    &within_place
-                }
+                (None, Some(name)) => sources::patched_place(
+                    &root,
+                    sources,
+                    name,
+                    sources::Onto {
+                        manifest: &reachable_crates(&tree, &repos, index)?,
+                        root: &directory,
+                        state: &directory.join("target/sources"),
+                        search: place.search.clone(),
+                    },
+                )?,
+                // A binary of a repo this one depends on, with this repo's image list.
                 (Some(name), _) => {
                     let Some(within) = closure(&repos, index)
                         .into_iter()
@@ -193,31 +215,54 @@ pub fn check(settings: &Settings, request: &Virtual, sources: &Path) -> Result<b
                             repo.name
                         );
                     };
-                    within_place = self::place(&repos, within, &directory, checkouts);
-                    &within_place
+                    self::place(&repos, within, &directory, checkouts)
                 }
-                (None, None) => &place,
+                (None, None) => place.clone(),
             };
+            let step_place = take(step_place, repo, &directory, &target_dir);
             let build = Build {
                 boards: settings.boards.to_owned(),
                 profile: step.profile.clone(),
                 target_dir: target_dir.clone(),
-                cargo_profile: "release".to_owned(),
+                cargo_profile: CARGO_PROFILE.to_owned(),
                 features: step.features.clone(),
                 rustflags: format!("--cfg qemu {}", step.rustflags).trim().to_owned(),
                 source: None,
                 crates: step.packages.clone(),
             };
-            for command in settings.cargo_builds(&build, step_place)? {
+            for command in settings.cargo_builds(&build, &step_place)? {
                 let label = format!("build {}", step.profile);
                 outcomes.push(run(&logs, &repo.name, &label, outcomes.len(), command)?);
             }
+            builds.push((step_place, step));
         }
+        let published = built_binaries(&builds).and_then(|binaries| {
+            publish_package(
+                repo,
+                &binaries,
+                &target_dir,
+                settings.hard_float,
+                &directory.join(&repo.name),
+                &package_directory(&target_dir, &repo.name),
+            )
+        });
+        outcomes.push(record(
+            &logs,
+            &repo.name,
+            "package",
+            outcomes.len(),
+            published,
+        )?);
     }
 
     for (&index, checkouts) in selected.iter().zip(&checkouts) {
         let repo = &repos[index];
-        let place = place(&repos, index, &directory, checkouts);
+        let place = take(
+            place(&repos, index, &directory, checkouts),
+            repo,
+            &directory,
+            &target_dir,
+        );
         let image = repo_image(repo, &directory)?;
         let settings = &Settings {
             image: image.as_deref(),
@@ -386,15 +431,173 @@ fn repo_image(repo: &Repo, directory: &Path) -> Result<Option<PathBuf>> {
 /// files found in it, then in the repos it depends on; image lists' paths also
 /// in `checkouts`.
 fn place(repos: &[Repo], index: usize, directory: &Path, checkouts: &[PathBuf]) -> Place {
+    let search: Vec<PathBuf> = closure(repos, index)
+        .into_iter()
+        .map(|reached| directory.join(&repos[reached].name))
+        .collect();
     Place {
         root: directory.join(&repos[index].name),
-        search: closure(repos, index)
-            .into_iter()
-            .map(|reached| directory.join(&repos[reached].name))
-            .collect(),
+        lists: search.iter().chain(checkouts).cloned().collect(),
+        search,
         config: Vec::new(),
-        checkouts: checkouts.to_vec(),
+        artifacts: Vec::new(),
     }
+}
+
+/// The cargo profile every build of a check is made with.
+const CARGO_PROFILE: &str = "release";
+
+/// The hard-float target, whose directory image-build finds the hard-float
+/// binaries in, beside [`TRIPLE`]'s.
+const FP_TRIPLE: &str = "aarch64-metta-none-hardfloat";
+
+/// The file of a package that lists what it holds.
+const PACKAGE_LISTING: &str = "package.kdl";
+
+/// Where the package of the repo `name` is, under `target_dir`.
+fn package_directory(target_dir: &Path, name: &str) -> PathBuf {
+    target_dir.join("packages").join(name)
+}
+
+/// The binaries of `builds`, each step with the place it built in.
+///
+/// # Errors
+///
+/// A package cargo does not know there, or a binary built twice.
+fn built_binaries(builds: &[(Place, &BuildStep)]) -> Result<Vec<String>> {
+    let mut binaries = Vec::new();
+    for (place, step) in builds {
+        let mut cargo = Command::new("cargo");
+        cargo.current_dir(&place.root);
+        for setting in &place.config {
+            cargo.args(["--config", setting]);
+        }
+        for binary in components::binaries(cargo, &step.packages)? {
+            if binaries.contains(&binary) {
+                bail!("the binary `{binary}` is built twice");
+            }
+            binaries.push(binary);
+        }
+    }
+    Ok(binaries)
+}
+
+/// Publish `repo`'s package into `package`, made anew: its `binaries` from
+/// `target_dir`, where image-build looks for them (a `hard_float` binary under
+/// [`FP_TRIPLE`]), and its `publish` files from its copy at `copy`; listed
+/// with their hashes in [`PACKAGE_LISTING`].
+///
+/// # Errors
+///
+/// A binary that was not built, or a published path that is not a file of the
+/// copy.
+fn publish_package(
+    repo: &Repo,
+    binaries: &[String],
+    target_dir: &Path,
+    hard_float: &HardFloat,
+    copy: &Path,
+    package: &Path,
+) -> Result<()> {
+    if package.exists() {
+        fs::remove_dir_all(package)?;
+    }
+    let mut listing = KdlDocument::new();
+    for binary in binaries {
+        let triple = if hard_float.binaries.contains(binary) {
+            FP_TRIPLE
+        } else {
+            TRIPLE
+        };
+        let path = format!("{triple}/{CARGO_PROFILE}/{binary}");
+        listing.nodes_mut().push(listed(
+            "binary",
+            &path,
+            &target_dir.join(&path),
+            &package.join(&path),
+        )?);
+    }
+    for file in &repo.publish {
+        let source = copy.join(file);
+        if !source.is_file() {
+            bail!(
+                "`{}` publishes `{file}`, which is not a file of its copy",
+                repo.name
+            );
+        }
+        listing
+            .nodes_mut()
+            .push(listed("file", file, &source, &package.join(file))?);
+    }
+    fs::create_dir_all(package)?;
+    fs::write(package.join(PACKAGE_LISTING), listing.to_string())?;
+    Ok(())
+}
+
+/// `source` copied to `destination`, as the node `kind` of a package's listing:
+/// its path in the package and the hash of its contents.
+fn listed(kind: &str, path: &str, source: &Path, destination: &Path) -> Result<KdlNode> {
+    let contents = fs::read(source).with_context(|| format!("reading {}", source.display()))?;
+    if let Some(parent) = destination.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(destination, &contents)?;
+    let mut node = KdlNode::new(kind);
+    node.push(KdlEntry::new(path));
+    // shortcut: seahash finds changed packages but is no defence against forged
+    // ones; use a cryptographic hash once packages are fetched.
+    node.push(KdlEntry::new_prop(
+        "hash",
+        format!("{:016x}", seahash::hash(&contents)),
+    ));
+    Ok(node)
+}
+
+/// `place` made to take the packages `repo` takes, under `target_dir`: image
+/// lists' paths found only in the repo's copy in `directory` and the packages,
+/// and binaries only in the packages.
+fn take(mut place: Place, repo: &Repo, directory: &Path, target_dir: &Path) -> Place {
+    if repo.takes.is_empty() {
+        return place;
+    }
+    let packages = repo
+        .takes
+        .iter()
+        .map(|name| package_directory(target_dir, name));
+    place.lists = [directory.join(&repo.name)]
+        .into_iter()
+        .chain(packages.clone())
+        .collect();
+    place.artifacts = packages.map(|package| package.join(TRIPLE)).collect();
+    place
+}
+
+/// That the packages `repo` takes, under `target_dir`, are published and that
+/// no path or binary is in two of them.
+///
+/// # Errors
+///
+/// A package that is missing or has a malformed listing, or a path or binary
+/// two packages hold.
+fn check_taken(repo: &Repo, target_dir: &Path) -> Result<()> {
+    let mut holders: BTreeMap<(String, String), &str> = BTreeMap::new();
+    for name in &repo.takes {
+        let listing = package_directory(target_dir, name).join(PACKAGE_LISTING);
+        let text = read_text(&listing)
+            .with_context(|| format!("the package of `{name}` is not published"))?;
+        for node in document(&text)?.nodes() {
+            let [held] = exactly(arguments(node)?, "a package's entry names one path")?;
+            let key = (node.name().value().to_owned(), held);
+            if let Some(earlier) = holders.insert(key.clone(), name) {
+                bail!(
+                    "the packages of `{earlier}` and `{name}` both hold the {} `{}`",
+                    key.0,
+                    key.1
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The checkouts, in the tree at `root`, of the sources of `sources` that the
@@ -414,6 +617,43 @@ fn used_checkouts(repo: &Repo, sources: &sources::Sources, root: &Path) -> Resul
     Ok(checkouts)
 }
 
+/// The log of step `number` of the run, under `logs`.
+fn log_path(logs: &Path, repo: &str, step: &str, number: usize) -> PathBuf {
+    logs.join(format!(
+        "{number:03}-{repo}-{}.log",
+        step.replace([' ', '/'], "-")
+    ))
+}
+
+/// The outcome of `result`, step `number` of the run that alruna does itself,
+/// with its error, if any, in a log under `logs`.
+fn record(
+    logs: &Path,
+    repo: &str,
+    step: &str,
+    number: usize,
+    result: Result<()>,
+) -> Result<Outcome> {
+    let log = log_path(logs, repo, step, number);
+    let succeeded = result.is_ok();
+    fs::write(
+        &log,
+        result
+            .err()
+            .map_or_else(String::new, |error| format!("{error:#}\n")),
+    )?;
+    eprintln!(
+        "alruna: {repo}: {step} ... {}",
+        if succeeded { "ok" } else { "FAILED" }
+    );
+    Ok(Outcome {
+        repo: repo.to_owned(),
+        step: step.to_owned(),
+        log,
+        succeeded,
+    })
+}
+
 /// Run `command`, step `number` of the run, with its output in a log under
 /// `logs`.
 fn run(
@@ -423,10 +663,7 @@ fn run(
     number: usize,
     mut command: Command,
 ) -> Result<Outcome> {
-    let log = logs.join(format!(
-        "{number:03}-{repo}-{}.log",
-        step.replace([' ', '/'], "-")
-    ));
+    let log = log_path(logs, repo, step, number);
     let file = File::create(&log).with_context(|| format!("creating {}", log.display()))?;
     command.stdout(file.try_clone()?).stderr(file);
     eprint!("alruna: {repo}: {step} ... ");
@@ -514,6 +751,10 @@ pub struct Repo {
     pub image: Option<String>,
     /// Features the target clippy turns on, for binaries that need them
     pub clippy_features: Vec<String>,
+    /// Files of its copy that its package carries
+    pub publish: Vec<String>,
+    /// The repos whose packages its builds take
+    pub takes: Vec<String>,
 }
 
 impl Repo {
@@ -594,8 +835,10 @@ impl Repo {
                     }
                 }
                 "clippy-features" => repo.clippy_features.extend(values),
+                "publish" => repo.publish.extend(values),
+                "takes" => repo.takes.extend(values),
                 other => bail!(
-                    "unknown node `{other}` (depends, crate, file, generated, build, host-test, cargo-test, image, clippy-features)"
+                    "unknown node `{other}` (depends, crate, file, generated, build, host-test, cargo-test, image, clippy-features, publish, takes)"
                 ),
             }
         }
@@ -643,7 +886,8 @@ pub fn parse_list(text: &str) -> Result<Vec<(String, String)>> {
 /// # Errors
 ///
 /// An unreadable or malformed list or manifest, a manifest naming another repo
-/// than its source, or a repo depending on one not listed before it.
+/// than its source, or a repo depending on, or taking the package of, one not
+/// listed before it.
 pub fn read(root: &Path, list: &Path) -> Result<Vec<Repo>> {
     let mut repos: Vec<Repo> = Vec::new();
     for (name, rel) in parse_list(&read_text(list)?).with_context(|| list.display().to_string())? {
@@ -654,6 +898,11 @@ pub fn read(root: &Path, list: &Path) -> Result<Vec<Repo>> {
         for depended in &repo.depends {
             if !repos.iter().any(|earlier| earlier.name == *depended) {
                 bail!("`{name}` depends on `{depended}`, which is not listed before it");
+            }
+        }
+        for taken in &repo.takes {
+            if !repos.iter().any(|earlier| earlier.name == *taken) {
+                bail!("`{name}` takes the package of `{taken}`, which is not listed before it");
             }
         }
         repos.push(repo);
@@ -1120,9 +1369,10 @@ fn flag(node: &KdlNode, key: &str, default: bool) -> Result<bool> {
 mod tests {
     use {
         super::{
-            Generated, Package, Repo, carried_roles, check_coverage, check_graph, closure,
-            materialize, parse_list, parse_packages, reachable_crates, root_manifest,
-            used_checkouts,
+            Generated, HardFloat, Package, Place, Repo, arguments, carried_roles, check_coverage,
+            check_graph, check_taken, closure, document, materialize, package_directory,
+            parse_list, parse_packages, publish_package, reachable_crates, read, root_manifest,
+            take, used_checkouts,
         },
         std::{fs, path::Path},
         toml_edit::DocumentMut,
@@ -1170,8 +1420,12 @@ mod tests {
                 cargo-test "makesd" "fp-scan" features="a/alloc"
                 image "images/vesper.compdl"
                 clippy-features "kickstart/image" "a/b"
+                publish "kernel/kickstart/platform.compdl"
+                takes "rig" "interfaces"
             }"#,
         );
+        assert_eq!(parsed.publish, ["kernel/kickstart/platform.compdl"]);
+        assert_eq!(parsed.takes, ["rig", "interfaces"]);
         assert_eq!(parsed.name, "drivers");
         assert_eq!(parsed.depends, ["rig", "interfaces"]);
         let flags: Vec<_> = parsed
@@ -1249,6 +1503,129 @@ mod tests {
         for text in ["source a", "source rel=x", "repo a"] {
             assert!(parse_list(text).is_err(), "{text}");
         }
+    }
+
+    /// A package carries its binaries where image-build looks for them and its
+    /// published files at their paths, listed with their hashes; a repo that
+    /// takes packages finds its lists' files only in its copy and them, and
+    /// its binaries only in them; two packages holding one path are refused.
+    #[test]
+    fn a_package_is_published_and_taken() {
+        let scratch = std::env::temp_dir().join(format!("alruna-package-{}", std::process::id()));
+        let target = scratch.join("target");
+        for (path, contents) in [
+            ("target/aarch64-metta-none-eabi/release/mailbox", "elf"),
+            (
+                "target/aarch64-metta-none-hardfloat/release/compositor",
+                "fp elf",
+            ),
+            ("bsp/kernel/kickstart/platform.compdl", "driver"),
+        ] {
+            fs::create_dir_all(scratch.join(path).parent().unwrap()).unwrap();
+            fs::write(scratch.join(path), contents).unwrap();
+        }
+        let bsp = repo(r#"repo bsp { publish "kernel/kickstart/platform.compdl" }"#);
+        let hard_float = HardFloat {
+            packages: Vec::new(),
+            binaries: vec!["compositor".to_owned()],
+        };
+        let binaries = ["mailbox".to_owned(), "compositor".to_owned()];
+        let published = package_directory(&target, "bsp");
+        let publish = |repo: &Repo, binaries: &[String]| {
+            publish_package(
+                repo,
+                binaries,
+                &target,
+                &hard_float,
+                &scratch.join("bsp"),
+                &published,
+            )
+        };
+        publish(&bsp, &binaries).unwrap();
+        assert_eq!(
+            fs::read_to_string(published.join("aarch64-metta-none-hardfloat/release/compositor"))
+                .unwrap(),
+            "fp elf"
+        );
+        let listing = fs::read_to_string(published.join("package.kdl")).unwrap();
+        let entries: Vec<(String, String)> = document(&listing)
+            .unwrap()
+            .nodes()
+            .iter()
+            .map(|node| {
+                (
+                    node.name().value().to_owned(),
+                    arguments(node).unwrap().remove(0),
+                )
+            })
+            .collect();
+        assert_eq!(
+            entries,
+            [
+                ("binary", "aarch64-metta-none-eabi/release/mailbox"),
+                ("binary", "aarch64-metta-none-hardfloat/release/compositor"),
+                ("file", "kernel/kickstart/platform.compdl"),
+            ]
+            .map(|(kind, path)| (kind.to_owned(), path.to_owned()))
+        );
+        assert!(listing.contains(&format!("hash=\"{:016x}\"", seahash::hash(b"elf"))));
+
+        // A binary that was not built, or a published path the copy lacks.
+        publish(&bsp, &["gone".to_owned()]).unwrap_err();
+        publish(&repo(r#"repo bsp { publish "missing.compdl" }"#), &[]).unwrap_err();
+        publish(&bsp, &binaries).unwrap();
+
+        let image = repo(r#"repo image { takes "bsp" }"#);
+        check_taken(&image, &target).unwrap();
+        let place = take(
+            Place {
+                root: scratch.join("nucleus"),
+                search: vec![scratch.join("nucleus")],
+                config: Vec::new(),
+                lists: vec![scratch.join("nucleus")],
+                artifacts: Vec::new(),
+            },
+            &image,
+            &scratch,
+            &target,
+        );
+        assert_eq!(place.lists, [scratch.join("image"), published.clone()]);
+        assert_eq!(place.artifacts, [published.join("aarch64-metta-none-eabi")]);
+        assert_eq!(place.search, [scratch.join("nucleus")]);
+
+        // A package that is not published, or two that hold one binary.
+        check_taken(&repo(r#"repo image { takes "bsp" "gui" }"#), &target).unwrap_err();
+        fs::create_dir_all(package_directory(&target, "gui")).unwrap();
+        fs::copy(
+            published.join("package.kdl"),
+            package_directory(&target, "gui").join("package.kdl"),
+        )
+        .unwrap();
+        let both = check_taken(&repo(r#"repo image { takes "bsp" "gui" }"#), &target).unwrap_err();
+        assert!(both.to_string().contains("both hold"), "{both}");
+        fs::remove_dir_all(&scratch).unwrap();
+    }
+
+    /// A repo takes only the packages of repos listed before it.
+    #[test]
+    fn a_package_is_taken_only_from_an_earlier_repo() {
+        let scratch = std::env::temp_dir().join(format!("alruna-takes-{}", std::process::id()));
+        fs::create_dir_all(&scratch).unwrap();
+        fs::write(scratch.join("low.compdl"), "repo low").unwrap();
+        fs::write(scratch.join("high.compdl"), "repo high { takes low }").unwrap();
+        for (list, accepted) in [("low high", true), ("high low", false)] {
+            let sources: Vec<String> = list
+                .split(' ')
+                .map(|name| format!(r#"source {name} rel="{name}.compdl""#))
+                .collect();
+            fs::write(scratch.join("split.compdl"), sources.join("\n")).unwrap();
+            assert_eq!(
+                read(&scratch, &scratch.join("split.compdl")).is_ok(),
+                accepted,
+                "{list}"
+            );
+        }
+        fs::remove_dir_all(&scratch).unwrap();
     }
 
     #[test]

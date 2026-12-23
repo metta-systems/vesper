@@ -98,8 +98,9 @@ struct Virtual {
     repos: Vec<String>,
 }
 
-/// Where cargo runs, and where a profile's target spec and linker script are
-/// found.
+/// Where cargo runs, where a profile's target spec and linker script are
+/// found, and where image lists find their files and binaries.
+#[derive(Clone)]
 struct Place {
     /// The directory cargo runs in
     root: PathBuf,
@@ -107,22 +108,28 @@ struct Place {
     search: Vec<PathBuf>,
     /// The `--config` settings cargo runs with here
     config: Vec<String>,
-    /// The checkouts of sources that image lists' paths are also looked for
-    /// in, after the search directories
-    checkouts: Vec<PathBuf>,
+    /// The directories image lists' paths are looked for in, in order
+    lists: Vec<PathBuf>,
+    /// The `<target-dir>/<triple>` directories image lists' binaries are found
+    /// in (`VESPER_ARTIFACT_DIR`); none: the build's own
+    artifacts: Vec<PathBuf>,
 }
 
 impl Place {
     /// The directory alruna runs in, the files at the paths the profiles give;
-    /// image lists also find the files of every source of the list at
-    /// `sources` in its checkout.
+    /// image lists find their files in it, then in the checkout of every source
+    /// of the list at `sources`.
     fn here(sources: &Path) -> Result<Self> {
         let root = env::current_dir()?;
         Ok(Self {
-            checkouts: sources::checkouts(&root, sources)?,
+            lists: [root.clone()]
+                .into_iter()
+                .chain(sources::checkouts(&root, sources)?)
+                .collect(),
             root,
             search: vec![PathBuf::new()],
             config: Vec::new(),
+            artifacts: Vec::new(),
         })
     }
 
@@ -169,15 +176,9 @@ impl Place {
     }
 
     /// The directories image lists' paths are looked for in, as the path list
-    /// of `VESPER_LIST_DIRECTORIES`: every search directory, in order, then the
-    /// sources' checkouts.
+    /// of `VESPER_LIST_DIRECTORIES`.
     fn list_directories(&self) -> Result<OsString> {
-        Ok(env::join_paths(
-            self.search
-                .iter()
-                .map(|search| self.root.join(search))
-                .chain(self.checkouts.iter().cloned()),
-        )?)
+        Ok(env::join_paths(&self.lists)?)
     }
 }
 
@@ -519,6 +520,10 @@ impl Settings<'_> {
             .env("VESPER_ROLES", env::join_paths(self.roles)?)
             // vesper_image_build::LIST_DIRECTORIES_VARIABLE
             .env("VESPER_LIST_DIRECTORIES", place.list_directories()?);
+        if !place.artifacts.is_empty() {
+            // vesper_image_build::ARTIFACT_DIR_VARIABLE
+            command.env("VESPER_ARTIFACT_DIR", env::join_paths(&place.artifacts)?);
+        }
         // vesper_image_build::IMAGE_VARIABLE
         match self.image {
             Some(image) => command.env("VESPER_IMAGE", image),
@@ -731,7 +736,8 @@ mod tests {
             root: PathBuf::from("/tree"),
             search: vec![PathBuf::new()],
             config: Vec::new(),
-            checkouts: Vec::new(),
+            lists: Vec::new(),
+            artifacts: Vec::new(),
         };
         assert_eq!(flags("plain", &here, ""), "-D x -C cpu");
         assert_eq!(
@@ -756,7 +762,8 @@ mod tests {
                 .map(|repo| scratch.join(repo))
                 .to_vec(),
             config: Vec::new(),
-            checkouts: vec![scratch.join("doom")],
+            lists: Vec::new(),
+            artifacts: Vec::new(),
         };
         assert_eq!(place.find("linker/l.ld"), scratch.join("rig/linker/l.ld"));
         assert_eq!(
@@ -776,22 +783,6 @@ mod tests {
                 scratch.join("build/interfaces")
             ]
         );
-        // Image lists' paths: every repo, in order, whether it has the file or
-        // not, then the sources' checkouts.
-        assert_eq!(
-            std::env::split_paths(&place.list_directories().unwrap()).collect::<Vec<_>>(),
-            ["own", "rig", "build", "doom"].map(|repo| scratch.join(repo))
-        );
-        let here = Place {
-            root: PathBuf::from("/tree"),
-            search: vec![PathBuf::new()],
-            config: Vec::new(),
-            checkouts: vec![PathBuf::from("/tree/userspace/wood")],
-        };
-        assert_eq!(
-            here.list_directories().unwrap(),
-            "/tree/:/tree/userspace/wood"
-        );
         std::fs::remove_dir_all(&scratch).unwrap();
     }
 
@@ -802,7 +793,8 @@ mod tests {
             root: PathBuf::from("/v/drivers"),
             search: vec![PathBuf::from("/v/drivers")],
             config: Vec::new(),
-            checkouts: Vec::new(),
+            lists: Vec::new(),
+            artifacts: Vec::new(),
         };
         assert_eq!(
             rustflags(

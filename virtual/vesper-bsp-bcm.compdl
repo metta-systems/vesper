@@ -26,8 +26,10 @@ repo "vesper-bsp-bcm" {
     file "targets/spi-panel-test.dtb"
     file "targets/overlays"
     file "kernel/kickstart/roles.compdl"
-    // The Raspberry Pi drivers an image includes
+    // The Raspberry Pi drivers an image includes, which its package carries for the images made
+    // of it
     file "kernel/kickstart/platform.compdl"
+    publish "kernel/kickstart/platform.compdl"
 
     build "user" "mailbox-impl" "power-impl" "fb-impl" "cprman-bcm2835" "dma-bcm2835" "gpio-bcm2835" "spi-bcm2835" "audio-pwm-bcm2835" "pcie-brcmstb" "sdhost-bcm2835"
     build "privileged" "irqchip-bcm2836"
