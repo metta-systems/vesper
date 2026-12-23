@@ -133,7 +133,11 @@ pub fn check(settings: &Settings, request: &Virtual, sources: &Path) -> Result<b
         materialize(&repos, index, &root, &directory)?;
     }
     eprintln!("alruna: workspaces in {}", directory.display());
-    let roles = carried_roles(settings.bsp.roles(), &repos, &directory)?;
+    let copies: Vec<PathBuf> = repos
+        .iter()
+        .map(|repo| directory.join(&repo.name))
+        .collect();
+    let roles = carried_roles(settings.bsp.roles(), &copies)?;
     let settings = &Settings {
         roles: &roles,
         ..*settings
@@ -180,16 +184,17 @@ pub fn check(settings: &Settings, request: &Virtual, sources: &Path) -> Result<b
         let repo = &repos[index];
         let place = place(&repos, index, &directory, checkouts);
         let image = repo_image(repo, &directory)?;
-        let settings = &Settings {
-            image: image.as_deref(),
-            ..*settings
-        };
+        let roles = repo_roles(repo, settings, &target_dir);
         if !repo.takes.is_empty() {
             let path = directory
                 .join(&repo.name)
                 .join(format!("{}.lock", repo.name));
-            let locked =
-                lock(repo, &tree_version, &target_dir).and_then(|text| Ok(fs::write(&path, text)?));
+            let locked = lock(repo, &tree_version, &target_dir)
+                .and_then(|text| Ok(fs::write(&path, text)?))
+                .and_then(|()| match &roles {
+                    Ok(_) => Ok(()),
+                    Err(error) => Err(anyhow!("{error:#}")),
+                });
             if locked.is_ok() {
                 eprintln!("alruna: {}: lock in {}", repo.name, path.display());
             }
@@ -201,6 +206,13 @@ pub fn check(settings: &Settings, request: &Virtual, sources: &Path) -> Result<b
                 locked,
             )?);
         }
+        // Recorded as the failed take step above: nothing to build an image from.
+        let Ok(roles) = roles else { continue };
+        let settings = &Settings {
+            image: image.as_deref(),
+            roles: &roles,
+            ..*settings
+        };
         let mut builds = Vec::new();
         let mut commands = Vec::new();
         for step in &repo.builds {
@@ -290,8 +302,13 @@ pub fn check(settings: &Settings, request: &Virtual, sources: &Path) -> Result<b
             &target_dir,
         );
         let image = repo_image(repo, &directory)?;
+        // Packages it cannot take failed its take step already.
+        let Ok(roles) = repo_roles(repo, settings, &target_dir) else {
+            continue;
+        };
         let settings = &Settings {
             image: image.as_deref(),
+            roles: &roles,
             ..*settings
         };
         let device = |profile_name: &str, cfgs: &str, arguments: &[&str], excluded: &[&str]| {
@@ -405,26 +422,46 @@ pub fn check(settings: &Settings, request: &Virtual, sources: &Path) -> Result<b
     Ok(findings.is_empty() && failed.is_empty())
 }
 
-/// Where each of the BSP's roles `lists` is: in the workspace in `directory` of
-/// the one repo that carries it, whoever builds the image.
+/// The roles lists the builds of `repo` bind: for a repo that takes packages,
+/// those of the packages, under `target_dir`; for any other, the lists of the
+/// repos' copies that `settings` holds.
 ///
 /// # Errors
 ///
-/// A list no repo, or more than one, carries.
-fn carried_roles(lists: &[String], repos: &[Repo], directory: &Path) -> Result<Vec<PathBuf>> {
+/// A list none of the packages, or more than one, carries.
+fn repo_roles(repo: &Repo, settings: &Settings, target_dir: &Path) -> Result<Vec<PathBuf>> {
+    if repo.takes.is_empty() {
+        return Ok(settings.roles.to_vec());
+    }
+    let packages: Vec<PathBuf> = repo
+        .takes
+        .iter()
+        .map(|name| package_directory(target_dir, name))
+        .collect();
+    carried_roles(settings.bsp.roles(), &packages)
+}
+
+/// Where each of the BSP's roles `lists` is: in the one of `carriers` (repo
+/// copies, or the packages an image is made of) that has it, whoever builds
+/// the image.
+///
+/// # Errors
+///
+/// A list none of `carriers`, or more than one, has.
+fn carried_roles(lists: &[String], carriers: &[PathBuf]) -> Result<Vec<PathBuf>> {
     lists
         .iter()
         .map(|list| {
-            let carriers: Vec<PathBuf> = repos
+            let found: Vec<PathBuf> = carriers
                 .iter()
-                .map(|repo| directory.join(&repo.name).join(list))
+                .map(|carrier| carrier.join(list))
                 .filter(|path| path.is_file())
                 .collect();
-            match <[PathBuf; 1]>::try_from(carriers) {
+            match <[PathBuf; 1]>::try_from(found) {
                 Ok([path]) => Ok(path),
-                Err(carriers) => bail!(
-                    "the BSP's roles list {list} must be in one repo, not {}",
-                    carriers.len()
+                Err(found) => bail!(
+                    "the BSP's roles list {list} must be in one of {carriers:?}, not {}",
+                    found.len()
                 ),
             }
         })
@@ -1833,6 +1870,17 @@ mod tests {
         publish(&repo(r#"repo bsp { publish "missing.compdl" }"#), &[]).unwrap_err();
         publish(&bsp, &binaries).unwrap();
 
+        // The roles lists an image made of packages binds are found in them, as
+        // in the repos' copies.
+        assert_eq!(
+            carried_roles(
+                &["kernel/kickstart/platform.compdl".to_owned()],
+                std::slice::from_ref(&published)
+            )
+            .unwrap(),
+            [published.join("kernel/kickstart/platform.compdl")]
+        );
+
         let image = repo(r#"repo image { takes "bsp" }"#);
         let own = Version {
             commit: "c0ffee".to_owned(),
@@ -2144,7 +2192,10 @@ mod tests {
     #[test]
     fn the_bsp_roles_are_in_the_repo_that_carries_them() {
         let scratch = std::env::temp_dir().join(format!("alruna-roles-{}", std::process::id()));
-        let repos = three();
+        let repos: Vec<_> = three()
+            .iter()
+            .map(|repo| scratch.join(&repo.name))
+            .collect();
         for (repo, list) in [
             ("mid", "roles.compdl"),
             ("low", "both.compdl"),
@@ -2154,12 +2205,12 @@ mod tests {
             fs::write(scratch.join(repo).join(list), "").unwrap();
         }
         assert_eq!(
-            carried_roles(&["roles.compdl".to_owned()], &repos, &scratch).unwrap(),
+            carried_roles(&["roles.compdl".to_owned()], &repos).unwrap(),
             [scratch.join("mid/roles.compdl")]
         );
-        assert!(carried_roles(&[], &repos, &scratch).unwrap().is_empty());
+        assert!(carried_roles(&[], &repos).unwrap().is_empty());
         for wrong in ["none.compdl", "both.compdl"] {
-            carried_roles(&[wrong.to_owned()], &repos, &scratch).unwrap_err();
+            carried_roles(&[wrong.to_owned()], &repos).unwrap_err();
         }
         fs::remove_dir_all(&scratch).unwrap();
     }

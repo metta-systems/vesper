@@ -19,7 +19,8 @@ Each open item has a label (`2a`, `6a`, ...); work and prompts refer to it by th
 
 | Order | Item | State |
 |---|---|---|
-| 2 | **5** Assembly in `alruna` | after 4; fetching Wood (decision 14), and packages and the lock file in the virtual check (decisions 16, 17) are done |
+| 1 | **4** Prove the boundaries | done 2026-12-23: `just virtual-check` passes every step, and `just test` passes |
+| 2 | **5** Assembly in `alruna` | next; fetching Wood, packages, the lock file (decisions 14, 16, 17), **5c** and **5d** are done; **5a** and **5b** are left |
 | 3 | **6a–6e** Boot set and system volume | can start any time, beside 4 and 5 |
 | 4 | **2a** The archive as a separate boot file | with 6 |
 | 5 | **7a, 7b**, then **8** The split | after 5 and 6 |
@@ -28,15 +29,25 @@ Each open item has a label (`2a`, `6a`, ...); work and prompts refer to it by th
 ### Step 2: components describe themselves
 
 - **2a** The archive is still compiled into the image through a generated `components.rs`. It becomes a separate boot file in step 6.
-- **2b** Assembly does not check which SDK version a component was built with. There is nothing to record until the SDK has a repo and versions of its own.
+- **2b** Assembly does not check which SDK version a component was built with. There is nothing to record until the SDK has a repo and versions of its own. A package already records the version of every repo of its closure, `vesper-rig` among them, and assembly refuses packages that disagree (decision 17); until the split, that version is the tree's commit.
 
 ### Step 4: prove the boundaries
 
-- **4** Build the interfaces, the drivers and userspace as separate cargo workspaces, without `kernel/`. `just test` must still pass. What `just virtual-check` failed on, and where each part went: [virtual-manifests.md](virtual-manifests.md).
+- **4** Build the interfaces, the drivers and userspace as separate cargo workspaces, without `kernel/`. `just test` must still pass. Done: every future repo builds and tests as a workspace of its own, and `just test` ends with that check. What it failed on along the way, and where each part went: [virtual-manifests.md](virtual-manifests.md).
 
 ### Step 5: assembly in `alruna`
 
-- **5** Teach `alruna` to fetch sources, write the lock file, check images and pack them ([Assembly](#assembly)). Fetching works for one source, Wood (decision 14); the other sources are still directories of this repo. In the virtual check each repo publishes a package and `vesper` assembles from packages (decision 16), refuses packages built against different versions, and writes `vesper.lock` (decision 17). Building from a lock (fetching the packages it names and checking their hashes) and the packing are not done. Each component builds with the `interfaces/` of its own source and of the sources it depends on, from the fetched checkouts ([virtual-manifests.md](virtual-manifests.md#decisions)).
+- **5** Teach `alruna` to fetch sources, write the lock file, check images and pack them ([Assembly](#assembly)). Each component builds with the `interfaces/` of its own source and of the sources it depends on, from the fetched checkouts ([virtual-manifests.md](virtual-manifests.md#decisions)). What works:
+  - Fetching, for one source, Wood (decision 14). The other sources are directories of this repo until they become repos (step 8).
+  - In the virtual check, each repo publishes a package and `vesper` assembles from packages (decision 16). It refuses packages built with another toolchain or against another version of a repo, and writes `vesper.lock` (decision 17).
+  - Checking the image: image-build's import and target checks run on the packages' ELFs when `vesper`'s kickstart build bundles them.
+  - **5c** The BSP's roles lists reach `vesper` from the BSP's package, which publishes them.
+  - **5d** A package's settings hash does not depend on where the check or the tree is: every path in the cargo commands it hashes is under one of the two, written as `<virtual>` or `<tree>`. The BSP's package hashes the same in three check directories.
+
+  What is left:
+  - **5a** Build from a lock: assemble the image from the packages `vesper.lock` names, fetching each and refusing one whose listing hash differs. Needs a place packages are kept ([Open decisions](#open-decisions)).
+  - **5b** Pack: write the boot set's archive and the system volume's packages, which makesd puts on the card. Goes with **2a** and step 6.
+  - Open: whether every test set publishes a package. Each copies its test kernels on every run, and nothing takes them.
 
 ### Step 6: boot set and system volume
 

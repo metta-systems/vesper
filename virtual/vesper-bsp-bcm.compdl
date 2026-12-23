@@ -25,7 +25,10 @@ repo "vesper-bsp-bcm" {
     file "targets/firmware-framebuffer-test.dtb"
     file "targets/spi-panel-test.dtb"
     file "targets/overlays"
+    // The roles every image binds (`roles` in build/bsp/raspberry-pi.kdl), which its package
+    // carries for the images made of it
     file "kernel/kickstart/roles.compdl"
+    publish "kernel/kickstart/roles.compdl"
     // The Raspberry Pi drivers an image includes, which its package carries for the images made
     // of it
     file "kernel/kickstart/platform.compdl"

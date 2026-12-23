@@ -2,7 +2,7 @@
 
 Design: [logging-design.md](logging-design.md), with the decisions LOGGING-1 to
 LOGGING-15; open questions are in [logging-decisions.md](logging-decisions.md)
-(Q-LOGGING-1, the DebugConsole byte transport). This file holds only open work;
+(Q-LOGGING-1, the DebugConsole byte transport; Q-LOGGING-2, the kernel log ring). This file holds only open work;
 mark an item `- [x]` only after its exit check has passed, and move it to
 [logging-completed.md](logging-completed.md). Done: P-LOGGING-1, P-LOGGING-2,
 P-LOGGING-4, P-LOGGING-5 and P-LOGGING-7; P-LOGGING-1, P-LOGGING-4 and P-LOGGING-5
@@ -78,6 +78,21 @@ The rest of P-LOGGING-5 (LOGGING-12).
 - [ ] Introduce checked user-memory access for the console path, including caller-context authorization, range/length/overflow validation, input stability, and fault behavior. Do not relabel caller virtual addresses as trusted physical addresses.
 - [ ] Bound console copying and terminator handling; return specified errors for malformed inputs rather than panicking.
 - [ ] Test console success, kernel error propagation, invalid/empty slots, excessive raw slot/op values, boundary lengths, invalid/unauthorized pointers, non-SVC faults, and fault recovery without recursive capability dispatch.
+
+## P-LOGGING-11: the kernel log ring
+
+The last item of the maintainer's hardware bring-up queue (2026-11-17); the items before
+it (the xHCI slices, FP/SIMD save and restore) are done. The nucleus's board lines reach
+the UART through the log server, in order between its own lines. Waits for
+[Q-LOGGING-2](logging-decisions.md#q-logging-2-the-kernel-log-rings-choices).
+
+- [ ] The ring's format in a shared crate: header, write cursor, read cursor, lines.
+- [ ] The nucleus appends its board lines to the ring, and falls back to printing
+  directly as Q-LOGGING-2 decides.
+- [ ] Kickstart allocates the ring and maps it into the log server.
+- [ ] The log server prints the ring's lines as `K` lines between its own.
+- [ ] Board: a wood-test boot on the Pi 3 B whose kernel lines no longer land inside
+  other lines.
 
 ## Verification commands
 

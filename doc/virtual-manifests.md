@@ -149,7 +149,8 @@ repo "vesper-rig" {
    (`vesper`) first checks that each is published, that they agree on the toolchain and on each
    version, and that no path is in two of them, and writes its lock (`vesper.lock`, in its copy):
    its own version, those versions, the toolchain, and each package's listing and settings hashes
-   ([split.md](split.md#decisions), decision 17). Its builds then find
+   ([split.md](split.md#decisions), decision 17). It binds the BSP's roles lists from the one
+   package that publishes each, not from the BSP's copy. Its builds then find
    their image lists' paths only in its own copy and those packages, and their binaries only in the
    packages (`VESPER_ARTIFACT_DIR`, a path list).
    A build step with `source=` builds in the checkout of a source of `sources.compdl` (Wood, for
