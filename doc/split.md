@@ -19,8 +19,7 @@ Each open item has a label (`2a`, `6a`, ...); work and prompts refer to it by th
 
 | Order | Item | State |
 |---|---|---|
-| 1 | **4** Prove the boundaries | next |
-| 2 | **5** Assembly in `alruna` | after 4; fetching Wood (decision 14) and packages in the virtual check (decision 16) are done |
+| 2 | **5** Assembly in `alruna` | after 4; fetching Wood (decision 14), and packages and the lock file in the virtual check (decisions 16, 17) are done |
 | 3 | **6a–6e** Boot set and system volume | can start any time, beside 4 and 5 |
 | 4 | **2a** The archive as a separate boot file | with 6 |
 | 5 | **7a, 7b**, then **8** The split | after 5 and 6 |
@@ -37,7 +36,7 @@ Each open item has a label (`2a`, `6a`, ...); work and prompts refer to it by th
 
 ### Step 5: assembly in `alruna`
 
-- **5** Teach `alruna` to fetch sources, write the lock file, check images and pack them ([Assembly](#assembly)). Fetching works for one source, Wood (decision 14); the other sources are still directories of this repo. In the virtual check each repo publishes a package and `vesper` assembles from packages (decision 16); the lock file, the check of a package against what it was built with, and the packing are not done. Each component builds with the `interfaces/` of its own source and of the sources it depends on, from the fetched checkouts ([virtual-manifests.md](virtual-manifests.md#decisions)).
+- **5** Teach `alruna` to fetch sources, write the lock file, check images and pack them ([Assembly](#assembly)). Fetching works for one source, Wood (decision 14); the other sources are still directories of this repo. In the virtual check each repo publishes a package and `vesper` assembles from packages (decision 16), refuses packages built against different versions, and writes `vesper.lock` (decision 17). Building from a lock (fetching the packages it names and checking their hashes) and the packing are not done. Each component builds with the `interfaces/` of its own source and of the sources it depends on, from the fetched checkouts ([virtual-manifests.md](virtual-manifests.md#decisions)).
 
 ### Step 6: boot set and system volume
 
@@ -129,6 +128,11 @@ Code and other documents cite these decisions by number.
 16. **Packages are the first piece of step 5 after fetching Wood.** After its builds, each repo publishes a package, and `vesper` assembles its image from packages, not from the other repos' sources.
     - A package holds the binaries the repo's builds make and the files its manifest publishes (the BSP's `kernel/kickstart/platform.compdl`). The rest of the repo stays private.
     - Until the split, a package is a directory under the build's target directory, `target/packages/<repo>/`, with a listing of its files and their hashes. Where packages are stored after the split is still open ([Open decisions](#open-decisions)).
+17. **The lock file comes next, written by every virtual check.**
+    - A package records what it was built with: the version of every repo of its closure (its own and every repo it depends on, directly or not), the toolchain, and a hash of its resolved build settings. Assembly refuses packages that disagree on a repo's version or on the toolchain. The SDK and interfaces commits of [Lockstep with prebuilt ELFs](#lockstep-with-prebuilt-elfs) are two of those versions.
+    - Until the split, the tree's commit stands for every repo's. Wood is a checkout of its own, so its commit is its own.
+    - The virtual check writes `vesper.lock` into `vesper`'s copy on every run. Nothing reads it back yet.
+    - Hashes are SHA-256, in the package listings too.
 
 ## Three layers of a running system
 

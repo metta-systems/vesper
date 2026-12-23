@@ -39,19 +39,23 @@
 //! After its builds, each repo publishes its package into
 //! `<target-dir>/packages/<repo>/`: every binary its builds make, at
 //! `<triple>/release/<binary>`, and its `publish` files at their paths, listed
-//! with their hashes in `package.kdl`. A repo that `takes` packages finds its
-//! image lists' paths only in its own copy and those packages, and their
-//! binaries only in the packages.
+//! with their hashes in `package.kdl` after what it was built with (the
+//! toolchain, its settings' hash, the versions of the repos of its closure). A
+//! repo that `takes` packages refuses packages built against different
+//! versions, writes its lock (`<repo>.lock`, in its copy), and finds its image
+//! lists' paths only in its own copy and those packages, and their binaries
+//! only in the packages.
 
 use {
     crate::{
         Build, Place, Settings, Virtual,
         components::{self, HardFloat},
-        sources,
+        sources::{self, Version},
     },
     anyhow::{Context, Result, anyhow, bail},
     kdl::{KdlDocument, KdlEntry, KdlNode},
     serde_json::Value,
+    sha2::{Digest, Sha256},
     std::{
         collections::BTreeMap,
         env,
@@ -170,6 +174,8 @@ pub fn check(settings: &Settings, request: &Virtual, sources: &Path) -> Result<b
     // Every build first, each repo's followed by its package: an image bundles what repos listed
     // before and after it build, or the packages it takes.
     let tree: DocumentMut = read_text(&root.join("Cargo.toml"))?.parse()?;
+    // Every repo is a copy of the tree, so the tree's commit stands for each repo's until the split.
+    let tree_version = sources::version(&root)?;
     for (&index, checkouts) in selected.iter().zip(&checkouts) {
         let repo = &repos[index];
         let place = place(&repos, index, &directory, checkouts);
@@ -179,16 +185,24 @@ pub fn check(settings: &Settings, request: &Virtual, sources: &Path) -> Result<b
             ..*settings
         };
         if !repo.takes.is_empty() {
-            let checked = check_taken(repo, &target_dir);
+            let path = directory
+                .join(&repo.name)
+                .join(format!("{}.lock", repo.name));
+            let locked =
+                lock(repo, &tree_version, &target_dir).and_then(|text| Ok(fs::write(&path, text)?));
+            if locked.is_ok() {
+                eprintln!("alruna: {}: lock in {}", repo.name, path.display());
+            }
             outcomes.push(record(
                 &logs,
                 &repo.name,
                 "take packages",
                 outcomes.len(),
-                checked,
+                locked,
             )?);
         }
         let mut builds = Vec::new();
+        let mut commands = Vec::new();
         for step in &repo.builds {
             let step_place = match (&step.within, &step.source) {
                 // A binary of a repo built outside this tree, patched onto the copies of the
@@ -232,18 +246,30 @@ pub fn check(settings: &Settings, request: &Virtual, sources: &Path) -> Result<b
             };
             for command in settings.cargo_builds(&build, &step_place)? {
                 let label = format!("build {}", step.profile);
+                commands.push(described(&command, &directory, &root));
                 outcomes.push(run(&logs, &repo.name, &label, outcomes.len(), command)?);
             }
             builds.push((step_place, step));
         }
         let published = built_binaries(&builds).and_then(|binaries| {
+            let built_with = BuiltWith::of(
+                &repos,
+                index,
+                &builds,
+                &commands,
+                &tree_version,
+                (&source_list, &root),
+            )?;
             publish_package(
                 repo,
                 &binaries,
+                &built_with,
                 &target_dir,
                 settings.hard_float,
-                &directory.join(&repo.name),
-                &package_directory(&target_dir, &repo.name),
+                (
+                    &directory.join(&repo.name),
+                    &package_directory(&target_dir, &repo.name),
+                ),
             )
         });
         outcomes.push(record(
@@ -482,10 +508,171 @@ fn built_binaries(builds: &[(Place, &BuildStep)]) -> Result<Vec<String>> {
     Ok(binaries)
 }
 
+/// What a package was built with.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct BuiltWith {
+    /// `rustc -V` where its builds ran; none without builds
+    toolchain: Option<String>,
+    /// The SHA-256 of its builds' resolved settings ([`described`])
+    settings: String,
+    /// The version of each repo of its closure (`repo`) and of each source its
+    /// builds built in (`source`): the kind, the name and the version
+    versions: Vec<(String, String, Version)>,
+}
+
+impl BuiltWith {
+    /// What the package of the repo at `index` was built with: its `builds`
+    /// (each step with the place it built in), their cargo commands
+    /// `described`, the tree's version `tree` for every repo of its closure,
+    /// and the version of every source of `sources`, in the tree at `root`, its
+    /// builds built in.
+    ///
+    /// # Errors
+    ///
+    /// rustc or git failing, a source the list lacks, or builds that ran with
+    /// different toolchains.
+    fn of(
+        repos: &[Repo],
+        index: usize,
+        builds: &[(Place, &BuildStep)],
+        described: &[String],
+        tree: &Version,
+        (sources, root): (&sources::Sources, &Path),
+    ) -> Result<Self> {
+        let mut toolchain = None;
+        for (place, _) in builds {
+            let found = toolchain_at(&place.root)?;
+            if toolchain.get_or_insert_with(|| found.clone()) != &found {
+                bail!(
+                    "its builds ran with {} and {found}",
+                    toolchain.unwrap_or_default()
+                );
+            }
+        }
+        let mut versions: Vec<(String, String, Version)> = closure(repos, index)
+            .into_iter()
+            .map(|reached| ("repo".to_owned(), repos[reached].name.clone(), tree.clone()))
+            .collect();
+        for name in repos[index]
+            .builds
+            .iter()
+            .filter_map(|step| step.source.as_ref())
+        {
+            if !versions
+                .iter()
+                .any(|(kind, known, _)| kind == "source" && known == name)
+            {
+                let checkout = root.join(&sources.source(name)?.path);
+                versions.push((
+                    "source".to_owned(),
+                    name.clone(),
+                    sources::version(&checkout)?,
+                ));
+            }
+        }
+        Ok(Self {
+            toolchain,
+            settings: sha256(described.join("\n").as_bytes()),
+            versions,
+        })
+    }
+
+    /// The nodes of a package's listing that say this.
+    fn nodes(&self) -> Vec<KdlNode> {
+        let mut nodes = Vec::new();
+        if let Some(toolchain) = &self.toolchain {
+            nodes.push(node("toolchain", toolchain));
+        }
+        nodes.push(node("settings", &self.settings));
+        nodes.extend(
+            self.versions
+                .iter()
+                .map(|(kind, name, version)| version_node(kind, name, version)),
+        );
+        nodes
+    }
+}
+
+/// The node `kind` with the one argument `value`.
+fn node(kind: &str, value: &str) -> KdlNode {
+    let mut node = KdlNode::new(kind);
+    node.push(KdlEntry::new(value));
+    node
+}
+
+/// The node `kind` (`repo` or `source`) of `name` at `version`.
+fn version_node(kind: &str, name: &str, version: &Version) -> KdlNode {
+    let mut node = node(kind, name);
+    node.push(KdlEntry::new_prop("commit", version.commit.as_str()));
+    node.push(KdlEntry::new_prop("dirty", version.dirty));
+    node
+}
+
+/// `rustc -V` in `directory`, whose toolchain file picks the toolchain.
+///
+/// # Errors
+///
+/// When rustc fails.
+fn toolchain_at(directory: &Path) -> Result<String> {
+    let output = Command::new("rustc")
+        .current_dir(directory)
+        .arg("-V")
+        .output()
+        .context("running rustc -V")?;
+    if !output.status.success() {
+        bail!(
+            "rustc -V in {} failed: {}",
+            directory.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+/// The resolved settings of the cargo command `command`, for the settings hash:
+/// its program, arguments, directory and every variable it sets, sorted, with
+/// the check's directory `directory` and the tree `root` written as
+/// `<virtual>` and `<tree>`, so the hash does not depend on where they are.
+fn described(command: &Command, directory: &Path, root: &Path) -> String {
+    let relative = |text: &std::ffi::OsStr| {
+        text.to_string_lossy()
+            .replace(&directory.display().to_string(), "<virtual>")
+            .replace(&root.display().to_string(), "<tree>")
+    };
+    let mut variables: Vec<String> = command
+        .get_envs()
+        .map(|(key, value)| {
+            format!(
+                "{}={}",
+                key.to_string_lossy(),
+                value.map_or_else(String::new, relative)
+            )
+        })
+        .collect();
+    variables.sort();
+    let mut parts = vec![relative(command.get_program())];
+    parts.extend(command.get_args().map(relative));
+    parts.extend(
+        command
+            .get_current_dir()
+            .map(|dir| relative(dir.as_os_str())),
+    );
+    parts.extend(variables);
+    parts.join(" ")
+}
+
+/// The SHA-256 of `contents`, in hex.
+fn sha256(contents: &[u8]) -> String {
+    Sha256::digest(contents)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 /// Publish `repo`'s package into `package`, made anew: its `binaries` from
 /// `target_dir`, where image-build looks for them (a `hard_float` binary under
 /// [`FP_TRIPLE`]), and its `publish` files from its copy at `copy`; listed
-/// with their hashes in [`PACKAGE_LISTING`].
+/// with their hashes in [`PACKAGE_LISTING`], after what it was `built_with`.
 ///
 /// # Errors
 ///
@@ -494,15 +681,16 @@ fn built_binaries(builds: &[(Place, &BuildStep)]) -> Result<Vec<String>> {
 fn publish_package(
     repo: &Repo,
     binaries: &[String],
+    built_with: &BuiltWith,
     target_dir: &Path,
     hard_float: &HardFloat,
-    copy: &Path,
-    package: &Path,
+    (copy, package): (&Path, &Path),
 ) -> Result<()> {
     if package.exists() {
         fs::remove_dir_all(package)?;
     }
     let mut listing = KdlDocument::new();
+    listing.nodes_mut().extend(built_with.nodes());
     for binary in binaries {
         let triple = if hard_float.binaries.contains(binary) {
             FP_TRIPLE
@@ -542,14 +730,8 @@ fn listed(kind: &str, path: &str, source: &Path, destination: &Path) -> Result<K
         fs::create_dir_all(parent)?;
     }
     fs::write(destination, &contents)?;
-    let mut node = KdlNode::new(kind);
-    node.push(KdlEntry::new(path));
-    // shortcut: seahash finds changed packages but is no defence against forged
-    // ones; use a cryptographic hash once packages are fetched.
-    node.push(KdlEntry::new_prop(
-        "hash",
-        format!("{:016x}", seahash::hash(&contents)),
-    ));
+    let mut node = node(kind, path);
+    node.push(KdlEntry::new_prop("hash", sha256(&contents)));
     Ok(node)
 }
 
@@ -572,32 +754,91 @@ fn take(mut place: Place, repo: &Repo, directory: &Path, target_dir: &Path) -> P
     place
 }
 
-/// That the packages `repo` takes, under `target_dir`, are published and that
-/// no path or binary is in two of them.
+/// The lock of `repo`, at the version `own`, from the packages it takes under
+/// `target_dir`: the version of every repo and source they were built against,
+/// the toolchain, and each package's listing hash and settings hash. The
+/// packages must be published, built with one toolchain and against the same
+/// version of each repo and source, and no path or binary may be in two of
+/// them.
 ///
 /// # Errors
 ///
-/// A package that is missing or has a malformed listing, or a path or binary
-/// two packages hold.
-fn check_taken(repo: &Repo, target_dir: &Path) -> Result<()> {
+/// A package that is missing or has a malformed listing, packages that
+/// disagree on a version or the toolchain, or a path or binary two packages
+/// hold.
+fn lock(repo: &Repo, own: &Version, target_dir: &Path) -> Result<String> {
     let mut holders: BTreeMap<(String, String), &str> = BTreeMap::new();
+    let mut versions: Vec<(String, String, Version, &str)> = Vec::new();
+    let mut toolchain: Option<(String, &str)> = None;
+    let mut packages = Vec::new();
     for name in &repo.takes {
         let listing = package_directory(target_dir, name).join(PACKAGE_LISTING);
         let text = read_text(&listing)
             .with_context(|| format!("the package of `{name}` is not published"))?;
+        let mut settings = String::new();
         for node in document(&text)?.nodes() {
-            let [held] = exactly(arguments(node)?, "a package's entry names one path")?;
-            let key = (node.name().value().to_owned(), held);
-            if let Some(earlier) = holders.insert(key.clone(), name) {
-                bail!(
-                    "the packages of `{earlier}` and `{name}` both hold the {} `{}`",
-                    key.0,
-                    key.1
-                );
+            let kind = node.name().value();
+            let [value] = exactly(arguments(node)?, "a package's entry has one argument")?;
+            match kind {
+                "binary" | "file" => {
+                    if let Some(earlier) = holders.insert((kind.to_owned(), value.clone()), name) {
+                        bail!(
+                            "the packages of `{earlier}` and `{name}` both hold the {kind} `{value}`"
+                        );
+                    }
+                }
+                "toolchain" => match &toolchain {
+                    Some((known, earlier)) if *known != value => bail!(
+                        "the package of `{earlier}` was built with {known}, that of `{name}` with {value}"
+                    ),
+                    Some(_) => {}
+                    None => toolchain = Some((value, name)),
+                },
+                "settings" => settings = value,
+                "repo" | "source" => {
+                    let version = Version {
+                        commit: text_property(node, "commit")?.with_context(|| {
+                            format!("{}: `{value}` has no commit", listing.display())
+                        })?,
+                        dirty: flag(node, "dirty", false)?,
+                    };
+                    match versions
+                        .iter()
+                        .find(|(known_kind, known, ..)| known_kind == kind && *known == value)
+                    {
+                        Some((.., known, earlier)) if *known != version => bail!(
+                            "the package of `{earlier}` was built against {kind} `{value}` at {}, that of `{name}` at {}",
+                            known.commit,
+                            version.commit
+                        ),
+                        Some(_) => {}
+                        None => versions.push((kind.to_owned(), value, version, name)),
+                    }
+                }
+                other => bail!("{}: unknown entry `{other}`", listing.display()),
             }
         }
+        let mut package = node("package", name);
+        package.push(KdlEntry::new_prop("listing", sha256(text.as_bytes())));
+        package.push(KdlEntry::new_prop("settings", settings));
+        packages.push(package);
     }
-    Ok(())
+
+    let mut lock = KdlDocument::new();
+    lock.nodes_mut().push(version_node("repo", &repo.name, own));
+    lock.nodes_mut().extend(
+        versions
+            .iter()
+            .map(|(kind, name, version, _)| version_node(kind, name, version)),
+    );
+    if let Some((toolchain, _)) = &toolchain {
+        lock.nodes_mut().push(node("toolchain", toolchain));
+    }
+    lock.nodes_mut().extend(packages);
+    Ok(format!(
+        "// The packages `{}`'s images are made of, and what they were built with; alruna writes it.\n{lock}",
+        repo.name
+    ))
 }
 
 /// The checkouts, in the tree at `root`, of the sources of `sources` that the
@@ -1369,10 +1610,10 @@ fn flag(node: &KdlNode, key: &str, default: bool) -> Result<bool> {
 mod tests {
     use {
         super::{
-            Generated, HardFloat, Package, Place, Repo, arguments, carried_roles, check_coverage,
-            check_graph, check_taken, closure, document, materialize, package_directory,
-            parse_list, parse_packages, publish_package, reachable_crates, read, root_manifest,
-            take, used_checkouts,
+            BuiltWith, Generated, HardFloat, Package, Place, Repo, Version, arguments,
+            carried_roles, check_coverage, check_graph, closure, described, document, lock,
+            materialize, package_directory, parse_list, parse_packages, publish_package,
+            reachable_crates, read, root_manifest, sha256, take, used_checkouts,
         },
         std::{fs, path::Path},
         toml_edit::DocumentMut,
@@ -1531,14 +1772,23 @@ mod tests {
         };
         let binaries = ["mailbox".to_owned(), "compositor".to_owned()];
         let published = package_directory(&target, "bsp");
+        let tree = Version {
+            commit: "c0ffee".to_owned(),
+            dirty: true,
+        };
+        let built_with = BuiltWith {
+            toolchain: Some("rustc 1.0".to_owned()),
+            settings: "5e77".to_owned(),
+            versions: vec![("repo".to_owned(), "bsp".to_owned(), tree.clone())],
+        };
         let publish = |repo: &Repo, binaries: &[String]| {
             publish_package(
                 repo,
                 binaries,
+                &built_with,
                 &target,
                 &hard_float,
-                &scratch.join("bsp"),
-                &published,
+                (&scratch.join("bsp"), &published),
             )
         };
         publish(&bsp, &binaries).unwrap();
@@ -1562,13 +1812,21 @@ mod tests {
         assert_eq!(
             entries,
             [
+                ("toolchain", "rustc 1.0"),
+                ("settings", "5e77"),
+                ("repo", "bsp"),
                 ("binary", "aarch64-metta-none-eabi/release/mailbox"),
                 ("binary", "aarch64-metta-none-hardfloat/release/compositor"),
                 ("file", "kernel/kickstart/platform.compdl"),
             ]
             .map(|(kind, path)| (kind.to_owned(), path.to_owned()))
         );
-        assert!(listing.contains(&format!("hash=\"{:016x}\"", seahash::hash(b"elf"))));
+        assert!(listing.contains(&format!("hash=\"{}\"", sha256(b"elf"))));
+        // FIPS 180-2's test vector.
+        assert_eq!(
+            sha256(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
 
         // A binary that was not built, or a published path the copy lacks.
         publish(&bsp, &["gone".to_owned()]).unwrap_err();
@@ -1576,7 +1834,27 @@ mod tests {
         publish(&bsp, &binaries).unwrap();
 
         let image = repo(r#"repo image { takes "bsp" }"#);
-        check_taken(&image, &target).unwrap();
+        let own = Version {
+            commit: "c0ffee".to_owned(),
+            dirty: false,
+        };
+        let locked = lock(&image, &own, &target).unwrap();
+        let listing_hash = sha256(listing.as_bytes());
+        for line in [
+            "repo image commit=c0ffee dirty=#false",
+            "repo bsp commit=c0ffee dirty=#true",
+            r#"toolchain "rustc 1.0""#,
+        ] {
+            assert!(locked.contains(line), "{line} in {locked}");
+        }
+        assert!(
+            locked.contains(&format!(
+                "package bsp listing={listing_hash} settings=\"5e77\""
+            )) || locked.contains(&format!(
+                "package bsp listing=\"{listing_hash}\" settings=\"5e77\""
+            )),
+            "{locked}"
+        );
         let place = take(
             Place {
                 root: scratch.join("nucleus"),
@@ -1593,17 +1871,51 @@ mod tests {
         assert_eq!(place.artifacts, [published.join("aarch64-metta-none-eabi")]);
         assert_eq!(place.search, [scratch.join("nucleus")]);
 
-        // A package that is not published, or two that hold one binary.
-        check_taken(&repo(r#"repo image { takes "bsp" "gui" }"#), &target).unwrap_err();
+        // A package that is not published; two that hold one binary, or were
+        // built with another toolchain or against another version of a repo.
+        let both = repo(r#"repo image { takes "bsp" "gui" }"#);
+        lock(&both, &own, &target).unwrap_err();
         fs::create_dir_all(package_directory(&target, "gui")).unwrap();
-        fs::copy(
-            published.join("package.kdl"),
+        for (gui, refusal) in [
+            (listing.as_str(), "both hold"),
+            (r#"toolchain "rustc 2.0""#, "built with"),
+            ("repo bsp commit=beef", "built against"),
+        ] {
+            fs::write(package_directory(&target, "gui").join("package.kdl"), gui).unwrap();
+            let refused = lock(&both, &own, &target).unwrap_err();
+            assert!(refused.to_string().contains(refusal), "{refused}");
+        }
+        fs::write(
             package_directory(&target, "gui").join("package.kdl"),
+            r#"toolchain "rustc 1.0"; repo bsp commit=c0ffee dirty=#true; repo gui commit=c0ffee"#,
         )
         .unwrap();
-        let both = check_taken(&repo(r#"repo image { takes "bsp" "gui" }"#), &target).unwrap_err();
-        assert!(both.to_string().contains("both hold"), "{both}");
+        lock(&both, &own, &target).unwrap();
         fs::remove_dir_all(&scratch).unwrap();
+    }
+
+    /// A build's settings are described without where the check and the tree
+    /// are, with the variables in a fixed order.
+    #[test]
+    fn a_builds_settings_do_not_depend_on_where_it_runs() {
+        let describe = |directory: &str, root: &str| {
+            let mut command = std::process::Command::new("cargo");
+            command
+                .current_dir(format!("{directory}/drivers"))
+                .args(["build", &format!("--target={root}/targets/x.json")])
+                .env("RUSTFLAGS", "-C cpu")
+                .env("CARGO_TARGET_DIR", format!("{directory}/target"));
+            described(&command, Path::new(directory), Path::new(root))
+        };
+        assert_eq!(
+            describe("/tmp/v", "/home/a/tree"),
+            "cargo build --target=<tree>/targets/x.json <virtual>/drivers \
+             CARGO_TARGET_DIR=<virtual>/target RUSTFLAGS=-C cpu"
+        );
+        assert_eq!(
+            describe("/tmp/v", "/home/a/tree"),
+            describe("/w", "/src/tree")
+        );
     }
 
     /// A repo takes only the packages of repos listed before it.

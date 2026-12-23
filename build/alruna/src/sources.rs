@@ -471,6 +471,36 @@ fn is_ancestor(checkout: &Path, older: &str, newer: &str) -> Result<bool> {
         .success())
 }
 
+/// What a checkout is at: git's `HEAD` (in a jj checkout, `@-`), and whether
+/// its working copy has uncommitted changes to tracked files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Version {
+    pub commit: String,
+    pub dirty: bool,
+}
+
+/// The [`Version`] of the git checkout `checkout`.
+///
+/// # Errors
+///
+/// When git fails.
+pub fn version(checkout: &Path) -> Result<Version> {
+    Ok(Version {
+        commit: git(Some(checkout), &["rev-parse", "HEAD"])?,
+        // --no-optional-locks: reading the state does not rewrite git's index.
+        dirty: !git(
+            Some(checkout),
+            &[
+                "--no-optional-locks",
+                "status",
+                "--porcelain",
+                "--untracked-files=no",
+            ],
+        )?
+        .is_empty(),
+    })
+}
+
 /// Run git with `arguments`, in `directory` if given; its output, trimmed.
 fn git(directory: Option<&Path>, arguments: &[&str]) -> Result<String> {
     let mut command = Command::new("git");

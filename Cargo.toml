@@ -392,6 +392,8 @@ kdl = { version = "6.7", default-features = false }
 serde_json = { version = "1" }
 # alruna writes the root manifests of the virtual workspaces
 toml_edit = { version = "0.25" }
+# alruna hashes the packages and the lock file
+sha2 = { version = "0.11" }
 futures = { version = "0.3" }
 # futures-util = { version = "0.3", features = ["io"] }
 # serialport = { version = "4.0" }

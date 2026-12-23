@@ -83,7 +83,7 @@ Maintainer decisions, 2026-12-23:
   copy and the tree's recipe that makes it (`_wood-soundfont`, given the file's path), run before
   the builds.
 - Each repo publishes a package after its builds, and `vesper` assembles from packages
-  ([split.md](split.md#decisions), decision 16).
+  ([split.md](split.md#decisions), decision 16) and writes `vesper.lock` (decision 17).
 
 ## The idea
 
@@ -141,8 +141,15 @@ repo "vesper-rig" {
    Right after its builds, each repo publishes its package into `<target-dir>/packages/<repo>/`:
    every binary of the packages its builds name, at `<triple>/release/<binary>` (a hard-float
    binary under the hard-float target), and the files its `publish` nodes name, at their paths;
-   `package.kdl` lists each with the hash of its contents. A repo that `takes` packages (`vesper`)
-   first checks that each is published and that no path is in two of them; its builds then find
+   `package.kdl` lists each with the SHA-256 of its contents, after what the package was built with:
+   `rustc -V` where its builds ran, the SHA-256 of its cargo commands (program, arguments, directory
+   and variables, with the check's directory and the tree's written as `<virtual>` and `<tree>`), and
+   the version of every repo of its closure (the tree's `HEAD`, and `dirty` when the tree has
+   uncommitted changes) and of every source its builds built in (the checkout's). A repo that `takes` packages
+   (`vesper`) first checks that each is published, that they agree on the toolchain and on each
+   version, and that no path is in two of them, and writes its lock (`vesper.lock`, in its copy):
+   its own version, those versions, the toolchain, and each package's listing and settings hashes
+   ([split.md](split.md#decisions), decision 17). Its builds then find
    their image lists' paths only in its own copy and those packages, and their binaries only in the
    packages (`VESPER_ARTIFACT_DIR`, a path list).
    A build step with `source=` builds in the checkout of a source of `sources.compdl` (Wood, for
