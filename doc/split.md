@@ -20,7 +20,7 @@ Each open item has a label (`2a`, `6a`, ...); work and prompts refer to it by th
 | Order | Item | State |
 |---|---|---|
 | 1 | **4** Prove the boundaries | done 2026-12-23: `just virtual-check` passes every step, and `just test` passes |
-| 2 | **5** Assembly in `alruna` | next; fetching Wood, packages, the lock file (decisions 14, 16, 17), **5c** and **5d** are done; **5a** and **5b** are left |
+| 2 | **5** Assembly in `alruna` | fetching Wood, packages, the lock file, building from a lock (decisions 14, 16–18), **5c** and **5d** are done; **5b** waits for **2a** and step 6 (decision 19) |
 | 3 | **6a–6e** Boot set and system volume | can start any time, beside 4 and 5 |
 | 4 | **2a** The archive as a separate boot file | with 6 |
 | 5 | **7a, 7b**, then **8** The split | after 5 and 6 |
@@ -39,14 +39,14 @@ Each open item has a label (`2a`, `6a`, ...); work and prompts refer to it by th
 
 - **5** Teach `alruna` to fetch sources, write the lock file, check images and pack them ([Assembly](#assembly)). Each component builds with the `interfaces/` of its own source and of the sources it depends on, from the fetched checkouts ([virtual-manifests.md](virtual-manifests.md#decisions)). What works:
   - Fetching, for one source, Wood (decision 14). The other sources are directories of this repo until they become repos (step 8).
-  - In the virtual check, each repo publishes a package and `vesper` assembles from packages (decision 16). It refuses packages built with another toolchain or against another version of a repo, and writes `vesper.lock` (decision 17).
+  - In the virtual check, each repo publishes a package and `vesper` assembles from packages (decision 16). It refuses packages built with another toolchain or against another version of a repo, and writes `vesper-output.lock`, the record of what was built (decision 17).
   - Checking the image: image-build's import and target checks run on the packages' ELFs when `vesper`'s kickstart build bundles them.
+  - **5a** An image is built from a lock (decision 18): `alruna assemble --lock vesper-output.lock --image images/vesper.compdl` fetches the lock's packages from the store, checks them and builds the kickstart binary from them. In the virtual check, the packages an image is made of go into the store, and `vesper`'s image is built a second time from its lock, byte for byte the same.
   - **5c** The BSP's roles lists reach `vesper` from the BSP's package, which publishes them.
   - **5d** A package's settings hash does not depend on where the check or the tree is: every path in the cargo commands it hashes is under one of the two, written as `<virtual>` or `<tree>`. The BSP's package hashes the same in three check directories.
 
   What is left:
-  - **5a** Build from a lock: assemble the image from the packages `vesper.lock` names, fetching each and refusing one whose listing hash differs. Needs a place packages are kept ([Open decisions](#open-decisions)).
-  - **5b** Pack: write the boot set's archive and the system volume's packages, which makesd puts on the card. Goes with **2a** and step 6.
+  - **5b** Pack: write the boot set's archive and the system volume's packages, which makesd puts on the card. Waits for **2a** and step 6 (decision 19).
   - Open: whether every test set publishes a package. Each copies its test kernels on every run, and nothing takes them.
 
 ### Step 6: boot set and system volume
@@ -142,8 +142,20 @@ Code and other documents cite these decisions by number.
 17. **The lock file comes next, written by every virtual check.**
     - A package records what it was built with: the version of every repo of its closure (its own and every repo it depends on, directly or not), the toolchain, and a hash of its resolved build settings. Assembly refuses packages that disagree on a repo's version or on the toolchain. The SDK and interfaces commits of [Lockstep with prebuilt ELFs](#lockstep-with-prebuilt-elfs) are two of those versions.
     - Until the split, the tree's commit stands for every repo's. Wood is a checkout of its own, so its commit is its own.
-    - The virtual check writes `vesper.lock` into `vesper`'s copy on every run. Nothing reads it back yet.
+    - The virtual check writes `vesper-output.lock` into `vesper`'s copy on every run: a record of what was built, not an expectation.
     - Hashes are SHA-256, in the package listings too.
+18. **An image is built from a lock.**
+    - Until there is a remote store, packages are kept in a local store, keyed by the hash of their listing (`<store>/<repo>/<listing hash>/`). By default it is `target/package-store` in the tree, and it can be named.
+    - `alruna assemble --lock <file>` fetches the packages a lock names from the store and builds the image from them. The virtual check also runs it on the lock it has just written, and the image must be the same, byte for byte.
+    - A fetched package is checked twice: its listing must have the lock's hash, and every file must have its listing's hash. Any mismatch or missing file fails.
+19. **Packing waits for the boot set archive and the system volume.**
+    - Packing (5b) starts with **2a** and step 6. Until then every component is inside the kickstart binary, and nothing on a card loads anything else.
+    - It will be an `alruna pack` command that runs makesd as a separate process. makesd stays a tool of its own in `vesper-build`.
+20. **The virtual check only validates boundaries; a build command makes the images.**
+    - Images are built from this tree's directories for a while; not everything moves out yet.
+    - The virtual check builds, lints and tests each repo's workspace. Of the packages, it keeps only what is a boundary: `vesper`'s image is built only from what the repos it takes publish. The store, the lock and the rebuild from the lock leave it.
+    - A separate alruna command builds for a hardware or a QEMU config. It builds in the tree's own workspace, as `just build` does, and cuts each repo's package out of the outputs, using the binaries and files its manifest lists. The hardware config does everything the QEMU one does except the tests.
+    - The lock alruna writes records what was built, so it is `vesper-output.lock`. Open: whether `vesper.lock` becomes a committed expectation in `vesper` that every build is checked against, what it holds and for which configs.
 
 ## Three layers of a running system
 
@@ -294,7 +306,7 @@ Platform images:
 
 The split:
 
-- Where do package builds run, and where are packages stored?
+- Where do package builds run, and where are packages stored? Until the split, a local store in the tree (decision 18).
 
 Platforms:
 

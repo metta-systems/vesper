@@ -42,15 +42,19 @@
 //! with their hashes in `package.kdl` after what it was built with (the
 //! toolchain, its settings' hash, the versions of the repos of its closure). A
 //! repo that `takes` packages refuses packages built against different
-//! versions, writes its lock (`<repo>.lock`, in its copy), and finds its image
+//! versions, writes the record of what was built (`<repo>-output.lock`, in its
+//! copy), and finds its image
 //! lists' paths only in its own copy and those packages, and their binaries
-//! only in the packages.
+//! only in the packages. A package some repo takes goes into the package store
+//! (see [`crate::store`]); the image is then built a second time from the
+//! lock's packages, fetched from the store, and must come out the same.
 
 use {
     crate::{
         Build, Place, Settings, Virtual,
         components::{self, HardFloat},
         sources::{self, Version},
+        store,
     },
     anyhow::{Context, Result, anyhow, bail},
     kdl::{KdlDocument, KdlEntry, KdlNode},
@@ -68,7 +72,7 @@ use {
 
 /// The target the device builds and tests are made for, under the target
 /// directory.
-const TRIPLE: &str = "aarch64-metta-none-eabi";
+pub(crate) const TRIPLE: &str = "aarch64-metta-none-eabi";
 
 /// One step of a run and how it went.
 struct Outcome {
@@ -89,6 +93,7 @@ struct Outcome {
 /// source (of the list at `sources`) that cannot be brought to its ref.
 pub fn check(settings: &Settings, request: &Virtual, sources: &Path) -> Result<bool> {
     let root = env::current_dir()?;
+    let store = &root.join(&request.store);
     let directory = request
         .dir
         .clone()
@@ -185,18 +190,20 @@ pub fn check(settings: &Settings, request: &Virtual, sources: &Path) -> Result<b
         let place = place(&repos, index, &directory, checkouts);
         let image = repo_image(repo, &directory)?;
         let roles = repo_roles(repo, settings, &target_dir);
+        let lock_path = directory
+            .join(&repo.name)
+            .join(format!("{}-output.lock", repo.name));
+        let mut locked_ok = false;
         if !repo.takes.is_empty() {
-            let path = directory
-                .join(&repo.name)
-                .join(format!("{}.lock", repo.name));
             let locked = lock(repo, &tree_version, &target_dir)
-                .and_then(|text| Ok(fs::write(&path, text)?))
+                .and_then(|text| Ok(fs::write(&lock_path, text)?))
                 .and_then(|()| match &roles {
                     Ok(_) => Ok(()),
                     Err(error) => Err(anyhow!("{error:#}")),
                 });
-            if locked.is_ok() {
-                eprintln!("alruna: {}: lock in {}", repo.name, path.display());
+            locked_ok = locked.is_ok();
+            if locked_ok {
+                eprintln!("alruna: {}: lock in {}", repo.name, lock_path.display());
             }
             outcomes.push(record(
                 &logs,
@@ -246,16 +253,7 @@ pub fn check(settings: &Settings, request: &Virtual, sources: &Path) -> Result<b
                 (None, None) => place.clone(),
             };
             let step_place = take(step_place, repo, &directory, &target_dir);
-            let build = Build {
-                boards: settings.boards.to_owned(),
-                profile: step.profile.clone(),
-                target_dir: target_dir.clone(),
-                cargo_profile: CARGO_PROFILE.to_owned(),
-                features: step.features.clone(),
-                rustflags: format!("--cfg qemu {}", step.rustflags).trim().to_owned(),
-                source: None,
-                crates: step.packages.clone(),
-            };
+            let build = step_build(settings, step, &target_dir);
             for command in settings.cargo_builds(&build, &step_place)? {
                 let label = format!("build {}", step.profile);
                 commands.push(described(&command, &directory, &root));
@@ -284,6 +282,7 @@ pub fn check(settings: &Settings, request: &Virtual, sources: &Path) -> Result<b
                 ),
             )
         });
+        let published_ok = published.is_ok();
         outcomes.push(record(
             &logs,
             &repo.name,
@@ -291,6 +290,61 @@ pub fn check(settings: &Settings, request: &Virtual, sources: &Path) -> Result<b
             outcomes.len(),
             published,
         )?);
+        // A package an image is made of goes to the store, where a lock finds it.
+        if published_ok && repos.iter().any(|other| other.takes.contains(&repo.name)) {
+            let kept = store::put(
+                &repo.name,
+                &package_directory(&target_dir, &repo.name),
+                store,
+            );
+            outcomes.push(record(
+                &logs,
+                &repo.name,
+                "store package",
+                outcomes.len(),
+                kept,
+            )?);
+        }
+        if locked_ok {
+            // The image again, from the packages the lock names, fetched from the store: it must
+            // be the same, byte for byte.
+            let fetched = read_text(&lock_path)
+                .and_then(|lock| store::fetch(&lock, store, &target_dir.join("fetched")))
+                .and_then(|fetched| Ok((carried_roles(settings.bsp.roles(), &fetched)?, fetched)));
+            let fetch_outcome = match &fetched {
+                Ok(_) => Ok(()),
+                Err(error) => Err(anyhow!("{error:#}")),
+            };
+            outcomes.push(record(
+                &logs,
+                &repo.name,
+                "fetch packages from the lock",
+                outcomes.len(),
+                fetch_outcome,
+            )?);
+            if let Ok((roles, fetched)) = fetched {
+                let settings = &Settings {
+                    roles: &roles,
+                    ..*settings
+                };
+                for (place, step) in &builds {
+                    let place = made_of(place.clone(), directory.join(&repo.name), &fetched);
+                    let build = step_build(settings, step, &target_dir);
+                    for command in settings.cargo_builds(&build, &place)? {
+                        let label = format!("rebuild {} from the lock", step.profile);
+                        outcomes.push(run(&logs, &repo.name, &label, outcomes.len(), command)?);
+                    }
+                }
+                let same = same_binaries(&package_directory(&target_dir, &repo.name), &target_dir);
+                outcomes.push(record(
+                    &logs,
+                    &repo.name,
+                    "same image from the lock",
+                    outcomes.len(),
+                    same,
+                )?);
+            }
+        }
     }
 
     for (&index, checkouts) in selected.iter().zip(&checkouts) {
@@ -448,7 +502,7 @@ fn repo_roles(repo: &Repo, settings: &Settings, target_dir: &Path) -> Result<Vec
 /// # Errors
 ///
 /// A list none of `carriers`, or more than one, has.
-fn carried_roles(lists: &[String], carriers: &[PathBuf]) -> Result<Vec<PathBuf>> {
+pub(crate) fn carried_roles(lists: &[String], carriers: &[PathBuf]) -> Result<Vec<PathBuf>> {
     lists
         .iter()
         .map(|list| {
@@ -510,12 +564,54 @@ fn place(repos: &[Repo], index: usize, directory: &Path, checkouts: &[PathBuf]) 
 /// The cargo profile every build of a check is made with.
 const CARGO_PROFILE: &str = "release";
 
+/// The build of `step` into `target_dir`, for QEMU.
+fn step_build(settings: &Settings, step: &BuildStep, target_dir: &Path) -> Build {
+    Build {
+        boards: settings.boards.to_owned(),
+        profile: step.profile.clone(),
+        target_dir: target_dir.to_path_buf(),
+        cargo_profile: CARGO_PROFILE.to_owned(),
+        features: step.features.clone(),
+        rustflags: format!("--cfg qemu {}", step.rustflags).trim().to_owned(),
+        source: None,
+        crates: step.packages.clone(),
+    }
+}
+
+/// That every binary the package at `package` lists is, byte for byte, the one
+/// under `target_dir`.
+///
+/// # Errors
+///
+/// An unreadable listing or binary, or binaries that differ.
+fn same_binaries(package: &Path, target_dir: &Path) -> Result<()> {
+    let mut different = Vec::new();
+    for node in document(&read_text(&package.join(PACKAGE_LISTING))?)?.nodes() {
+        if node.name().value() != "binary" {
+            continue;
+        }
+        let [path] = exactly(arguments(node)?, "a package's entry has one path")?;
+        let read =
+            |file: PathBuf| fs::read(&file).with_context(|| format!("reading {}", file.display()));
+        if read(package.join(&path))? != read(target_dir.join(&path))? {
+            different.push(path);
+        }
+    }
+    if !different.is_empty() {
+        bail!(
+            "built from the lock's packages, these differ: {}",
+            different.join(", ")
+        );
+    }
+    Ok(())
+}
+
 /// The hard-float target, whose directory image-build finds the hard-float
 /// binaries in, beside [`TRIPLE`]'s.
 const FP_TRIPLE: &str = "aarch64-metta-none-hardfloat";
 
 /// The file of a package that lists what it holds.
-const PACKAGE_LISTING: &str = "package.kdl";
+pub(crate) const PACKAGE_LISTING: &str = "package.kdl";
 
 /// Where the package of the repo `name` is, under `target_dir`.
 fn package_directory(target_dir: &Path, name: &str) -> PathBuf {
@@ -699,7 +795,7 @@ fn described(command: &Command, directory: &Path, root: &Path) -> String {
 }
 
 /// The SHA-256 of `contents`, in hex.
-fn sha256(contents: &[u8]) -> String {
+pub(crate) fn sha256(contents: &[u8]) -> String {
     Sha256::digest(contents)
         .iter()
         .map(|byte| format!("{byte:02x}"))
@@ -775,19 +871,27 @@ fn listed(kind: &str, path: &str, source: &Path, destination: &Path) -> Result<K
 /// `place` made to take the packages `repo` takes, under `target_dir`: image
 /// lists' paths found only in the repo's copy in `directory` and the packages,
 /// and binaries only in the packages.
-fn take(mut place: Place, repo: &Repo, directory: &Path, target_dir: &Path) -> Place {
+fn take(place: Place, repo: &Repo, directory: &Path, target_dir: &Path) -> Place {
     if repo.takes.is_empty() {
         return place;
     }
-    let packages = repo
+    let packages: Vec<PathBuf> = repo
         .takes
         .iter()
-        .map(|name| package_directory(target_dir, name));
-    place.lists = [directory.join(&repo.name)]
-        .into_iter()
-        .chain(packages.clone())
+        .map(|name| package_directory(target_dir, name))
         .collect();
-    place.artifacts = packages.map(|package| package.join(TRIPLE)).collect();
+    made_of(place, directory.join(&repo.name), &packages)
+}
+
+/// `place` made to build an image of `packages`: image lists' paths found only
+/// in `own` (the assembling repo) and the packages, and binaries only in the
+/// packages.
+pub(crate) fn made_of(mut place: Place, own: PathBuf, packages: &[PathBuf]) -> Place {
+    place.lists = [own].into_iter().chain(packages.iter().cloned()).collect();
+    place.artifacts = packages
+        .iter()
+        .map(|package| package.join(TRIPLE))
+        .collect();
     place
 }
 

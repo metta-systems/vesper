@@ -25,6 +25,7 @@ mod components;
 mod config;
 mod repos;
 mod sources;
+mod store;
 
 use {
     anyhow::{Context, Result, bail},
@@ -62,6 +63,7 @@ struct Arguments {
 #[derive(argh::FromArgs)]
 #[argh(subcommand)]
 enum Action {
+    Assemble(Assemble),
     Build(Build),
     Run(Run),
     HardFloat(HardFloatList),
@@ -93,6 +95,10 @@ struct Virtual {
     /// the list of sources (default: virtual/split.compdl)
     #[argh(option, default = "PathBuf::from(\"virtual/split.compdl\")")]
     list: PathBuf,
+    /// the package store the packages images are made of go to, and a lock's
+    /// packages are fetched from (default: target/package-store)
+    #[argh(option, default = "PathBuf::from(store::DEFAULT)")]
+    store: PathBuf,
     /// the repos to build and test (default: all)
     #[argh(positional, greedy)]
     repos: Vec<String>,
@@ -190,6 +196,31 @@ struct HardFloatList {
     /// the packages built hard-float as a whole, not the binaries
     #[argh(switch)]
     packages: bool,
+}
+
+/// Build the kickstart binary with the image list `--image`, from the packages
+/// a lock names: fetched from the store, each checked against the lock and its
+/// own listing. The image list's paths are found in this tree and the packages,
+/// its binaries and the roles lists only in the packages.
+#[derive(argh::FromArgs)]
+#[argh(subcommand, name = "assemble")]
+struct Assemble {
+    /// the record of what was built (`vesper-output.lock`)
+    #[argh(option)]
+    lock: PathBuf,
+    /// the package store (default: target/package-store)
+    #[argh(option, default = "PathBuf::from(store::DEFAULT)")]
+    store: PathBuf,
+    /// the boards, joined by +
+    #[argh(option)]
+    boards: String,
+    /// the directory cargo builds in; the packages are fetched into its
+    /// `fetched`
+    #[argh(option)]
+    target_dir: PathBuf,
+    /// more rustflags, after the resolved ones (`--cfg qemu` for a QEMU image)
+    #[argh(option, default = "String::new()")]
+    rustflags: String,
 }
 
 /// Build crates with a profile for a board set.
@@ -641,6 +672,38 @@ fn main() -> Result<ExitCode> {
         verbose,
     };
     let succeeded = match arguments.action {
+        Action::Assemble(assemble) => {
+            if image.is_none() {
+                bail!("assemble needs the image list, --image");
+            }
+            let fetched = store::fetch(
+                &read(&assemble.lock)?,
+                &root.join(&assemble.store),
+                &assemble.target_dir.join("fetched"),
+            )?;
+            let roles = repos::carried_roles(bsp.roles(), &fetched)?;
+            let place = repos::made_of(Place::here(&arguments.sources)?, root.clone(), &fetched);
+            // The image is the kickstart binary with its list (decision 15 of doc/split.md).
+            let build = Build {
+                boards: assemble.boards,
+                profile: "kickstart".to_owned(),
+                target_dir: assemble.target_dir,
+                cargo_profile: "release".to_owned(),
+                features: "image".to_owned(),
+                rustflags: assemble.rustflags,
+                source: None,
+                crates: vec!["kickstart".to_owned()],
+            };
+            let settings = Settings {
+                roles: &roles,
+                ..settings(&build.boards, true)
+            };
+            let mut succeeded = true;
+            for command in settings.cargo_builds(&build, &place)? {
+                succeeded = succeeded && execute(command)?;
+            }
+            succeeded
+        }
         Action::Build(build) => {
             let place = Place::of(build.source.as_deref(), &arguments.sources)?;
             let mut succeeded = true;
