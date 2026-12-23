@@ -18,7 +18,6 @@ default = []
 
 [dependencies]
 compositor-client = { workspace = true }
-driver-protocol = { workspace = true }
 libdevice-driver = { workspace = true }
 libobject = { workspace = true }
 libuser = { workspace = true }

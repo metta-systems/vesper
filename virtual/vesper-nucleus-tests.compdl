@@ -40,7 +40,6 @@ repo "vesper-nucleus-tests" {
     crate "userspace/tests/preempt/spinner"
     crate "userspace/tests/placement/spinner"
     crate "userspace/tests/driver/probe"
-    // Also what the other test sets' programs report through
     crate "userspace/tests/driver/protocol"
     crate "userspace/tests/driver/echo"
     crate "userspace/tests/driver/echo-client"

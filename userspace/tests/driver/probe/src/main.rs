@@ -28,10 +28,10 @@ use {
     },
     driver_echo::echo_v1::{EchoV1, Exception},
     driver_echo_client::echo_v1::{self, Bindings, Client, Error},
-    driver_protocol::{AUX, AUX_UART, PL011, report},
+    driver_protocol::{AUX, AUX_UART, PL011},
     libdevice_driver::{
         DriverInit, INIT_VA, Priority, device_address, driver_compatible, driver_init,
-        driver_threads, map_device_pages,
+        driver_threads, map_device_pages, report,
     },
     libobject::{
         EventCountKey, FrameKey, IrqHandlerKey, KeyTableKey, NotificationKey, ObjectType, RawKey,

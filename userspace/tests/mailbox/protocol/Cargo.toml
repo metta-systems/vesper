@@ -1,0 +1,26 @@
+[package]
+name = "mailbox-test-protocol"
+
+description = "What mailbox-test and its client agree on: the slots of the client's table that hold the table keys and the received framebuffer Frames."
+
+authors = { workspace = true }
+categories = { workspace = true }
+documentation = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+publish = { workspace = true }
+readme = { workspace = true }
+repository = { workspace = true }
+version = { workspace = true }
+
+[dependencies]
+libdevice-driver = { workspace = true }
+libobject = { workspace = true }
+
+[lib]
+# EL0-only no_std code: no test harness or panic handler on the target.
+test = false
+harness = false
+
+[lints]
+workspace = true

@@ -1,7 +1,7 @@
 [package]
 name = "driver-protocol"
 
-description = "What driver-test and its probe driver agree on: the report key slot and the compatible strings."
+description = "What driver-test and its probe driver agree on: the compatible strings, by index."
 
 authors = { workspace = true }
 categories = { workspace = true }
@@ -12,10 +12,6 @@ publish = { workspace = true }
 readme = { workspace = true }
 repository = { workspace = true }
 version = { workspace = true }
-
-[dependencies]
-libdevice-driver = { workspace = true }
-libobject = { workspace = true }
 
 [lib]
 # EL0-only no_std code: no test harness or panic handler on the target.

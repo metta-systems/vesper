@@ -17,7 +17,6 @@ version = { workspace = true }
 default = []
 
 [dependencies]
-driver-protocol = { workspace = true }
 libdevice-driver = { workspace = true }
 libio-channel = { workspace = true }
 libmeddle-runtime = { workspace = true }

@@ -27,7 +27,6 @@ mod components {
 }
 
 use {
-    driver_protocol::{LEND_TABLE_SLOT, PLAIN_TABLE_SLOT},
     kickstart::{
         image::{BUILDER_ARCHIVE_GUARD, BootObjects},
         kickstart_init_el2,
@@ -40,6 +39,7 @@ use {
     libobject::{KeySlot, NotificationKey, Rights},
     libqemu::semihosting as semi,
     mailbox::mailbox_v1::TYPE_CODE as MAILBOX_V1,
+    mailbox_test_protocol::{LEND_TABLE_SLOT, PLAIN_TABLE_SLOT},
     nucleus::{api::key_entry::KeyEntry, objects::KeyTable},
 };
 

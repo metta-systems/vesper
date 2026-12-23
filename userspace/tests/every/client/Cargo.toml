@@ -17,7 +17,6 @@ version = { workspace = true }
 default = []
 
 [dependencies]
-driver-protocol = { workspace = true }
 echo = { workspace = true }
 echo-client = { workspace = true }
 libdevice-driver = { workspace = true }

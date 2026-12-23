@@ -1,7 +1,7 @@
 // The system services' test set: the log server's whole-image test, with its program. Until 7a
 // (doc/split.md) it is a test kernel, built on kicktest, so the set needs the nucleus's source.
 repo "metta-system-tests" {
-    depends "vesper-nucleus-tests" "metta-system"
+    depends "vesper-nucleus" "metta-system"
 
     crate "kernel/tests/log-test"
     // Also what board-test (vesper-bsp-bcm-tests) bundles

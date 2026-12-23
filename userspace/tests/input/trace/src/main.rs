@@ -12,9 +12,8 @@
 //! (`DriverInit::report`), when a boot test granted one.
 
 use {
-    driver_protocol::report,
     input_client::input_v1::{Bindings, Client, Error, Exception},
-    libdevice_driver::{DriverInit, INIT_VA, driver_init},
+    libdevice_driver::{DriverInit, INIT_VA, driver_init, report},
     libio_channel::{IoRec, NoEvent, Packet},
     liblog_client::log_println,
     libobject::{CapError, EventCountKey, RawKey},

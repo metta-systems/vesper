@@ -2,7 +2,7 @@
 // their programs. Until 7a (doc/split.md) they are test kernels, built on kicktest, so the set needs
 // the nucleus's source beside the drivers'.
 repo "vesper-drivers-tests" {
-    depends "vesper-nucleus-tests" "vesper-drivers"
+    depends "vesper-nucleus" "vesper-drivers"
 
     crate "kernel/tests/uart-test"
     crate "kernel/tests/usb-test"

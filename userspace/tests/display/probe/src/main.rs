@@ -21,8 +21,7 @@
 use {
     display::display_v1::{Exception, Format, Rotation},
     display_client::display_v1::{Bindings, Client, Error},
-    driver_protocol::report,
-    libdevice_driver::driver_init,
+    libdevice_driver::{driver_init, report},
     liblog_client::log_println,
     libobject::{NotificationKey, RawKey},
 };

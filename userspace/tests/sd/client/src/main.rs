@@ -16,10 +16,9 @@
 use {
     block_client::block_v1::{Bindings, Client},
     core::{ptr, slice},
-    driver_protocol::report,
     gpio_client::gpio_v1,
     libblock_channel::{BLOCK_BYTES, BlockChannel, HEADER_BYTES, Header, Op, Status, request},
-    libdevice_driver::{driver_init, driver_threads},
+    libdevice_driver::{driver_init, driver_threads, report},
     libio_channel::{IoRec, NoEvent, Packet},
     libobject::{EventCountKey, NotificationKey, RawKey},
     libuser::semihosting as semi,

@@ -16,10 +16,9 @@
 //! their own (`cores` in every-test's manifest), so its calls cross cores.
 
 use {
-    driver_protocol::report,
     echo::echo_v1::Exception,
     echo_client::echo_v1::{Bindings, Client, Error},
-    libdevice_driver::{CoreSet, driver_init, entry_cores},
+    libdevice_driver::{CoreSet, driver_init, entry_cores, report},
     libobject::{NotificationKey, RawKey},
     libuser::semihosting as semi,
 };

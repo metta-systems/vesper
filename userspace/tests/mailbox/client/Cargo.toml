@@ -17,7 +17,6 @@ version = { workspace = true }
 default = []
 
 [dependencies]
-driver-protocol = { workspace = true }
 libdevice-driver = { workspace = true }
 libmeddle-runtime = { workspace = true }
 libobject = { workspace = true }
@@ -25,6 +24,7 @@ libuser = { workspace = true }
 fb-client = { workspace = true }
 mailbox-client = { workspace = true }
 mailbox-impl = { workspace = true }
+mailbox-test-protocol = { workspace = true }
 power-client = { workspace = true }
 
 [[bin]]

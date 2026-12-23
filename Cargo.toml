@@ -192,6 +192,7 @@ members = [
   "userspace/tests/hello",
   "userspace/tests/irq/protocol",
   "userspace/tests/mailbox/client",
+  "userspace/tests/mailbox/protocol",
   "userspace/tests/usb/client",
   "userspace/tests/sd/client",
   "userspace/tests/pci/probe",
@@ -277,6 +278,7 @@ fp-test-protocol = { path = "userspace/tests/fp/protocol" }
 fp-trap-protocol = { path = "kernel/tests/fp-trap-protocol" }
 irq-protocol = { path = "userspace/tests/irq/protocol" }
 mailbox-impl = { path = "drivers/mailbox" }
+mailbox-test-protocol = { path = "userspace/tests/mailbox/protocol" }
 kickstart = { path = "kernel/kickstart" }
 nucleus = { path = "kernel/nucleus" }
 libcompositor-core = { path = "userspace/libs/compositor-core", package = "metta-compositor-core" }

@@ -19,7 +19,6 @@ default = []
 [dependencies]
 display = { workspace = true }
 display-client = { workspace = true }
-driver-protocol = { workspace = true }
 libdevice-driver = { workspace = true }
 # The probe's lines, its fault handler and its panic reporter.
 liblog-client = { workspace = true }

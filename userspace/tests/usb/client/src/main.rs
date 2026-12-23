@@ -16,8 +16,7 @@
 //! reads the keys' values from the data area.
 
 use {
-    driver_protocol::report,
-    libdevice_driver::{driver_init, driver_threads},
+    libdevice_driver::{driver_init, driver_threads, report},
     libio_channel::{NoEvent, Packet},
     libmeddle_runtime::IoRec,
     libobject::{EventCountKey, KeyTableKey, NotificationKey, RawKey, Rights},

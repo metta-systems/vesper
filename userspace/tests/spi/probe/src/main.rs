@@ -16,8 +16,7 @@
 //! spi-test installed. Any failure panics, which ends the QEMU run.
 
 use {
-    driver_protocol::report,
-    libdevice_driver::driver_init,
+    libdevice_driver::{driver_init, report},
     libdevicetree::{FlatTree, cell},
     libobject::{NotificationKey, RawKey},
     libuser::semihosting as semi,

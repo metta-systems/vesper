@@ -26,8 +26,7 @@ use {
         compositor_v1::{Bindings as CompositorBindings, Client as CompositorClient},
         display_layout_v1::{Bindings, Client, Error, Exception, Rotation},
     },
-    driver_protocol::report,
-    libdevice_driver::driver_init,
+    libdevice_driver::{driver_init, report},
     libobject::{EventCountKey, NotificationKey, RawKey},
     libuser::semihosting as semi,
 };

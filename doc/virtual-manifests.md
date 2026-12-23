@@ -58,7 +58,7 @@ Maintainer decisions, 2026-12-22 ([split.md](split.md#decisions), decision 15):
   (`virtual/<repo>-tests.compdl`, [split-repos.md](split-repos.md), open point 4):
   `vesper-nucleus-tests` holds the kernel tests and their programs and depends on `vesper-nucleus`;
   each other set holds the whole-image tests of its repo with their programs and depends on the
-  repo and on `vesper-nucleus-tests` (whose `driver-protocol` the programs report through).
+  repo and on `vesper-nucleus`.
 - The paths in image lists (`include`, a resource's `file`) are looked for in the list's own
   directory, then in the directories `alruna` hands in `VESPER_LIST_DIRECTORIES`: the tree's root;
   in a virtual check, the building repo's copy, then those of the repos it depends on, as for `.if`
@@ -71,6 +71,9 @@ Maintainer decisions, 2026-12-23:
 - The shell has no `draw` command; draw-demo, the window the compositor's test images move the
   cursor over, is a test program of `metta-gui-tests` (`userspace/tests/compositor/draw-demo`), so
   the shell no longer uses `metta-gui` ([COMPONENTS-46](agentic/components-design.md#components-46-the-shell-does-not-draw)).
+- No test set depends on `vesper-nucleus-tests`: a test program reports through
+  `libdevice_driver::report`, mailbox-test's table slots are in `mailbox-test-protocol` (the BSP's
+  set), and `driver-protocol` holds only driver-test's compatible indices.
 
 ## The idea
 

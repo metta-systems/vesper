@@ -2,7 +2,7 @@
 // (doc/split.md) they are test kernels, built on kicktest, so the set needs the nucleus's source
 // beside the BSP's.
 repo "vesper-bsp-bcm-tests" {
-    depends "vesper-nucleus-tests" "vesper-bsp-bcm"
+    depends "vesper-nucleus" "vesper-bsp-bcm"
 
     crate "kernel/tests/audio-test"
     crate "kernel/tests/board-test"
@@ -13,6 +13,7 @@ repo "vesper-bsp-bcm-tests" {
     crate "userspace/tests/audio/tone"
     crate "userspace/tests/display/probe"
     crate "userspace/tests/mailbox/client"
+    crate "userspace/tests/mailbox/protocol"
     crate "userspace/tests/pci/probe"
     crate "userspace/tests/spi/probe"
 

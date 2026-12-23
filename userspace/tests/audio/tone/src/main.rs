@@ -24,9 +24,8 @@
 
 use {
     audio_client::audio_v1::{Bindings, Client},
-    driver_protocol::report,
     libaudio_channel::{AudioChannel, CHANNEL_SLOTS, FRAME_BYTES, channel_at, encode_frame},
-    libdevice_driver::{DriverInit, driver_init},
+    libdevice_driver::{DriverInit, driver_init, report},
     libio_channel::{Consumer, IoRec, NoEvent, Packet, Producer},
     libobject::{EventCountKey, NotificationKey, RawKey},
 };

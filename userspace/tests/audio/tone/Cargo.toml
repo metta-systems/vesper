@@ -20,7 +20,6 @@ default = []
 audio-client = { workspace = true }
 # The tone and the capture test's pattern.
 audio-pwm-bcm2835 = { workspace = true }
-driver-protocol = { workspace = true }
 # The audio_v1 io-channel's layout and the client frame.
 libaudio-channel = { workspace = true }
 libdevice-driver = { workspace = true }

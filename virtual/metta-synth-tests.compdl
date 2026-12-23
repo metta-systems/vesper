@@ -2,7 +2,7 @@
 // program, midi-player, is metta-synth's own. Until 7a (doc/split.md) it is a test kernel, built on
 // kicktest, so the set needs the nucleus's source.
 repo "metta-synth-tests" {
-    depends "vesper-nucleus-tests" "metta-synth"
+    depends "vesper-nucleus" "metta-synth"
 
     crate "kernel/tests/midi-test"
 }

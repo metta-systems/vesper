@@ -9,9 +9,6 @@
 //! mailbox-test granted (`DriverInit::report`).
 
 use {
-    driver_protocol::{
-        COPY_SLOT, FRAME_TABLE_BITS, FRAME_TABLE_GUARD, FRAME_TABLE_SLOT, plain_table_key,
-    },
     fb_client::fb_v1::{
         Bindings as FbBindings, Client as FbClient, Error as FbError, Exception as FbException,
     },
@@ -23,6 +20,9 @@ use {
     },
     mailbox_client::mailbox_v1::{Bindings, Client, Clock, Device, Error, Exception},
     mailbox_impl::tag,
+    mailbox_test_protocol::{
+        COPY_SLOT, FRAME_TABLE_BITS, FRAME_TABLE_GUARD, FRAME_TABLE_SLOT, plain_table_key,
+    },
     power_client::power_v1::{
         Bindings as PowerBindings, Client as PowerClient, Error as PowerError,
     },
@@ -413,7 +413,7 @@ fn main(init_va: u64) -> ! {
     check_power(init);
     check_fb(init, &mailbox);
     report(revision, serial, uart_hz, uart_on);
-    driver_protocol::report(init, 0)
+    libdevice_driver::report(init, 0)
         .unwrap_or_else(|error| panic!("report failed: {:?}", error.code()));
     let park = NotificationKey::from_key(RawKey::from_wire(init.notification));
     loop {

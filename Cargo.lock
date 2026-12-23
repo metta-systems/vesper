@@ -245,7 +245,6 @@ version = "0.0.1"
 dependencies = [
  "audio-client",
  "audio-pwm-bcm2835",
- "driver-protocol",
  "metta-meddle",
  "vesper-audio-channel",
  "vesper-device-driver",
@@ -746,7 +745,6 @@ version = "0.0.1"
 dependencies = [
  "display",
  "display-client",
- "driver-protocol",
  "metta-meddle",
  "metta-meddle-runtime",
  "vesper-device-driver",
@@ -846,10 +844,6 @@ dependencies = [
 [[package]]
 name = "driver-protocol"
 version = "0.0.1"
-dependencies = [
- "vesper-device-driver",
- "vesper-objects",
-]
 
 [[package]]
 name = "driver-test"
@@ -1003,7 +997,6 @@ dependencies = [
 name = "every-client"
 version = "0.0.1"
 dependencies = [
- "driver-protocol",
  "echo",
  "echo-client",
  "metta-meddle",
@@ -1483,7 +1476,6 @@ dependencies = [
 name = "input-trace"
 version = "0.0.1"
 dependencies = [
- "driver-protocol",
  "input-client",
  "metta-meddle",
  "metta-meddle-runtime",
@@ -1621,7 +1613,6 @@ name = "layout-client"
 version = "0.0.1"
 dependencies = [
  "compositor-client",
- "driver-protocol",
  "metta-meddle",
  "vesper-device-driver",
  "vesper-objects",
@@ -1828,9 +1819,9 @@ version = "0.0.1"
 dependencies = [
  "aarch64-cpu",
  "cfg-if",
- "driver-protocol",
  "kickstart",
  "mailbox",
+ "mailbox-test-protocol",
  "nucleus",
  "vesper-address",
  "vesper-boot",
@@ -1851,16 +1842,24 @@ dependencies = [
 name = "mailbox-test-client"
 version = "0.0.1"
 dependencies = [
- "driver-protocol",
  "fb-client",
  "mailbox-client",
  "mailbox-impl",
+ "mailbox-test-protocol",
  "metta-meddle",
  "metta-meddle-runtime",
  "power-client",
  "vesper-device-driver",
  "vesper-objects",
  "vesper-user-runtime",
+]
+
+[[package]]
+name = "mailbox-test-protocol"
+version = "0.0.1"
+dependencies = [
+ "vesper-device-driver",
+ "vesper-objects",
 ]
 
 [[package]]
@@ -2724,7 +2723,6 @@ name = "sd-test-client"
 version = "0.0.1"
 dependencies = [
  "block-client",
- "driver-protocol",
  "gpio-client",
  "metta-meddle",
  "vesper-block-channel",
@@ -3070,7 +3068,6 @@ dependencies = [
 name = "spi-test-probe"
 version = "0.0.1"
 dependencies = [
- "driver-protocol",
  "metta-meddle",
  "metta-meddle-runtime",
  "spi-client",
@@ -3561,7 +3558,6 @@ dependencies = [
 name = "usb-test-client"
 version = "0.0.1"
 dependencies = [
- "driver-protocol",
  "metta-meddle",
  "metta-meddle-runtime",
  "usb-hcd-client",
