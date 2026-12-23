@@ -210,7 +210,7 @@ Provided by the [MEMORY-4](memory-design.md#memory-4-frame-memory-attributes): `
 
 #### COMPONENTS-37: include directories
 
-2026-12-01. Paths in a list are relative and never contain `..`: each is looked for in the list's own directory, then in the include directories given to the image build, in order, as with `-I` of `meddler`. `alruna` gives them (`VESPER_LIST_DIRECTORIES`): the repository root, or in a virtual check the building repo's copy and those of the repos it depends on.
+2026-12-01. Paths in a list are relative and never contain `..`: each is looked for in the list's own directory, then in the include directories given to the image build, in order, as with `-I` of `meddler`. `alruna` gives them (`VESPER_LIST_DIRECTORIES`): the repository root, or in a virtual check the building repo's copy and those of the repos it depends on; then the checkouts of the sources (`sources.compdl`), whose files a list names relative to the checkout (`wad/doom1.wad` in Wood's).
 
 #### COMPONENTS-41: a type of another interface, by its qualified name
 

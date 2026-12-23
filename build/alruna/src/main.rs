@@ -107,13 +107,20 @@ struct Place {
     search: Vec<PathBuf>,
     /// The `--config` settings cargo runs with here
     config: Vec<String>,
+    /// The checkouts of sources that image lists' paths are also looked for
+    /// in, after the search directories
+    checkouts: Vec<PathBuf>,
 }
 
 impl Place {
-    /// The directory alruna runs in, the files at the paths the profiles give.
-    fn here() -> Result<Self> {
+    /// The directory alruna runs in, the files at the paths the profiles give;
+    /// image lists also find the files of every source of the list at
+    /// `sources` in its checkout.
+    fn here(sources: &Path) -> Result<Self> {
+        let root = env::current_dir()?;
         Ok(Self {
-            root: env::current_dir()?,
+            checkouts: sources::checkouts(&root, sources)?,
+            root,
             search: vec![PathBuf::new()],
             config: Vec::new(),
         })
@@ -122,9 +129,10 @@ impl Place {
     /// Where a build runs: in the source named `source` of the list at
     /// `sources` (see [`sources::place`]), else here.
     fn of(source: Option<&str>, sources: &Path) -> Result<Self> {
-        source.map_or_else(Self::here, |name| {
-            sources::place(&env::current_dir()?, sources, name)
-        })
+        source.map_or_else(
+            || Self::here(sources),
+            |name| sources::place(&env::current_dir()?, sources, name),
+        )
     }
 
     /// Where `file` is: under the first directory that has it, else under the
@@ -161,10 +169,14 @@ impl Place {
     }
 
     /// The directories image lists' paths are looked for in, as the path list
-    /// of `VESPER_LIST_DIRECTORIES`: every search directory, in order.
+    /// of `VESPER_LIST_DIRECTORIES`: every search directory, in order, then the
+    /// sources' checkouts.
     fn list_directories(&self) -> Result<OsString> {
         Ok(env::join_paths(
-            self.search.iter().map(|search| self.root.join(search)),
+            self.search
+                .iter()
+                .map(|search| self.root.join(search))
+                .chain(self.checkouts.iter().cloned()),
         )?)
     }
 }
@@ -719,6 +731,7 @@ mod tests {
             root: PathBuf::from("/tree"),
             search: vec![PathBuf::new()],
             config: Vec::new(),
+            checkouts: Vec::new(),
         };
         assert_eq!(flags("plain", &here, ""), "-D x -C cpu");
         assert_eq!(
@@ -743,6 +756,7 @@ mod tests {
                 .map(|repo| scratch.join(repo))
                 .to_vec(),
             config: Vec::new(),
+            checkouts: vec![scratch.join("doom")],
         };
         assert_eq!(place.find("linker/l.ld"), scratch.join("rig/linker/l.ld"));
         assert_eq!(
@@ -762,17 +776,22 @@ mod tests {
                 scratch.join("build/interfaces")
             ]
         );
-        // Image lists' paths: every repo, in order, whether it has the file or not.
+        // Image lists' paths: every repo, in order, whether it has the file or
+        // not, then the sources' checkouts.
         assert_eq!(
             std::env::split_paths(&place.list_directories().unwrap()).collect::<Vec<_>>(),
-            ["own", "rig", "build"].map(|repo| scratch.join(repo))
+            ["own", "rig", "build", "doom"].map(|repo| scratch.join(repo))
         );
         let here = Place {
             root: PathBuf::from("/tree"),
             search: vec![PathBuf::new()],
             config: Vec::new(),
+            checkouts: vec![PathBuf::from("/tree/userspace/wood")],
         };
-        assert_eq!(here.list_directories().unwrap(), "/tree/");
+        assert_eq!(
+            here.list_directories().unwrap(),
+            "/tree/:/tree/userspace/wood"
+        );
         std::fs::remove_dir_all(&scratch).unwrap();
     }
 
@@ -783,6 +802,7 @@ mod tests {
             root: PathBuf::from("/v/drivers"),
             search: vec![PathBuf::from("/v/drivers")],
             config: Vec::new(),
+            checkouts: Vec::new(),
         };
         assert_eq!(
             rustflags(

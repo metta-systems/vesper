@@ -9,6 +9,10 @@ repo "metta-doom-tests" {
     crate "kernel/tests/wood-test"
     crate "userspace/tests/wood/driver"
 
+    // The SC-55 SoundFont trimmed to the IWAD's music, which wood-test bundles: made from the bank
+    // and the IWAD in Wood's checkout, which image lists also find files in
+    generated "target/wood/sc55-doom1.sf2" recipe="_wood-soundfont"
+
     build "user" "wood-test-driver" rustflags="--cfg test_image"
     build "user" "wood" source="metta-doom"
 }

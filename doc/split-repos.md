@@ -407,8 +407,10 @@ Test set (`metta-doom-tests`, [open point 4](#open-points)), in this tree today:
    `metta-gui` and `metta-synth`; the virtual check builds Wood in its checkout, patched onto the
    copies of the crates that set may use. Decided 2026-12-23 too: no test set depends on
    `vesper-nucleus-tests`; a test program reports through `libdevice_driver::report`, and
-   mailbox-test's table slots are in `mailbox-test-protocol`, in the BSP's set. Open: where a test
-   set lives after the split.
+   mailbox-test's table slots are in `mailbox-test-protocol`, in the BSP's set. wood-test names its
+   IWAD relative to Wood's checkout, which `alruna` lists after the repos, and the virtual check
+   trims the SoundFont from the bank in that checkout. Open: where a test set lives after the
+   split.
 5. **`libs/image-build` and `libs/image`.** Assembly (image-build) goes with `alruna` in
    `vesper-build`. The archive reader and `target_record!` (image) stay in the Rig because the
    runtime and Kickstart use them; the archive format itself is `build/metadata`.

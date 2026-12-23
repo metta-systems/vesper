@@ -17,6 +17,8 @@
 //!     crate "tools/makesd" host=#true          // built and tested on the host only
 //!     crate "bin/chainboot" device-tests=#false
 //!     file "linker/privileged.ld"              // a file or directory that is not a crate
+//!     generated "target/x.bin" recipe="_x"     // made in the copy by `just _x <its path>`,
+//!                                               // before the builds
 //!     build "user" "sdhci"                      // a profile and its packages; features=, rustflags=,
 //!                                               // in= (a repo it depends on, to build there),
 //!                                               // source= (a source of sources.compdl, to build
@@ -127,12 +129,35 @@ pub fn check(settings: &Settings, request: &Virtual, sources: &Path) -> Result<b
         .filter(|&index| request.repos.is_empty() || request.repos.contains(&repos[index].name))
         .collect();
     let mut outcomes = Vec::new();
+    let source_list = sources::Sources::parse(&read_text(sources)?)
+        .with_context(|| sources.display().to_string())?;
+    let checkouts = selected
+        .iter()
+        .map(|&index| used_checkouts(&repos[index], &source_list, &root))
+        .collect::<Result<Vec<_>>>()?;
+
+    // The files a recipe of the tree makes, before the builds that bundle them.
+    for &index in &selected {
+        let repo = &repos[index];
+        for generated in &repo.generated {
+            let mut command = Command::new("just");
+            command
+                .arg("--justfile")
+                .arg(root.join("Justfile"))
+                .arg("--working-directory")
+                .arg(&root)
+                .arg(&generated.recipe)
+                .arg(directory.join(&repo.name).join(&generated.path));
+            let label = format!("generate {}", generated.path);
+            outcomes.push(run(&logs, &repo.name, &label, outcomes.len(), command)?);
+        }
+    }
 
     // Every build first: an image bundles what repos listed before and after it build.
     let tree: DocumentMut = read_text(&root.join("Cargo.toml"))?.parse()?;
-    for &index in &selected {
+    for (&index, checkouts) in selected.iter().zip(&checkouts) {
         let repo = &repos[index];
-        let place = place(&repos, index, &directory);
+        let place = place(&repos, index, &directory, checkouts);
         let image = repo_image(repo, &directory)?;
         let settings = &Settings {
             image: image.as_deref(),
@@ -168,7 +193,7 @@ pub fn check(settings: &Settings, request: &Virtual, sources: &Path) -> Result<b
                             repo.name
                         );
                     };
-                    within_place = self::place(&repos, within, &directory);
+                    within_place = self::place(&repos, within, &directory, checkouts);
                     &within_place
                 }
                 (None, None) => &place,
@@ -190,9 +215,9 @@ pub fn check(settings: &Settings, request: &Virtual, sources: &Path) -> Result<b
         }
     }
 
-    for &index in &selected {
+    for (&index, checkouts) in selected.iter().zip(&checkouts) {
         let repo = &repos[index];
-        let place = place(&repos, index, &directory);
+        let place = place(&repos, index, &directory, checkouts);
         let image = repo_image(repo, &directory)?;
         let settings = &Settings {
             image: image.as_deref(),
@@ -358,8 +383,9 @@ fn repo_image(repo: &Repo, directory: &Path) -> Result<Option<PathBuf>> {
 }
 
 /// Where the repo at `index` builds: its workspace in `directory`, a profile's
-/// files found in it, then in the repos it depends on.
-fn place(repos: &[Repo], index: usize, directory: &Path) -> Place {
+/// files found in it, then in the repos it depends on; image lists' paths also
+/// in `checkouts`.
+fn place(repos: &[Repo], index: usize, directory: &Path, checkouts: &[PathBuf]) -> Place {
     Place {
         root: directory.join(&repos[index].name),
         search: closure(repos, index)
@@ -367,7 +393,25 @@ fn place(repos: &[Repo], index: usize, directory: &Path) -> Place {
             .map(|reached| directory.join(&repos[reached].name))
             .collect(),
         config: Vec::new(),
+        checkouts: checkouts.to_vec(),
     }
+}
+
+/// The checkouts, in the tree at `root`, of the sources of `sources` that the
+/// builds of `repo` build in (`source=`).
+///
+/// # Errors
+///
+/// A source the list does not have.
+fn used_checkouts(repo: &Repo, sources: &sources::Sources, root: &Path) -> Result<Vec<PathBuf>> {
+    let mut checkouts = Vec::new();
+    for name in repo.builds.iter().filter_map(|step| step.source.as_ref()) {
+        let checkout = root.join(&sources.source(name)?.path);
+        if !checkouts.contains(&checkout) {
+            checkouts.push(checkout);
+        }
+    }
+    Ok(checkouts)
 }
 
 /// Run `command`, step `number` of the run, with its output in a log under
@@ -444,6 +488,15 @@ pub struct CargoTest {
     pub features: String,
 }
 
+/// A file of the repo's copy that a recipe of the tree's Justfile makes before
+/// the builds: `just <recipe> <the file's absolute path>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Generated {
+    /// Relative to the repo's copy
+    pub path: String,
+    pub recipe: String,
+}
+
 /// A future repo.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Repo {
@@ -452,6 +505,7 @@ pub struct Repo {
     pub crates: Vec<Crate>,
     /// Files and directories that are not crates
     pub files: Vec<String>,
+    pub generated: Vec<Generated>,
     pub builds: Vec<BuildStep>,
     pub host_tests: Vec<HostTest>,
     pub cargo_tests: Vec<CargoTest>,
@@ -494,6 +548,12 @@ impl Repo {
                     });
                 }
                 "file" => repo.files.extend(values),
+                "generated" => {
+                    let [path] = exactly(values, "`generated` takes one path")?;
+                    let recipe = text_property(child, "recipe")?
+                        .with_context(|| format!("`generated \"{path}\"` needs recipe="))?;
+                    repo.generated.push(Generated { path, recipe });
+                }
                 "build" => {
                     let Some((profile, names)) = values.split_first() else {
                         bail!("`build` takes a profile and its packages");
@@ -535,7 +595,7 @@ impl Repo {
                 }
                 "clippy-features" => repo.clippy_features.extend(values),
                 other => bail!(
-                    "unknown node `{other}` (depends, crate, file, build, host-test, cargo-test, image, clippy-features)"
+                    "unknown node `{other}` (depends, crate, file, generated, build, host-test, cargo-test, image, clippy-features)"
                 ),
             }
         }
@@ -1060,8 +1120,9 @@ fn flag(node: &KdlNode, key: &str, default: bool) -> Result<bool> {
 mod tests {
     use {
         super::{
-            Package, Repo, carried_roles, check_coverage, check_graph, closure, materialize,
-            parse_list, parse_packages, reachable_crates, root_manifest,
+            Generated, Package, Repo, carried_roles, check_coverage, check_graph, closure,
+            materialize, parse_list, parse_packages, reachable_crates, root_manifest,
+            used_checkouts,
         },
         std::{fs, path::Path},
         toml_edit::DocumentMut,
@@ -1100,6 +1161,7 @@ mod tests {
                 crate "tools/makesd" host=#true
                 crate "bin/chainboot" device-tests=#false
                 file "linker/privileged.ld" "targets"
+                generated "target/x.bin" recipe="_x"
                 build "user" "sdhci" "uart"
                 build "user" "probe" rustflags="--cfg test_image" features="image" in="rig"
                 build "user" "wood" source="metta-doom"
@@ -1126,6 +1188,13 @@ mod tests {
             ]
         );
         assert_eq!(parsed.files, ["linker/privileged.ld", "targets"]);
+        assert_eq!(
+            parsed.generated,
+            [Generated {
+                path: "target/x.bin".to_owned(),
+                recipe: "_x".to_owned()
+            }]
+        );
         assert_eq!(parsed.builds[0].profile, "user");
         assert_eq!(parsed.builds[0].packages, ["sdhci", "uart"]);
         assert_eq!(parsed.builds[0].rustflags, "");
@@ -1161,6 +1230,8 @@ mod tests {
             "repo a { crate x host=1 }",
             "repo a { build }",
             "repo a { build user p in=b source=c }",
+            "repo a { generated x }",
+            "repo a { generated x y recipe=r }",
             "repo a { host-test p }",
             "repo a { image }",
             "repo a { image x; image y }",
@@ -1292,6 +1363,35 @@ mod tests {
             Some("deny")
         );
         assert_eq!(manifest["profile"]["release"]["lto"].as_bool(), Some(true));
+    }
+
+    /// Image lists find the files of the sources a repo builds in, once each;
+    /// a source the list lacks is refused.
+    #[test]
+    fn a_repo_lists_the_checkouts_of_the_sources_it_builds_in() {
+        let sources = crate::sources::Sources::parse(
+            r#"tree git="t"
+            source "doom" path="userspace/wood" git="g" ref="main""#,
+        )
+        .unwrap();
+        let builds = repo(
+            r#"repo tests {
+                build "user" "driver"
+                build "user" "wood" source="doom"
+                build "user" "tools" source="doom"
+            }"#,
+        );
+        assert_eq!(
+            used_checkouts(&builds, &sources, Path::new("/tree")).unwrap(),
+            [Path::new("/tree/userspace/wood")]
+        );
+        assert!(
+            used_checkouts(&repo("repo a"), &sources, Path::new("/tree"))
+                .unwrap()
+                .is_empty()
+        );
+        let unknown = repo(r#"repo a { build "user" "x" source="other" }"#);
+        used_checkouts(&unknown, &sources, Path::new("/tree")).unwrap_err();
     }
 
     /// What a source built for a repo is patched onto: only the crates of the

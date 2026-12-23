@@ -74,6 +74,14 @@ Maintainer decisions, 2026-12-23:
 - No test set depends on `vesper-nucleus-tests`: a test program reports through
   `libdevice_driver::report`, mailbox-test's table slots are in `mailbox-test-protocol` (the BSP's
   set), and `driver-protocol` holds only driver-test's compatible indices.
+- An image list names a file of a source relative to the source's checkout (wood-test's IWAD is
+  `wad/doom1.wad`). After the search directories, `VESPER_LIST_DIRECTORIES` lists the checkouts:
+  in the tree, of every source of `sources.compdl`; in a virtual check, of the sources the repo's
+  builds build in (`source=`). The SoundFont bank is a submodule of vesper-doom, so it comes with
+  the checkout.
+- The virtual check trims Wood's SoundFont itself: a repo's `generated` node names a file of its
+  copy and the tree's recipe that makes it (`_wood-soundfont`, given the file's path), run before
+  the builds.
 
 ## The idea
 
@@ -123,7 +131,8 @@ repo "vesper-rig" {
      table and joins as a member;
    - the tree's `Cargo.lock`, `rust-toolchain.toml` and `clippy.toml`, and a `.cargo/config.toml`
      whose test runner is the tree's `just _test-runner` (the CI recipes of `vesper-build`).
-4. **Build and test.** Every build of every repo first, in list order, into one target directory
+4. **Build and test.** The files the repos' `generated` nodes name first, each made in its repo's
+   copy by a recipe of the tree's Justfile. Then every build of every repo, in list order, into one target directory
    that all repos share (so `-Zbuild-std` builds `core` once, and an image finds the binaries of the
    repos it bundles); then per repo the target clippy, the device tests and the host tests. Every
    step's output goes to a log; the run continues past failures and ends with a list of them.
@@ -174,14 +183,9 @@ building repo's copy and those of the repos it depends on (`VESPER_LIST_DIRECTOR
 names a file of a repo outside them fails in a copy; for `vesper`, which takes built packages,
 finding those files is step 5's fetch.
 
-`just virtual-check` still fails on two steps:
-
-- `vesper`'s build of the kickstart binary (in `vesper-nucleus`'s workspace): `images/vesper.compdl`
-  includes `kernel/kickstart/platform.compdl`, which is the BSP's, and `vesper` does not depend on
-  the BSP. Behind it, not reached yet: the font (`metta-gui`'s);
-- `metta-doom-tests`' clippy: Wood's test kernel names the IWAD in Wood's checkout
-  (`userspace/wood/wad/doom1.wad`), which is in none of the set's directories. Behind it, not
-  reached yet: the SoundFont, a build output of the tree (`target/wood/sc55-doom1.sf2`).
+`just virtual-check` still fails on one step: `vesper`'s build of the kickstart binary (in
+`vesper-nucleus`'s workspace). `images/vesper.compdl` includes `kernel/kickstart/platform.compdl`,
+which is the BSP's, and `vesper` does not depend on the BSP.
 
 ## Open questions
 

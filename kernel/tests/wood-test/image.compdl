@@ -67,9 +67,10 @@ program "wood" {
     resources "doom1_wad"
 }
 
-// The shareware Doom v1.9 IWAD (see userspace/wood/wad/README.md), which Wood
-// serves to the engine as `doom1.wad`.
-resource "doom1_wad" file="userspace/wood/wad/doom1.wad"
+// The shareware Doom v1.9 IWAD (see wad/README.md in Wood's checkout), which
+// Wood serves to the engine as `doom1.wad`. The path is relative to the
+// checkout, which alruna lists among the list directories.
+resource "doom1_wad" file="wad/doom1.wad"
 
 // The MIDI synthesiser: Wood's music. Wood's playback Thread sends it the
 // engine's songs and pulls each period's rendered frames on midi_synth_v1's

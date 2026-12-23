@@ -1546,16 +1546,17 @@ _synth-fp-vectorized: (_build-midi-synth-fp boards 'qemu')
     echo "mix_run: $total instructions, $multiplies fmul and $adds fadd on two f64 lanes"
     [ "$multiplies" -gt 0 ] && [ "$adds" -gt 0 ] || { echo "the f64 mixing loop is not vectorized"; exit 1; }
 
-# Trim the SC-55 SoundFont to the programs and drum notes of the shareware IWAD's music (AUDIO-17), into target/wood/sc55-doom1.sf2: wad-music (in Wood's checkout, brought to its ref first) exports the songs as MIDI, converted by Room's mus2midi as the game does, and sf2-trim keeps what they play
-_wood-soundfont: _alruna
+# Trim the SC-55 SoundFont to the programs and drum notes of the shareware IWAD's music (AUDIO-17), into `output` (target/wood/sc55-doom1.sf2; the virtual check gives a path in metta-doom-tests' copy), with the songs beside it in `music/`: wad-music (in Wood's checkout, brought to its ref first) exports the songs as MIDI, converted by Room's mus2midi as the game does, and sf2-trim keeps what they play
+_wood-soundfont output=wood_soundfont: _alruna
     #!/usr/bin/env bash
     set -euo pipefail
-    rm -rf "{{ wood_music }}"
+    music="{{ parent_directory(output) / 'music' }}"
+    rm -rf "$music"
     CARGO_TARGET_DIR="{{ target_root }}" {{ alruna }} run --source metta-doom -- \
-      cargo run -q -p wad-music -- --wad "{{ justfile_directory() / 'userspace/wood/wad/doom1.wad' }}" --out-dir "{{ wood_music }}"
+      cargo run -q -p wad-music -- --wad "{{ justfile_directory() / 'userspace/wood/wad/doom1.wad' }}" --out-dir "$music"
     cargo run -q -p sf2-trim -- \
       --soundfont "{{ sc55_soundfont }}" \
-      --output "{{ wood_soundfont }}" "{{ wood_music }}"/*.mid
+      --output "{{ output }}" "$music"/*.mid
 
 # Trim GeneralUser GS to the programs and drum notes of the MIDI synthesiser's test song (AUDIO-17), into the committed test bank (userspace/midi-synth/fixtures/wtk1-prelude1.sf2): run it after changing the song (a MIDI file given as `song` replaces it first, e.g. `just _midi-test-soundfont new.mid`). GeneralUser GS is downloaded once, from the pinned commit, and checked by SHA-256
 _midi-test-soundfont song=midi_test_song:

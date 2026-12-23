@@ -104,6 +104,21 @@ impl Sources {
     }
 }
 
+/// Where the sources of the list at `list` are checked out in the tree at
+/// `root`, in list order, whether they are there yet or not.
+///
+/// # Errors
+///
+/// An unreadable or malformed list.
+pub fn checkouts(root: &Path, list: &Path) -> Result<Vec<PathBuf>> {
+    let sources = Sources::parse(&read_text(list)?).with_context(|| list.display().to_string())?;
+    Ok(sources
+        .list
+        .iter()
+        .map(|source| root.join(&source.path))
+        .collect())
+}
+
 /// Where the source `name` of the list at `list` builds, brought to its ref:
 /// cargo runs in its checkout, with the patch onto this tree at `root` and a
 /// lock file of its own under `root`'s `target/sources`. A profile's files
@@ -175,6 +190,7 @@ pub fn patched_place(root: &Path, list: &Path, name: &str, onto: Onto<'_>) -> Re
     Ok(Place {
         search: [checkout.clone()].into_iter().chain(onto.search).collect(),
         root: checkout,
+        checkouts: Vec::new(),
         // shortcut: -Zbuild-std resolves the standard library with these
         // patches too and warns that each went unused there; harmless noise
         // until build-std stops taking config patches.
