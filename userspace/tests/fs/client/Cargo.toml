@@ -1,0 +1,34 @@
+[package]
+name = "fs-test-client"
+
+description = "The program of fs-test: finds, reads and lists the files of the card's FAT32 partition through fs_v1, and checks the requests the server must refuse."
+
+authors = { workspace = true }
+categories = { workspace = true }
+documentation = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+readme = { workspace = true }
+repository = { workspace = true }
+version = { workspace = true }
+
+publish = false
+
+[dependencies]
+fs-client = { workspace = true }
+libdevice-driver = { workspace = true }
+libfs-channel = { workspace = true }
+libio-channel = { workspace = true }
+libobject = { workspace = true }
+libuser = { workspace = true }
+
+[[bin]]
+name = "fs-test-client"
+test = false
+
+[build-dependencies]
+# Records the imports in the ELF (build.rs).
+libmeddle = { workspace = true }
+
+[lints]
+workspace = true

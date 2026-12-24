@@ -19,6 +19,5 @@ leaves a one-line marker in [components-completed.md](components-completed.md).
 - [ ] `pcie-brcmstb`: pass the node's `brcm,vdm-qos-map`/`brcm,fifo-qos-map`, `max-link-speed`, `aspm-no-l0s` and `brcm,clkreq-mode` instead of assuming the boards' values.
 - [ ] Move endpoint-test's fixture init pages and hand-wired Invocations onto the init record and the generated-interface import wiring Kickstart gives drivers (`DriverInit`, `imports.if`).
 - [ ] Move the Bounce fixture (sync-test, ppc-test, via `libkicktest::bounce`) onto EL0 components where it does not need EL1 register access.
-- [ ] A read-only filesystem over `block_v1` (FAT32 first, [split decision 21](../split.md#decisions)), with a file-finding interface, on the way to Mimisbrunnr's own storage interface; the readers are done (COMPONENTS-47), then:
-  - [ ] COMPONENTS-48: `fs_v1`, `libs/fs-channel` and the `fat-fs` component in metta-system, importing `block_v1 via role sd_card`; an `fs-test` kernel on QEMU raspi3b with a makesd card, in `just test`.
+- [ ] A read-only filesystem over `block_v1` (FAT32 first, [split decision 21](../split.md#decisions)), with a file-finding interface, on the way to Mimisbrunnr's own storage interface; the readers and the server are done (COMPONENTS-47, COMPONENTS-48), then:
   - [ ] COMPONENTS-49: the shell's `ls` and `cat`, `fat-fs` in Vesper's image, `sdhost-bcm2835` in the platform list; `_test-shell` boots with a card and checks both.

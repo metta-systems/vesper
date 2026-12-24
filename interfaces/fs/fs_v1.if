@@ -1,0 +1,27 @@
+#
+# SPDX-License-Identifier: BlueOak-1.0.0
+# Copyright (c) Berkus Decker <berkus+vesper@metta.systems>
+#
+## A read-only filesystem. The requests travel over the io-channel as a queue
+## (`libs/fs-channel`), as `block_v1`'s do: the client puts each request, a
+## header and its buffers in the channel's data pages, on the channel, calls
+## `submitted`, and waits on the channel's `EventCount` for the requests to
+## come back with their outcome in the header. A request finds a path, reads a
+## file from an offset, or lists a directory from an index. A file or a
+## directory is named by its node, which stays valid as long as the volume
+## does: nothing is opened or closed. Names match without regard to ASCII case.
+## Prototype: edited in place.
+local interface fs_v1
+{
+    ## The io-channel requests travel on: a control page and sixteen data pages,
+    ## shared by each client and the server.
+    channel 16;
+
+    ## Every function receives the badge of the key it was called through: the
+    ## server finds the caller's channel by it.
+    badged;
+
+    ## Serve every request the caller put on its channel, in order, and hand
+    ## each one back before returning.
+    submitted();
+}

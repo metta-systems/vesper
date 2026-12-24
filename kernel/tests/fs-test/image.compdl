@@ -1,0 +1,36 @@
+// Kickstart's boot set: the nucleus and its privileged components.
+include "kernel/kickstart/boot.compdl"
+
+// What fs-test bundles (see vesper-image-build): the SDHCI component, which
+// holds QEMU's card on the Arasan controller, the filesystem server reading
+// it, and a test client of the server. Both are programs: Kickstart starts
+// them at boot, without a device tree node.
+
+// The mailbox component, through which the controller may learn its base
+// clock.
+driver "mailbox" {
+    binary "mailbox"
+    shares-kernel-page #true
+}
+
+driver "sd" {
+    binary "sdhci"
+    memory 131072
+}
+
+// Imports block_v1 through the `sd_card` role.
+program "fat_fs" {
+    binary "fat-fs"
+}
+
+// Imports fs_v1 from fat_fs.
+program "client" {
+    binary "fs-test-client"
+}
+
+// The root dispatcher: Kickstart binds it once every other program and driver
+// is loaded, and registers the boot Thread with it.
+program "dispatcher" {
+    binary "root-dispatcher"
+    dispatcher #true
+}

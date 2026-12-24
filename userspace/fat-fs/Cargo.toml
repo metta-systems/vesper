@@ -1,0 +1,40 @@
+[package]
+name = "fat-fs"
+
+description = "The read-only filesystem server: the card's first FAT32 partition, read through block_v1 and served on fs_v1's request queue."
+
+authors = { workspace = true }
+categories = { workspace = true }
+documentation = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+readme = { workspace = true }
+repository = { workspace = true }
+version = { workspace = true }
+
+publish = false
+
+[dependencies]
+block-client = { workspace = true }
+fs = { workspace = true }
+libblock-channel = { workspace = true }
+libdevice-driver = { workspace = true }
+libfat = { workspace = true }
+libfs-channel = { workspace = true }
+libio-channel = { workspace = true }
+liblog-client = { workspace = true }
+libmbr = { workspace = true }
+libmeddle-runtime = { workspace = true }
+libobject = { workspace = true }
+libuser = { workspace = true }
+
+[[bin]]
+name = "fat-fs"
+test = false
+
+[build-dependencies]
+# Records the imports in the ELF (build.rs).
+libmeddle = { workspace = true }
+
+[lints]
+workspace = true

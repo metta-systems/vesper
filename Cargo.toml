@@ -74,6 +74,8 @@ members = [
   "interfaces/dma/server",
   "interfaces/fb/client",
   "interfaces/fb/server",
+  "interfaces/fs/client",
+  "interfaces/fs/server",
   "interfaces/gpio/client",
   "interfaces/gpio/server",
   "interfaces/input/client",
@@ -102,6 +104,7 @@ members = [
   "kernel/tests/panel-test",
   "kernel/tests/display-test",
   "kernel/tests/every-test",
+  "kernel/tests/fs-test",
   "kernel/tests/placement-test",
   "kernel/tests/layout-test",
   "kernel/tests/board-test",
@@ -130,6 +133,7 @@ members = [
   "libs/devicetree",
   "libs/exception",
   "libs/fat",
+  "libs/fs-channel",
   "libs/graphics",
   "libs/image",
   "libs/image-build",
@@ -197,6 +201,7 @@ members = [
   "userspace/tests/mailbox/protocol",
   "userspace/tests/usb/client",
   "userspace/tests/sd/client",
+  "userspace/tests/fs/client",
   "userspace/tests/pci/probe",
   "userspace/tests/audio/tone",
   "userspace/tests/audio/midi-player",
@@ -222,6 +227,8 @@ members = [
   "userspace/midi-synth",
   "userspace/midi-synth/fp",
   "userspace/midi-synth/protocol",
+  # The read-only filesystem server
+  "userspace/fat-fs",
   # The log server component and the client library
   "userspace/log-server",
   "libs/heap",
@@ -291,6 +298,7 @@ libdevice-driver = { path = "libs/device-driver", package = "vesper-device-drive
 libdevicetree = { path = "libs/devicetree", package = "vesper-devicetree" }
 libexception = { path = "libs/exception", package = "vesper-exceptions" }
 libfat = { path = "libs/fat", package = "vesper-fat" }
+libfs-channel = { path = "libs/fs-channel", package = "vesper-fs-channel" }
 libkernel-state = { path = "libs/kernel-state", package = "vesper-kernel-state" }
 libimage = { path = "libs/image", package = "vesper-image" }
 libimage-build = { path = "libs/image-build", package = "vesper-image-build" }
@@ -341,6 +349,8 @@ power = { path = "interfaces/power/server" }
 power-client = { path = "interfaces/power/client" }
 fb = { path = "interfaces/fb/server" }
 fb-client = { path = "interfaces/fb/client" }
+fs = { path = "interfaces/fs/server" }
+fs-client = { path = "interfaces/fs/client" }
 pci = { path = "interfaces/pci/server" }
 pci-client = { path = "interfaces/pci/client" }
 fdt-rs = { version = "0.4", default-features = false }

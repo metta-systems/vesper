@@ -1,0 +1,6 @@
+#
+# SPDX-License-Identifier: BlueOak-1.0.0
+# Copyright (c) Berkus Decker <berkus+vesper@metta.systems>
+#
+# The files of the card, from the filesystem server.
+uses fs_v1 via component fat_fs { submitted }

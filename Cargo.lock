@@ -1087,6 +1087,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4443176a9f2c162692bd3d352d745ef9413eec5782a80d8fd6f8a1ac692a07f7"
 
 [[package]]
+name = "fat-fs"
+version = "0.0.1"
+dependencies = [
+ "block-client",
+ "fs",
+ "metta-meddle",
+ "metta-meddle-runtime",
+ "vesper-block-channel",
+ "vesper-device-driver",
+ "vesper-fat",
+ "vesper-fs-channel",
+ "vesper-io-channel",
+ "vesper-log-client",
+ "vesper-mbr",
+ "vesper-objects",
+ "vesper-user-runtime",
+]
+
+[[package]]
 name = "fatfs"
 version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1323,6 +1342,52 @@ name = "fp-worker"
 version = "0.0.1"
 dependencies = [
  "fp-test-protocol",
+ "vesper-objects",
+ "vesper-user-runtime",
+]
+
+[[package]]
+name = "fs"
+version = "0.0.1"
+dependencies = [
+ "metta-meddle",
+ "metta-meddle-runtime",
+]
+
+[[package]]
+name = "fs-client"
+version = "0.0.1"
+dependencies = [
+ "fs",
+ "metta-meddle",
+ "metta-meddle-runtime",
+]
+
+[[package]]
+name = "fs-test"
+version = "0.0.1"
+dependencies = [
+ "cfg-if",
+ "fs",
+ "kickstart",
+ "vesper-boot",
+ "vesper-cpu",
+ "vesper-image",
+ "vesper-image-build",
+ "vesper-kicktest",
+ "vesper-objects",
+ "vesper-qemu",
+]
+
+[[package]]
+name = "fs-test-client"
+version = "0.0.1"
+dependencies = [
+ "fs-client",
+ "metta-meddle",
+ "vesper-device-driver",
+ "vesper-fs-channel",
+ "vesper-io-channel",
  "vesper-objects",
  "vesper-user-runtime",
 ]
@@ -3791,6 +3856,13 @@ dependencies = [
  "display-client",
  "vesper-device-driver",
  "vesper-objects",
+]
+
+[[package]]
+name = "vesper-fs-channel"
+version = "0.0.1"
+dependencies = [
+ "vesper-io-channel",
 ]
 
 [[package]]

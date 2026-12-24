@@ -1,11 +1,14 @@
-// The system services' test set: the log server's whole-image test, with its program. Until 7a
-// (doc/split.md) it is a test kernel, built on kicktest, so the set needs the nucleus's source.
+// The system services' test set: the log server's and the filesystem server's whole-image tests,
+// with their programs. Until 7a (doc/split.md) they are test kernels, built on kicktest, so the
+// set needs the nucleus's source; fs-test bundles the SDHCI driver too.
 repo "metta-system-tests" {
-    depends "vesper-nucleus" "metta-system"
+    depends "vesper-nucleus" "metta-system" "vesper-drivers"
 
     crate "kernel/tests/log-test"
+    crate "kernel/tests/fs-test"
     // Also what board-test (vesper-bsp-bcm-tests) bundles
     crate "userspace/tests/log/probe"
+    crate "userspace/tests/fs/client"
 
-    build "user" "log-probe" rustflags="--cfg test_image"
+    build "user" "log-probe" "fs-test-client" rustflags="--cfg test_image"
 }
