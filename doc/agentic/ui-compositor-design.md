@@ -197,7 +197,7 @@ flowchart LR
   Hover produces enter and leave events. Keyboard events go to the focused window
   as physical codes; modifier keys are ordinary `Key` records for the physical press and
   release, and the client tracks which modifiers are active. Keymaps and key repeat stay in the
-  consumer, as Q-INPUT-2 recommends (still open). Compositor chords (Alt-drag to move)
+  consumer ([INPUT-11](input-design.md#input-11-repeat-and-keymaps-are-consumer-side-libraries)). Compositor chords (Alt-drag to move)
   are consumed before delivery. Hit-testing uses window rectangles. Pointer motion
   is coalesced into one event per client per `Sync` frame. Wood
   (`userspace/wood/vesper`) is the first client that reads the channel: it maps

@@ -14,7 +14,7 @@ in [usb-design.md](usb-design.md).
 
 Consumers in scope:
 
-- a console, where key events become bytes for a shell,
+- a console, where key events become the `Text` and `Key` records a shell reads,
 - a graphical compositor, which routes events to windows
   ([ui-compositor-design.md](ui-compositor-design.md)).
 
@@ -57,14 +57,48 @@ channel's life and never reused.
 
 ## INPUT-8: the console is an adapter
 
-2026-10-29. The console is an adapter that presents a serial-compatible byte
-channel to the shell. Not chosen: the shell consuming events directly.
+2026-12-25. The shell consumes events directly: its console input is `Text` and
+`Key` records (INPUT-10) on `console_v1`
+([COMPONENTS-53](components-design.md#components-53-the-shells-console-is-console_v1-bound-by-its-starter)).
+The console adapter turns a source's input into those records and is a library
+linked into the component that owns the source, not a component between it and
+the shell: the terminal maps its window's `Key` records through the keymap, and the
+PL011's front decodes received bytes
+([LOGGING-17](logging-design.md#logging-17-received-bytes-go-to-the-fronts-console-client)).
+Not chosen: a serial-compatible byte channel to the shell (the 2026-10-29 answer).
 
 ## INPUT-9: the compositor routes input
 
 2026-10-18, with UI-COMPOSITOR-4. Routing (focus, pointer, grabs) belongs to
 the compositor; a separate `inputd`-style router is future work
 (N-UI-COMPOSITOR-1).
+
+## INPUT-10: `Text` carries only text
+
+2026-12-25. A `Text` record carries one Unicode scalar of typed text in `value`,
+never a control character. Enter, Backspace, Tab, Escape, the cursor and editing
+keys, and keys pressed with Control come as `Key` records of the Keyboard page, the
+consumer tracking the modifiers as for any `Key`: Ctrl-C is Left Control down,
+then C down. An adapter that has no physical keys (the PL011's front) sends each
+such key as a down and an up.
+
+## INPUT-11: repeat and keymaps are consumer-side libraries
+
+2026-12-25. Key repeat and keyboard layouts are libraries each consumer links,
+since they differ per consumer: the terminal's console adapter and Wood each apply
+their own. Producers stay plain decoders
+and send only presses and releases (value 0 and 1). Not chosen: repeat and layout
+in the producer driver (simpler for one consumer, but the policy repeats in every
+driver).
+
+## INPUT-12: overflow drops the newest, marks it, and the consumer resynchronises
+
+2026-12-25. A producer that finds no empty buffer posted drops the newest frame and
+counts it; its next delivery starts with `Dropped`, and the consumer rebuilds its
+state from the producer's snapshot (see Behaviour rules). The producer never blocks,
+and the loss is visible. Not chosen: dropping the oldest, as Fuchsia does (keeps
+the latest state, but the loss is silent unless the consumer compares sequence
+numbers).
 
 ## Prior art
 
@@ -150,9 +184,11 @@ Kinds (the wire number in parentheses; zero is never a kind):
 - `Focus` (8), `Enter` (9), `Leave` (10), `ResizeOffer` (11), `CloseRequest` (12): window notifications the
   compositor sends to its clients ([ui-compositor-design.md](ui-compositor-design.md)).
   Producers never emit them.
+- `Text` (13): one Unicode scalar of typed text in `value`, never a control
+  character (INPUT-10). Console adapters emit it; an IME's committed characters
+  will too.
 
-Reserved for later: `Touch` (contact id), `Text` (committed characters from an
-IME), `Switch` (lid, tablet mode).
+Reserved for later: `Touch` (contact id), `Switch` (lid, tablet mode).
 
 Codes use HID usages (INPUT-2) on these pages in v1: Generic Desktop 0x01, Keyboard 0x07,
 LED 0x08, Button 0x09, Consumer 0x0C and Digitizer 0x0D. A keyboard `code` is the raw
@@ -204,8 +240,7 @@ functions ([usb-design.md](usb-design.md)).
   `libs/serial-channel` does. The next delivery starts with `Dropped`. The consumer
   resynchronises from a state snapshot, a Call that returns the key bitmap and axis
   values through the data area, as `SYN_DROPPED` is followed by a state read.
-  Without this, a lost key-up leaves a key stuck. The policy itself is
-  Q-INPUT-1, still open.
+  Without this, a lost key-up leaves a key stuck (INPUT-12).
 - **Timestamps** (INPUT-6) are read from the clock when the producer handles the device
   interrupt. The host controller completes transfers by interrupt, so a producer's
   interrupt Thread reads the clock when it services a report's interrupt, with no
@@ -220,13 +255,17 @@ functions ([usb-design.md](usb-design.md)).
 
 ## Consumers
 
-**Console.** An adapter turns `Key` events into bytes: keymap, modifiers, Ctrl and
-Alt, escape sequences for cursor keys. It presents the byte channel the shell reads
-today, so the shell is unchanged. Keymaps are static tables, optionally generated at
-build time from xkb data, not parsed at runtime (INPUT-8). Serial input joins the same path: the log server owns
-the PL011 and puts received bytes into the input events (LOGGING-11 in
-[logging-design.md](logging-design.md)), and the adapter turns them back into the
-shell's bytes.
+**Console.** The shell reads `Text` and `Key` records on `console_v1` (INPUT-8,
+INPUT-10). Two adapters, both libraries, produce them:
+
+- the terminal's: a window's `Key` records through a keymap and the modifiers
+  and the repeat library (INPUT-11).
+  A key that makes text becomes a `Text` record; a control key stays a `Key`.
+  Keymaps are static tables, optionally generated at build time from xkb data, not
+  parsed at runtime;
+- the PL011 front's: received bytes, UTF-8 into `Text` records, control bytes and
+  ANSI escape sequences (`ESC [ A` and the like) into `Key` downs and ups
+  ([LOGGING-17](logging-design.md#logging-17-received-bytes-go-to-the-fronts-console-client)).
 
 **Compositor.** Consumes the same record and routes it (see
 [ui-compositor-design.md](ui-compositor-design.md)). Pointer acceleration and focus

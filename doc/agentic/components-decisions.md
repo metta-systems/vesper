@@ -60,3 +60,5 @@ Not decisions to make now and not planned work; revisit only if the project need
   in Nemesis, would convert the tree once into a namespace of typed entries
   that components look up by name (a node's path, a property), shared
   read-only, so no driver carries the blob or parses it.
+- **N-COMPONENTS-10: chainboot writes what it was sent to the card.** The host could also say that an archive sent over the serial line replaces the card's copy, once its checksum is checked, so the card keeps the last build. The filesystem server is read-only, so whatever writes the file needs a filesystem that writes.
+- **N-COMPONENTS-11: a launcher for GUI programs.** The terminal (COMPONENTS-54) and other GUI programs are started by a launcher, which asks the component loader to start them; what the launcher is and how it lists the programs is defined later.

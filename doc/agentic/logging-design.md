@@ -1,12 +1,12 @@
 # Logging design (several components, one PL011)
 
-The numbered sections are the maintainer's decisions (LOGGING-1 to LOGGING-15);
+The numbered sections are the maintainer's decisions (LOGGING-1 to LOGGING-18);
 the sections after them describe the log server as built. The log server in
 wood-test, with the compositor, Wood, the MIDI synthesiser, the audio driver and
 the three USB components as clients, and Wood's music summary, is built and
 checked in QEMU, as are the `PANICKED:` and `FAULT:` reports; the board checks
-are pending. The one open logging question, the DebugConsole byte transport, is
-in [logging-decisions.md](logging-decisions.md); open tasks are in
+are pending. The open logging questions are in
+[logging-decisions.md](logging-decisions.md); open tasks are in
 [logging-implementation-plan.md](logging-implementation-plan.md), finished ones
 in [logging-completed.md](logging-completed.md). `log_v1` is a prototype
 interface and is edited in place.
@@ -94,8 +94,8 @@ question to the maintainer.
 2026-10-28. The log server attaches only the transmit side; received bytes
   are dropped and counted by the PL011 driver, as in every image where nobody reads
   RX. Images whose shell reads keys (the production image) keep the shell as the
-  serial holder and have no log server yet; once the production image gets one,
-  received bytes go into the input events (LOGGING-11). Not chosen for now: the log
+  serial holder and have no log server until the front lets both share the UART
+  (LOGGING-16). Not chosen for now: the log
   server forwarding RX to one client named in its manifest; the shell as a raw,
   unprefixed passthrough client.
 ### LOGGING-8: early output and panics
@@ -133,15 +133,13 @@ question to the maintainer.
   `console`/`console_v1` (the input side is not part of it yet), `syslog`.
 ### LOGGING-11: console input goes into the input events
 
-2026-10-29: "it should go to the input-event". The log server forwards RX: it
-  owns both directions of the PL011; received bytes are not dropped but enter the
-  input event path ([input-design.md](input-design.md)), so serial typing reaches the
-  focused consumer the way USB keyboard input does. How the bytes become events (the
-  log server as an `input_v1` producer the compositor imports next to `usb_hid`, or a
-  byte channel to an input adapter) is implementation work; INPUT-8 (the console adapter presenting a
-  serial-compatible byte channel, [input-design.md](input-design.md)) turns the events back into the shell's
-  bytes. Not chosen: two UARTs
-  (b); an output-only serial port (c).
+2026-10-29: "it should go to the input-event". Received bytes are not dropped but
+  become input events ([input-design.md](input-design.md)), the records the shell
+  reads whether it types on the UART or in a terminal window. Since 2026-12-25 they
+  go from the PL011's front straight to its console client (LOGGING-17), not
+  through the log server. Not chosen: two UARTs (b); an output-only serial port (c);
+  the log server owning both directions and producing `input_v1` events for the
+  compositor (the first form of this decision).
 ### LOGGING-12: the serial console negotiates its rate at boot
 
 2026-10-29. Negotiate the rate at boot as chainboot does; Kickstart prints its
@@ -198,6 +196,18 @@ Temporary debug-only leeway is not a safety or isolation guarantee. The existing
   client needs nothing new. The level is one setting for all clients, `trace` (every
   line) until a component sets it; any component whose image wires the import may.
   A per-client setting (`set_client_level`) can be added later.
+
+### LOGGING-16: the PL011 driver's front serializes its clients
+
+2026-12-25. The serial driver has a second facade, its front (`uart_front`), through which several clients share the one UART: the front serializes their output (LOGGING-18). It is an interface the driver exports, part of the driver and not a component of its own: `uart-pl011` ↔ front ↔ `log_server`, and front ↔ `shell`. The log server is in Kickstart's archive ([COMPONENTS-51](components-design.md#components-51-the-log-server-is-in-kickstarts-archive)) and takes the UART through the front once early boot is done (Kickstart's early console ends at EL1, LOGGING-12). This replaces the one `serial #true` holder per image. The shell's side of the front is `console_v1` ([COMPONENTS-54](components-design.md#components-54-the-pl011s-front-and-the-terminal-provide-console_v1)).
+
+### LOGGING-17: received bytes go to the front's console client
+
+2026-12-25. The front gives received bytes to its `console_v1` client, the shell an image list starts on the UART, as input-event records ([INPUT-8](input-design.md#input-8-the-console-is-an-adapter), [INPUT-10](input-design.md#input-10-text-carries-only-text)): UTF-8 becomes `Text` records, control bytes and ANSI escape sequences become `Key` downs and ups. The decoding is a library `uart-pl011` links, so a received byte crosses one address space boundary, from the driver to the shell, and no adapter component sits between them. The log server only transmits. Not chosen: received bytes to the log server, which puts them into the input events (LOGGING-11's first form).
+
+### LOGGING-18: the front writes whole packets in the order they came
+
+2026-12-25. The front never splits a packet: it writes one client's packet whole, then the oldest packet any client submitted since. Clients have no priorities. A log line that comes while the shell's line is open (its prompt, or keys it echoed) is written in the middle of it. Not chosen: a priority per client, set in the image list, with the shell above the log server; holding lower priority packets while the shell's line is open, for at most a timeout, so a log line starts at the start of a line.
 
 ## Current state before the log server
 
