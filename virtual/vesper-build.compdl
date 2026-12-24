@@ -5,6 +5,8 @@ repo "vesper-build" {
     crate "libs/image-build" host=#true
     crate "tools/fp-scan" host=#true
     crate "tools/makesd" host=#true
+    // makesd writes the card's partition table with it, and the filesystem server reads it
+    crate "libs/mbr" device-tests=#false
     crate "libs/meddle" host=#true
     crate "bin/meddler" host=#true
     crate "tools/if_lsp" host=#true
@@ -20,4 +22,6 @@ repo "vesper-build" {
     cargo-test "fp-scan" "vesper-image-build"
     cargo-test "metta-meddle"
     cargo-test "if_lsp"
+
+    host-test "vesper-mbr" "mbr"
 }

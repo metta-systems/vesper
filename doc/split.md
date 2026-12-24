@@ -54,7 +54,7 @@ Each open item has a label (`2a`, `6a`, ...); work and prompts refer to it by th
 
 This step lets an image load components from the card. It needs:
 
-- **6a** a read-only filesystem server, FAT32 first (decision 21);
+- **6a** a read-only filesystem server, FAT32 first (decision 21), planned in [COMPONENTS-47 to COMPONENTS-49](agentic/components-design.md#the-filesystem-server);
 - **6b** Kickstart's wiring code as a library that also runs in userspace;
 - **6c** a component loader;
 - **6d** a way to find components that were loaded after boot;

@@ -129,6 +129,7 @@ members = [
   "libs/cpu-start",
   "libs/devicetree",
   "libs/exception",
+  "libs/fat",
   "libs/graphics",
   "libs/image",
   "libs/image-build",
@@ -144,6 +145,7 @@ members = [
   "libs/log-protocol",
   "libs/machine",
   "libs/mapping",
+  "libs/mbr",
   "libs/meddle",
   "libs/meddle-runtime",
   "libs/memory",
@@ -288,6 +290,7 @@ libcpu = { path = "libs/cpu", package = "vesper-cpu" }
 libdevice-driver = { path = "libs/device-driver", package = "vesper-device-driver" }
 libdevicetree = { path = "libs/devicetree", package = "vesper-devicetree" }
 libexception = { path = "libs/exception", package = "vesper-exceptions" }
+libfat = { path = "libs/fat", package = "vesper-fat" }
 libkernel-state = { path = "libs/kernel-state", package = "vesper-kernel-state" }
 libimage = { path = "libs/image", package = "vesper-image" }
 libimage-build = { path = "libs/image-build", package = "vesper-image-build" }
@@ -302,6 +305,7 @@ liblocking = { path = "libs/locking", package = "vesper-locking" }
 liblog = { path = "libs/log", package = "vesper-log" }
 libmachine = { path = "libs/machine", package = "vesper-machine" }
 libmapping = { path = "libs/mapping", package = "vesper-mapping" }
+libmbr = { path = "libs/mbr", package = "vesper-mbr" }
 libmeddle = { path = "libs/meddle", package = "metta-meddle" }
 libmeddle-runtime = { path = "libs/meddle-runtime", package = "metta-meddle-runtime" }
 mailbox = { path = "interfaces/mailbox/server" }

@@ -5,9 +5,12 @@ repo "metta-system" {
     crate "userspace/dispatcher"
     crate "userspace/log-server"
     crate "userspace/shell"
+    // The filesystem server's FAT32 reader
+    crate "libs/fat" device-tests=#false
 
     build "user" "root-dispatcher" "log-server" "shell"
 
     host-test "root-dispatcher" "policy"
     host-test "shell" "commands"
+    host-test "vesper-fat" "fat"
 }

@@ -1924,6 +1924,7 @@ dependencies = [
  "argh",
  "fatfs",
  "kdl",
+ "vesper-mbr",
 ]
 
 [[package]]
@@ -3776,6 +3777,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "vesper-fat"
+version = "0.0.1"
+dependencies = [
+ "fatfs",
+]
+
+[[package]]
 name = "vesper-framebuffer"
 version = "0.0.1"
 dependencies = [
@@ -3932,6 +3940,10 @@ dependencies = [
  "vesper-log",
  "vesper-mmio",
 ]
+
+[[package]]
+name = "vesper-mbr"
+version = "0.0.1"
 
 [[package]]
 name = "vesper-memory"

@@ -103,6 +103,7 @@ Rows marked **?** are guesses where the repo table says nothing or the code does
 | `libs/image-build` | `vesper-image-build` | lib (host) | Assembly: reads the image list and the components' ELFs, binds roles, checks targets, writes the archive |
 | `tools/fp-scan` | `fp-scan` | lib, host | Finds FP/SIMD instructions in an ELF, for assembly's FP flag |
 | `tools/makesd` | `makesd` | host | Builds the SD card image from a directory |
+| `libs/mbr` | `vesper-mbr` | lib | The master boot record, read and written: makesd writes the card's table, the filesystem server reads it |
 | `libs/meddle` | `metta-meddle` | lib (host) | Meddle: parser, checks and the Rust generator for interface crates; build scripts record imports with it |
 | `bin/meddler` | `meddler` | host | The Meddle compiler on the command line |
 | `tools/if_lsp` | `if_lsp` (own workspace today) | host | The language server for `.if` files |
@@ -317,6 +318,7 @@ Test set (`vesper-bsp-bcm-tests`, [open point 4](#open-points)):
 | `userspace/dispatcher` | `root-dispatcher` | component | The root dispatcher |
 | `userspace/log-server` | `log-server` | component | The log server: the one holder of the PL011's serial channel |
 | `userspace/shell` | `shell` | component | The shell |
+| `libs/fat` | `vesper-fat` | lib | A read-only FAT32 reader, for the filesystem server |
 
 Test set (`metta-system-tests`, [open point 4](#open-points)):
 

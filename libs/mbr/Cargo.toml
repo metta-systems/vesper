@@ -1,0 +1,31 @@
+[package]
+name = "vesper-mbr"
+
+description = "The master boot record: a disk's first sector and its four primary partitions, read and written."
+
+authors = { workspace = true }
+categories = { workspace = true }
+documentation = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+readme = { workspace = true }
+repository = { workspace = true }
+version = { workspace = true }
+
+publish = false
+
+[features]
+# Opt in to standard host integration tests, not the freestanding test-device workflow.
+host-tests = []
+
+# Read by the filesystem server and written by makesd; host integration tests opt in above.
+[lib]
+test = false
+harness = false
+
+[[test]]
+name = "mbr"
+required-features = ["host-tests"]
+
+[lints]
+workspace = true

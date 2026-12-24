@@ -5,7 +5,7 @@
 //!
 //! - a `fat` image is a FAT volume of its size holding everything under the
 //!   root directory ([`fat`]);
-//! - a `disk` image is an MBR partition table ([`mbr`]) followed by its
+//! - a `disk` image is an MBR partition table ([`libmbr`]) followed by its
 //!   partitions, each a copy of an image of the output directory (one built
 //!   earlier in the run, or there already) at its offset. The disk ends where
 //!   its last partition does.
@@ -16,12 +16,11 @@
 
 mod config;
 mod fat;
-mod mbr;
 
 use {
     anyhow::{Context, Result, bail},
     config::{DiskImage, FatImage, Image},
-    mbr::{Entry, SECTOR_SIZE},
+    libmbr::{Entry, SECTOR_SIZE},
     std::{
         fs::{self, File, OpenOptions},
         io::{self, Seek, SeekFrom, Write},
@@ -90,7 +89,7 @@ fn build_disk(image: &DiskImage, output: &Path, path: &Path) -> Result<()> {
         });
         end = end.max(partition.offset + bytes.div_ceil(SECTOR_SIZE as u64) * SECTOR_SIZE as u64);
     }
-    let boot_sector = mbr::boot_sector(&entries, DISK_SIGNATURE)
+    let boot_sector = libmbr::boot_sector(&entries, DISK_SIGNATURE)
         .with_context(|| format!("disk `{}`", image.name))?;
 
     let mut disk = File::create(path).with_context(|| format!("creating {}", path.display()))?;

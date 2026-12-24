@@ -231,3 +231,19 @@ The loading crate lives in `vesper-rig`, beside the runtime and `libimage`, sinc
 #### COMPONENTS-40: the component's own `AddressSpace` key by CopyDerive
 
 A component keeps a key to its own `AddressSpace` in `SELF_ADDRESS_SPACE`: drivers map their registers and Frames and create their Invocations through it (`DriverInit::address_space`). The loader places it as it places `SELF_KEYTABLE`, by CopyDerive of its own key, which CopyDerive accepts for this ([capabilities contract](capabilities-contract.md), the CopyDerive allowlist); Move and lending through `CallWithKey` do not take it.
+
+### The filesystem server
+
+The read-only filesystem server of [split step 6a](../split.md#step-6-boot-set-and-system-volume) reads the card's FAT32 partition first ([split decision 21](../split.md#decisions)).
+
+#### COMPONENTS-47: our own MBR and FAT readers
+
+2026-12-24. The server reads the card with crates of our own, both no_std and without an allocator. `libs/mbr` holds the master boot record's layout: it reads a disk's first sector into its partitions (type, bootable flag, first sector, length), and writes one. Reading fails only on a sector without the MBR signature: an inconsistent entry (a status byte neither bootable nor 0, no sectors, a start at the boot sector) is skipped as `Inconsistent`, and the partitions beside it still read; makesd's writer moves into it. `libs/fat` reads a FAT32 volume given only where it lies, and does not know how it was found. The server picks the first FAT32 partition (type `0x0b` or `0x0c`) from `libs/mbr` and hands its location to `libs/fat`. Host tests read volumes that the `fatfs` crate writes, as makesd does.
+
+#### COMPONENTS-48: `fs_v1`, a request queue
+
+2026-12-24. Clients reach files through `fs_v1`, a `local` interface with an io-channel (COMPONENTS-13), on which requests travel as a queue, as `block_v1`'s do (`libs/block-channel`): find a path, read a file from an offset, list a directory from an index. A file is named by where its directory entry lies on the volume: the server keeps no table of open files, and nothing is closed. Names match without regard to ASCII case, as FAT's do.
+
+#### COMPONENTS-49: the shell reads the card
+
+2026-12-24. The shell gets `ls` and `cat`, through `fs_v1`. The platform list carries `sdhost-bcm2835` beside `sdhci`, so a Raspberry Pi 3, whose card is on SDHOST, reaches it too; the device tree decides which of them starts.
