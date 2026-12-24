@@ -618,7 +618,7 @@ impl Settings<'_> {
         let target = place.target(profile);
         if self.verbose {
             eprintln!(
-                "alruna: {} ({profile_name}, {}): {} {flags}",
+                "📕 alruna: {} ({profile_name}, {}): {} {flags}",
                 crates.join(" "),
                 self.boards,
                 profile.target,
@@ -793,7 +793,7 @@ fn main() -> Result<ExitCode> {
             let size = store::size(&store)?;
             if size > store::PRUNE_HINT_BYTES {
                 eprintln!(
-                    "alruna: the package store {} holds {} MiB; `just prune-store` (`alruna \
+                    "⚠️ alruna: the package store {} holds {} MiB; `just prune-store` (`alruna \
                      prune-store`) deletes the packages no build's record names",
                     store.display(),
                     size / (1024 * 1024)
@@ -807,7 +807,7 @@ fn main() -> Result<ExitCode> {
             let records = store::records(&root.join("target"))?;
             let (deleted, freed) = store::prune(&store, &records)?;
             eprintln!(
-                "alruna: deleted {deleted} packages, {} MiB, from {}; kept what {} records name",
+                "🧹 alruna: deleted {deleted} packages, {} MiB, from {}; kept what {} records name",
                 freed / (1024 * 1024),
                 store.display(),
                 records.len()

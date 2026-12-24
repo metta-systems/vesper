@@ -294,7 +294,7 @@ impl Source {
         let reference = &self.reference;
         let commit = is_commit(reference);
         if !checkout.exists() {
-            eprintln!("alruna: {name}: cloning {} at {reference}", self.git);
+            eprintln!("🎭 alruna: {name}: cloning {} at {reference}", self.git);
             let destination = checkout.display().to_string();
             if commit {
                 git(
@@ -332,7 +332,7 @@ impl Source {
                 .context("running git ls-remote")?;
             if !output.status.success() {
                 eprintln!(
-                    "alruna: warning: {name}: {} cannot be reached, building {} as it is: {}",
+                    "⚠️ alruna: warning: {name}: {} cannot be reached, building {} as it is: {}",
                     self.git,
                     checkout.display(),
                     String::from_utf8_lossy(&output.stderr).trim()
@@ -360,7 +360,9 @@ impl Source {
         }
         if !commit {
             if is_ancestor(checkout, &wanted, &head)? {
-                eprintln!("alruna: {name}: {head} is ahead of {reference} ({wanted}), building it");
+                eprintln!(
+                    "⬆️ alruna: {name}: {head} is ahead of {reference} ({wanted}), building it"
+                );
                 return Ok(());
             }
             if !is_ancestor(checkout, &head, &wanted)? {
@@ -411,9 +413,9 @@ impl Source {
             &["submodule", "update", "--init", "--recursive"],
         )?;
         if commit {
-            eprintln!("alruna: {name}: updated to {wanted}");
+            eprintln!("⬆️ alruna: {name}: updated to {wanted}");
         } else {
-            eprintln!("alruna: {name}: updated to {reference} ({wanted})");
+            eprintln!("⬆️ alruna: {name}: updated to {reference} ({wanted})");
         }
         Ok(())
     }
