@@ -163,6 +163,7 @@ Code and other documents cite these decisions by number.
 
 21. **The filesystem server reads FAT32 first** (**6a**): the boot partition makesd already writes, with long file names. The firmware needs that partition anyway, so makesd needs no change. exFAT and ext4 wait.
 22. **`just build` is `alruna build-image`**, then the raw binary. The command builds every variant `just build` built: none (hardware), `qemu`, `debug_kernel` and `test_image`, at either cargo profile, with the extra rustflags. Every build stores its packages and builds its image a second time from its record.
+23. **The local store is pruned by hand.** `alruna prune-store` (`just prune-store`) deletes every package that no configuration's record (`target/<config>/vesper-output.lock`) names. Every image build says how to run it once the store holds more than 500 MiB. The store, the packages and the fetched packages share their files as hard links where the filesystem has them, and copy them otherwise.
 
 ## Three layers of a running system
 

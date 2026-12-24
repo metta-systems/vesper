@@ -66,6 +66,7 @@ enum Action {
     Assemble(Assemble),
     Build(Build),
     BuildImage(BuildImage),
+    PruneStore(PruneStore),
     Run(Run),
     HardFloat(HardFloatList),
     Virtual(Virtual),
@@ -249,6 +250,16 @@ struct BuildImage {
     #[argh(option, default = "PathBuf::from(\"virtual/split.compdl\")")]
     list: PathBuf,
     /// the package store the packages go to (default: target/package-store)
+    #[argh(option, default = "PathBuf::from(store::DEFAULT)")]
+    store: PathBuf,
+}
+
+/// Delete the packages of the store that no build's record of what was built
+/// (`target/<config>/vesper-output.lock`) names.
+#[derive(argh::FromArgs)]
+#[argh(subcommand, name = "prune-store")]
+struct PruneStore {
+    /// the package store (default: target/package-store)
     #[argh(option, default = "PathBuf::from(store::DEFAULT)")]
     store: PathBuf,
 }
@@ -772,11 +783,35 @@ fn main() -> Result<ExitCode> {
             execute(command)?
         }
         Action::BuildImage(request) => {
-            repos::build_image(
+            let built = repos::build_image(
                 &settings(&request.boards, false),
                 &request,
                 &arguments.sources,
-            )?;
+            );
+            // Every build that changes something adds packages; only pruning removes them.
+            let store = root.join(&request.store);
+            let size = store::size(&store)?;
+            if size > store::PRUNE_HINT_BYTES {
+                eprintln!(
+                    "alruna: the package store {} holds {} MiB; `just prune-store` (`alruna \
+                     prune-store`) deletes the packages no build's record names",
+                    store.display(),
+                    size / (1024 * 1024)
+                );
+            }
+            built?;
+            true
+        }
+        Action::PruneStore(request) => {
+            let store = root.join(&request.store);
+            let records = store::records(&root.join("target"))?;
+            let (deleted, freed) = store::prune(&store, &records)?;
+            eprintln!(
+                "alruna: deleted {deleted} packages, {} MiB, from {}; kept what {} records name",
+                freed / (1024 * 1024),
+                store.display(),
+                records.len()
+            );
             true
         }
         Action::Virtual(request) => repos::check(

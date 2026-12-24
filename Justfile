@@ -213,6 +213,12 @@ build board=boards features='' config=(board + (if features == '' { '' } else { 
 
 alias b := build
 
+# Delete the packages of the package store (target/package-store) that no build's record
+# (target/<config>/vesper-output.lock) names; `just build` says when the store passes 500 MiB
+[group("build")]
+prune-store: _alruna
+    {{ alruna }} prune-store
+
 # Build the EL0 userspace components (linked with the userspace runtime's user.ld) for the
 # image configuration `board` + `image_features`
 _build-components board=boards features='qemu' image_features=features: (_alruna-build user_components board 'user' features image_features)

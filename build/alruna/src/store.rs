@@ -20,6 +20,13 @@ use {
 /// The store when none is named, relative to the tree.
 pub const DEFAULT: &str = "target/package-store";
 
+/// How large the store grows before an image build suggests pruning it.
+pub const PRUNE_HINT_BYTES: u64 = 500 * 1024 * 1024;
+
+/// What every image build leaves its record of what was built as, in its
+/// configuration's directory: `target/<config>/<repo>-output.lock`.
+const RECORD_SUFFIX: &str = "-output.lock";
+
 /// Put the package `name` at `package` into `store`, under the hash of its
 /// listing, unless it is there already.
 ///
@@ -47,13 +54,7 @@ pub fn put(name: &str, package: &Path, store: &Path) -> Result<()> {
 /// is not the lock's, or a file that does not match the listing.
 pub fn fetch(lock: &str, store: &Path, into: &Path) -> Result<Vec<PathBuf>> {
     let mut fetched = Vec::new();
-    for node in document(lock)?.nodes() {
-        if node.name().value() != "package" {
-            continue;
-        }
-        let [name] = exactly(arguments(node)?, "a lock's `package` names one repo")?;
-        let hash = text_property(node, "listing")?
-            .with_context(|| format!("the lock's package `{name}` has no listing hash"))?;
+    for (name, hash) in locked(lock)? {
         let kept = store.join(&name).join(&hash);
         let listing = read_text(&kept.join(PACKAGE_LISTING)).with_context(|| {
             format!(
@@ -75,6 +76,109 @@ pub fn fetch(lock: &str, store: &Path, into: &Path) -> Result<Vec<PathBuf>> {
         fetched.push(destination);
     }
     Ok(fetched)
+}
+
+/// The packages the lock `lock` names: each repo with its listing hash.
+///
+/// # Errors
+///
+/// A malformed lock, or a package without a listing hash.
+fn locked(lock: &str) -> Result<Vec<(String, String)>> {
+    let mut packages = Vec::new();
+    for node in document(lock)?.nodes() {
+        if node.name().value() != "package" {
+            continue;
+        }
+        let [name] = exactly(arguments(node)?, "a lock's `package` names one repo")?;
+        let hash = text_property(node, "listing")?
+            .with_context(|| format!("the lock's package `{name}` has no listing hash"))?;
+        packages.push((name, hash));
+    }
+    Ok(packages)
+}
+
+/// The records of what was built that the image builds left under `target`,
+/// one per configuration directory.
+///
+/// # Errors
+///
+/// A directory or record that cannot be read.
+pub fn records(target: &Path) -> Result<Vec<String>> {
+    let mut records = Vec::new();
+    for configuration in fs::read_dir(target)? {
+        let configuration = configuration?.path();
+        if !configuration.is_dir() {
+            continue;
+        }
+        for file in fs::read_dir(&configuration)? {
+            let file = file?.path();
+            let is_record = file
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().ends_with(RECORD_SUFFIX));
+            if is_record && file.is_file() {
+                records.push(read_text(&file)?);
+            }
+        }
+    }
+    Ok(records)
+}
+
+/// Delete every package of `store` that none of `records` names; how many
+/// were deleted and the bytes they held.
+///
+/// # Errors
+///
+/// A malformed record (nothing is deleted then), or a store that cannot be
+/// read or deleted from.
+pub fn prune(store: &Path, records: &[String]) -> Result<(usize, u64)> {
+    let mut kept = Vec::new();
+    for record in records {
+        kept.extend(locked(record)?);
+    }
+    let (mut deleted, mut freed) = (0, 0);
+    if !store.exists() {
+        return Ok((deleted, freed));
+    }
+    for repo in fs::read_dir(store)? {
+        let repo = repo?.path();
+        let name = repo.file_name().unwrap_or_default().to_string_lossy();
+        for package in fs::read_dir(&repo)? {
+            let package = package?.path();
+            let hash = package.file_name().unwrap_or_default().to_string_lossy();
+            if kept.contains(&(name.to_string(), hash.to_string())) {
+                continue;
+            }
+            freed += size(&package)?;
+            fs::remove_dir_all(&package)
+                .with_context(|| format!("deleting {}", package.display()))?;
+            deleted += 1;
+        }
+        if fs::read_dir(&repo)?.next().is_none() {
+            fs::remove_dir(&repo)?;
+        }
+    }
+    Ok((deleted, freed))
+}
+
+/// The bytes the files under `path` hold; none when it does not exist.
+///
+/// # Errors
+///
+/// A directory that cannot be read.
+pub fn size(path: &Path) -> Result<u64> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error).with_context(|| path.display().to_string()),
+    };
+    if !metadata.is_dir() {
+        return Ok(metadata.len());
+    }
+    let mut total = 0;
+    for entry in fs::read_dir(path)? {
+        total += size(&entry?.path())?;
+    }
+    Ok(total)
 }
 
 /// Copy the package at `from` to `to`: its listing and every binary and file
@@ -104,7 +208,12 @@ fn copy_package(from: &Path, to: &Path) -> Result<()> {
         if let Some(parent) = destination.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(&destination, contents)?;
+        // A link, where the filesystem has them, saves the space of a copy. It is safe because
+        // nothing writes a package's files in place: a package is made anew in a new
+        // directory, and every file is checked against its hash whenever it is copied.
+        if fs::hard_link(&source, &destination).is_err() {
+            fs::write(&destination, contents)?;
+        }
     }
     fs::create_dir_all(to)?;
     fs::write(to.join(PACKAGE_LISTING), listing)?;
@@ -114,7 +223,7 @@ fn copy_package(from: &Path, to: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use {
-        super::{fetch, put},
+        super::{fetch, prune, put, records, size},
         crate::repos::sha256,
         std::fs,
     };
@@ -174,6 +283,46 @@ mod tests {
         )
         .unwrap();
         fetch(&lock, &store, &into).unwrap_err();
+        fs::remove_dir_all(&scratch).unwrap();
+    }
+
+    /// Pruning keeps the packages a configuration's record names and deletes
+    /// the rest; a malformed record deletes nothing.
+    #[test]
+    fn a_store_keeps_only_what_the_records_name() {
+        let scratch = std::env::temp_dir().join(format!("alruna-prune-{}", std::process::id()));
+        let store = scratch.join("target/package-store");
+        let mut hashes = Vec::new();
+        for contents in ["old", "new"] {
+            let package = scratch.join(contents);
+            fs::create_dir_all(&package).unwrap();
+            fs::write(package.join("mailbox"), contents).unwrap();
+            let listing = format!("binary mailbox hash=\"{}\"\n", sha256(contents.as_bytes()));
+            fs::write(package.join("package.kdl"), &listing).unwrap();
+            put("bsp", &package, &store).unwrap();
+            hashes.push(sha256(listing.as_bytes()));
+        }
+        let configuration = scratch.join("target/rpi3-qemu");
+        fs::create_dir_all(&configuration).unwrap();
+        fs::write(
+            configuration.join("vesper-output.lock"),
+            format!("package bsp listing=\"{}\"\n", hashes[1]),
+        )
+        .unwrap();
+        let records = records(&scratch.join("target")).unwrap();
+        assert_eq!(records.len(), 1);
+
+        prune(&store, &["package bsp".to_owned()]).unwrap_err();
+        assert!(store.join("bsp").join(&hashes[0]).exists());
+
+        let old_size = size(&store.join("bsp").join(&hashes[0])).unwrap();
+        assert!(old_size > 3);
+        assert_eq!(prune(&store, &records).unwrap(), (1, old_size));
+        assert!(!store.join("bsp").join(&hashes[0]).exists());
+        assert!(store.join("bsp").join(&hashes[1]).join("mailbox").is_file());
+        // Nothing named: the repo's directory goes too.
+        prune(&store, &[]).unwrap();
+        assert!(!store.join("bsp").exists());
         fs::remove_dir_all(&scratch).unwrap();
     }
 
