@@ -5,10 +5,11 @@
 //! as well.
 //!
 //! The commands (see [`HELP`]) are `help`, `led on`, `led off`, `layout`
-//! (list, turn and move the compositor's outputs) and `end`. They act
-//! through a [`Board`], which the EL0 program implements with calls into the
-//! mailbox and power components and the compositor, and print through a
-//! [`Console`], which it implements on the serial channel.
+//! (list, turn and move the compositor's outputs), `ls` and `cat` (the card's
+//! files) and `end`. They act through a [`Board`], which the EL0 program
+//! implements with calls into the mailbox and power components, the
+//! compositor and the filesystem server, and print through a [`Console`],
+//! which it implements on the serial channel.
 
 /// Longest command line, in bytes; more are ignored until the line ends.
 pub const LINE_BYTES: usize = 64;
@@ -36,6 +37,15 @@ pub enum Command<'line> {
         id: u32,
         x: i32,
         y: i32,
+    },
+    /// List the directory at `path` (`/` when none is typed), or show the
+    /// file there
+    List {
+        path: &'line [u8],
+    },
+    /// Print the file at `path`
+    Cat {
+        path: &'line [u8],
     },
     /// Leave the shell and reset the board
     End,
@@ -90,8 +100,27 @@ fn words(line: &[u8]) -> impl Iterator<Item = &[u8]> {
         .filter(|word| !word.is_empty())
 }
 
-/// The command `line` names. Words are separated by any whitespace.
+/// The rest of `line` after its first word, trimmed, if that word is `command`.
+fn argument<'line>(line: &'line [u8], command: &[u8]) -> Option<&'line [u8]> {
+    let rest = trim(line).strip_prefix(command)?;
+    match rest.first() {
+        None => Some(rest),
+        Some(&byte) if is_space(byte) => Some(trim(rest)),
+        Some(_) => None,
+    }
+}
+
+/// The command `line` names. Words are separated by any whitespace; the path
+/// of `ls` and `cat` is the rest of the line, so it may hold spaces.
 pub fn parse(line: &[u8]) -> Command<'_> {
+    if let Some(path) = argument(line, b"ls") {
+        return Command::List {
+            path: if path.is_empty() { b"/" } else { path },
+        };
+    }
+    if let Some(path) = argument(line, b"cat").filter(|path| !path.is_empty()) {
+        return Command::Cat { path };
+    }
     let mut parts = words(line);
     let mut word = [&[][..]; 6];
     let mut count = 0;
@@ -220,6 +249,9 @@ impl Default for LineEditor {
 /// Where the shell prints.
 pub trait Console {
     fn print(&mut self, text: &str);
+
+    /// Send `bytes` as they are: a file's, which need not be text.
+    fn write(&mut self, bytes: &[u8]);
 }
 
 /// Why a [`Board`] operation failed: its status and one detail word.
@@ -227,6 +259,40 @@ pub trait Console {
 pub struct Failure {
     pub status: u64,
     pub detail: u64,
+}
+
+/// A file or directory of the card, as [`Board::find`] finds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Found {
+    /// What names it in [`Board::read`] and [`Board::list`].
+    pub node: u64,
+    /// Its bytes; 0 for a directory.
+    pub size: u64,
+    pub directory: bool,
+}
+
+/// One entry of a directory, as [`Board::list`] gives it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Listed<'name> {
+    pub name: &'name [u8],
+    /// Its bytes; 0 for a directory.
+    pub size: u64,
+    pub directory: bool,
+}
+
+/// Why a file operation failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileError {
+    /// No entry of the path's directory has the name
+    NotFound,
+    /// A name of the path before the last is a file
+    NotADirectory,
+    /// The path is a directory where a file was wanted
+    IsADirectory,
+    /// The card holds no FAT32 volume the server could open
+    NoVolume,
+    /// Anything else: the call, the card or the volume failed
+    Failed(Failure),
 }
 
 /// What the commands act on.
@@ -242,6 +308,22 @@ pub trait Board {
 
     /// Put output `id`'s top left corner at (`x`, `y`) of the desktop.
     fn move_output(&mut self, id: u32, x: i32, y: i32) -> Result<(), Failure>;
+
+    /// Find `path` on the card, from its root.
+    fn find(&mut self, path: &[u8]) -> Result<Found, FileError>;
+
+    /// Read file `node` from byte `position` into `into`: how many bytes it
+    /// read, 0 at the file's end.
+    fn read(&mut self, node: u64, position: u64, into: &mut [u8]) -> Result<usize, FileError>;
+
+    /// Give the entries of directory `node` from entry `from` on to `each`, as
+    /// many as one request holds: how many it gave, 0 past the last.
+    fn list(
+        &mut self,
+        node: u64,
+        from: u64,
+        each: &mut dyn FnMut(Listed<'_>),
+    ) -> Result<u64, FileError>;
 }
 
 /// What a command asks of the shell loop.
@@ -260,8 +342,13 @@ pub const HELP: &[&str] = &[
     "  layout        - list the displays: id, place on the desktop, turn, size",
     "  layout turn <id> <0|90|180|270> - turn display <id> clockwise",
     "  layout move <id> <x> <y>        - put display <id>'s corner at <x>,<y>",
+    "  ls [path]     - list a directory of the card (the root without a path)",
+    "  cat <path>    - print a file of the card",
     "  end           - leave console and reset board",
 ];
+
+/// Bytes `cat` reads per request.
+const CAT_BYTES: usize = 512;
 
 /// The prompt printed before each line.
 pub const PROMPT: &str = "> ";
@@ -290,17 +377,128 @@ pub fn execute(command: Command<'_>, console: &mut dyn Console, board: &mut dyn 
             report(console, "layout move", board.move_output(id, x, y));
             list_outputs(console, board);
         }
+        Command::List { path } => list_files(console, board, path),
+        Command::Cat { path } => print_file(console, board, path),
         Command::End => return Outcome::End,
         Command::Unknown(text) => {
             console.print("[!] Unknown command ");
-            match core::str::from_utf8(text) {
-                Ok(text) => console.print(text),
-                Err(_) => console.print("(not text)"),
-            }
+            print_text(console, text);
             console.print(", try 'help'\r\n");
         }
     }
     Outcome::Continue
+}
+
+/// Print `text`, or `(not text)` when it is not UTF-8.
+fn print_text(console: &mut dyn Console, text: &[u8]) {
+    match core::str::from_utf8(text) {
+        Ok(text) => console.print(text),
+        Err(_) => console.print("(not text)"),
+    }
+}
+
+/// `ls`: the entries of the directory at `path`, a line each (`docs/`,
+/// `hello.txt 16 bytes`), or the file's own line.
+fn list_files(console: &mut dyn Console, board: &mut dyn Board, path: &[u8]) {
+    let found = match board.find(path) {
+        Ok(found) => found,
+        Err(error) => return file_failure(console, "ls", path, error),
+    };
+    if !found.directory {
+        return print_entry(
+            console,
+            Listed {
+                name: path,
+                size: found.size,
+                directory: false,
+            },
+        );
+    }
+    let mut from = 0;
+    loop {
+        let listed = board.list(found.node, from, &mut |entry| print_entry(console, entry));
+        match listed {
+            Ok(0) => return,
+            Ok(count) => from += count,
+            Err(error) => return file_failure(console, "ls", path, error),
+        }
+    }
+}
+
+fn print_entry(console: &mut dyn Console, entry: Listed<'_>) {
+    print_text(console, entry.name);
+    if entry.directory {
+        console.print("/\r\n");
+    } else {
+        console.print(" ");
+        print_number(console, entry.size);
+        console.print(" bytes\r\n");
+    }
+}
+
+/// `cat`: the bytes of the file at `path`, each line feed sent as a carriage
+/// return and line feed, ending on a line break.
+fn print_file(console: &mut dyn Console, board: &mut dyn Board, path: &[u8]) {
+    let found = match board.find(path) {
+        Ok(found) if found.directory => Err(FileError::IsADirectory),
+        found => found,
+    };
+    let found = match found {
+        Ok(found) => found,
+        Err(error) => return file_failure(console, "cat", path, error),
+    };
+    let mut buffer = [0_u8; CAT_BYTES];
+    let mut position = 0;
+    let mut line_open = false;
+    loop {
+        match board.read(found.node, position, &mut buffer) {
+            Ok(0) => break,
+            Ok(count) => {
+                let bytes = &buffer[..count.min(CAT_BYTES)];
+                let mut lines = bytes.split(|&byte| byte == b'\n');
+                if let Some(first) = lines.next() {
+                    console.write(first);
+                }
+                for line in lines {
+                    console.print("\r\n");
+                    console.write(line);
+                }
+                line_open = bytes.last() != Some(&b'\n');
+                position += bytes.len() as u64;
+            }
+            Err(error) => {
+                if line_open {
+                    console.print("\r\n");
+                }
+                return file_failure(console, "cat", path, error);
+            }
+        }
+    }
+    if line_open {
+        console.print("\r\n");
+    }
+}
+
+/// Print why `what` failed on `path`.
+fn file_failure(console: &mut dyn Console, what: &str, path: &[u8], error: FileError) {
+    console.print("[!] ");
+    console.print(what);
+    console.print(" ");
+    print_text(console, path);
+    console.print(": ");
+    match error {
+        FileError::NotFound => console.print("no such file or directory"),
+        FileError::NotADirectory => console.print("not a directory"),
+        FileError::IsADirectory => console.print("is a directory"),
+        FileError::NoVolume => console.print("no FAT32 volume on the card"),
+        FileError::Failed(failure) => {
+            console.print("failed, status ");
+            print_number(console, failure.status);
+            console.print(", detail ");
+            print_number(console, failure.detail);
+        }
+    }
+    console.print("\r\n");
 }
 
 /// Print the compositor's outputs, a line each:

@@ -4,7 +4,7 @@
 #
 # The card is whatever the image binds to the `sd_card` role: SDHOST on the
 # Raspberry Pi 3, the Arasan controller that holds QEMU's card, EMMC2 on the
-# Raspberry Pi 4.
+# Raspberry Pi 4, the card slot of the Raspberry Pi 5.
 uses block_v1 via role sd_card { blocks, submitted }
 # Start-up lines go to the log server; an image without it (fs-test) leaves
 # the import unlinked, and the lines are dropped.

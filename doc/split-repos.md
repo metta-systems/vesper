@@ -10,11 +10,11 @@
 | `vesper-nucleus` | the nucleus, Kickstart with its boot set (`boot.compdl`), the kernel-side libraries, kickstart-loader and component wiring, kicktest | rig, driver-rig, privileged-rig |
 | `vesper-drivers` | generic drivers: `uart-pl011`, `sdhci`, the USB core, HID, DWC2, xHCI, panels, `irqchip-gicv2`, `cpu-start-psci` | rig, driver-rig, interfaces; privileged-rig for the privileged components |
 | `vesper-bsp-bcm` | the Raspberry Pi: mailbox, power, fb, cprman, dma, gpio, spi, audio-pwm, pcie-brcmstb, sdhost, `irqchip-bcm2836`, `cpu-start-spin-table`, device trees, firmware, board settings, the roles its devices fill (`roles.compdl`), the list of its drivers an image includes (`platform.compdl`), the chips and their baseline flags (CPU and features) | as `vesper-drivers` |
-| `metta-system` | the root dispatcher, the log server, the shell, and later the filesystem server and the component loader | rig, interfaces |
+| `metta-system` | the root dispatcher, the log server, the shell, the filesystem server, and later the component loader | rig, interfaces |
 | `metta-gui` | the compositor, compositor-core, framebuffer, graphics | rig, interfaces |
 | `metta-synth` | the synthesiser and midi-synth | rig, interfaces |
 | `metta-doom` | Wood | rig, interfaces, synth |
-| `vesper` | the assembly repo: image lists (Vesper's image, `images/vesper.compdl`, which Kickstart bundles after its boot set), `vesper.lock`, chainboot and chainofcommand | built packages |
+| `vesper` | the assembly repo: image lists (Vesper's image, `images/vesper.compdl`, which Kickstart bundles after its boot set), the card the shell test boots with (`images/shell-card.makesd.config`), `vesper.lock`, chainboot and chainofcommand | built packages |
 
 Each arrow is a source dependency. Every repo that builds something also uses `vesper-build` as its build tool; those arrows are left out.
 

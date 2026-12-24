@@ -10,8 +10,8 @@
 //! `libserial-channel` fixes, and its `EventCount`s are in `DriverInit::serial`.
 //! The shell echoes what it receives, collects lines (`shell::LineEditor`),
 //! and runs the commands of `shell::parse` against the mailbox (the LED), the
-//! power component (resetting the board) and the compositor (the layout of its
-//! displays).
+//! power component (resetting the board), the compositor (the layout of its
+//! displays) and the filesystem server (the card's files, through `fs_v1`).
 
 #[cfg(target_os = "vesper")]
 mod program {
@@ -23,8 +23,12 @@ mod program {
                 Exception as LayoutException, Rotation,
             },
         },
+        core::{ptr, slice},
+        fs_client::fs_v1::{Bindings as FsBindings, Client as FsClient, Error as FsError},
         libdevice_driver::{DriverInit, driver_init},
+        libfs_channel::{FsChannel, Header, Op, Status, entries, request},
         libio_channel::{Consumer, IoRec, NoEvent, Packet, Producer},
+        libmeddle_runtime::ChannelArea,
         libobject::{EventCountKey, KeyTableKey, RawKey},
         libserial_channel::{CONTROL_VA, DATA_AREA_VA, DATA_PAGES, SLOTS, SerialChannel},
         mailbox_client::mailbox_v1::{
@@ -33,8 +37,8 @@ mod program {
         },
         power_client::power_v1::{Bindings as PowerBindings, Client as PowerClient},
         shell::{
-            Board, Console, Edit, Failure, LineEditor, MAX_OUTPUTS, Outcome, Output, PROMPT,
-            execute, parse,
+            Board, Console, Edit, Failure, FileError, Found, LineEditor, Listed, MAX_OUTPUTS,
+            Outcome, Output, PROMPT, execute, parse,
         },
     };
 
@@ -81,6 +85,12 @@ mod program {
     /// `Failure::status` of a service the shell has no binding for, or does
     /// not provide yet.
     const NOT_GRANTED: u64 = 0x3000;
+    /// `Failure::status` of the filesystem server's other refusals; `detail`
+    /// is its `libfs_channel::Status`.
+    const FILES_REFUSED: u64 = 0x5000;
+
+    /// Bytes of the listing buffer of an `ls` request: a few dozen entries.
+    const LIST_BYTES: usize = 1024;
 
     /// The console: the serial channel's two directions.
     struct SerialConsole {
@@ -209,6 +219,113 @@ mod program {
         fn print(&mut self, text: &str) {
             self.send(text.as_bytes());
         }
+
+        fn write(&mut self, bytes: &[u8]) {
+            self.send(bytes);
+        }
+    }
+
+    /// The filesystem server's request queue, one request at a time: its
+    /// header at the start of the data area, its buffer in the pages after.
+    struct Files {
+        client: FsClient,
+        /// None when the image binds no `fs_v1` (no `fat_fs` program).
+        channel: Option<ChannelArea>,
+    }
+
+    const fn not_granted() -> FileError {
+        FileError::Failed(Failure {
+            status: NOT_GRANTED,
+            detail: 0,
+        })
+    }
+
+    impl Files {
+        /// Send one request with `input` in its buffer, wait for it, copy
+        /// the buffer's start into `output`, and give its header back. The
+        /// buffer is as long as the longer of the two.
+        fn run(
+            &self,
+            op: Op,
+            node: u64,
+            position: u64,
+            input: &[u8],
+            output: &mut [u8],
+        ) -> Result<Header, FileError> {
+            let area = self.channel.ok_or_else(not_granted)?;
+            let header_address = area.data.base;
+            let buffer = IoRec {
+                base: area.data.base + 4096,
+                len: input.len().max(output.len()) as u64,
+            };
+            assert!(
+                buffer.base + buffer.len <= area.data.base + area.data.len,
+                "a request buffer inside the data area"
+            );
+            // SAFETY: the header and the buffer lie in the data area, mapped
+            // read/write for good, and the server holds neither between
+            // requests: each request is waited for.
+            unsafe {
+                Header {
+                    op: op as u32,
+                    node,
+                    position,
+                    ..Header::default()
+                }
+                .write(header_address);
+                ptr::copy_nonoverlapping(input.as_ptr(), buffer.base as *mut u8, input.len());
+            }
+            // SAFETY: Kickstart mapped the channel's control page read/write.
+            let channel = unsafe { FsChannel::at(area.control) };
+            let (mut submit, mut completions) = channel.requests.client(
+                NoEvent,
+                EventCountKey::from_key(RawKey::from_wire(area.event)),
+            );
+            let packet = request(0, header_address, buffer).expect("a request packet");
+            submit
+                .put(&packet)
+                .expect("the FIFO has room for one request");
+            self.client.submitted().map_err(|error| {
+                FileError::Failed(match error {
+                    FsError::NotGranted => Failure {
+                        status: NOT_GRANTED,
+                        detail: 0,
+                    },
+                    FsError::Call { status, detail } => Failure {
+                        status: CALL_REFUSED,
+                        detail: status << 32 | detail[0] & 0xffff_ffff,
+                    },
+                    FsError::Malformed | FsError::UnexpectedAnswer { .. } => Failure {
+                        status: UNEXPECTED,
+                        detail: 0,
+                    },
+                })
+            })?;
+            completions
+                .wait()
+                .unwrap_or_else(|_| panic!("the filesystem channel failed"));
+            // SAFETY: the header this request laid out, back from the server.
+            let header = unsafe { Header::read(header_address) };
+            // SAFETY: the buffer lies in the data area, the server no longer
+            // holds it, and `output` is no longer than it.
+            unsafe {
+                output.copy_from_slice(slice::from_raw_parts(
+                    buffer.base as *const u8,
+                    output.len(),
+                ));
+            }
+            match Status::from_raw(header.status) {
+                Some(Status::Done) => Ok(header),
+                Some(Status::NotFound) => Err(FileError::NotFound),
+                Some(Status::NotADirectory) => Err(FileError::NotADirectory),
+                Some(Status::IsADirectory) => Err(FileError::IsADirectory),
+                Some(Status::NoVolume) => Err(FileError::NoVolume),
+                _ => Err(FileError::Failed(Failure {
+                    status: FILES_REFUSED,
+                    detail: u64::from(header.status),
+                })),
+            }
+        }
     }
 
     /// What the commands act on: the components the shell imports from.
@@ -217,6 +334,7 @@ mod program {
         compositor: CompositorClient,
         /// The compositor's layout, once a `layout` command asked for it.
         layout: Option<LayoutClient>,
+        files: Files,
         init: &'static DriverInit,
         /// Resets the board; under QEMU `end` exits it instead.
         #[cfg_attr(qemu, allow(dead_code))]
@@ -365,6 +483,42 @@ mod program {
                 .set_position(id, x, y)
                 .map_err(layout_failure)
         }
+
+        fn find(&mut self, path: &[u8]) -> Result<Found, FileError> {
+            let header = self.files.run(Op::Find, 0, 0, path, &mut [])?;
+            Ok(Found {
+                node: header.node,
+                size: header.amount,
+                directory: header.directory != 0,
+            })
+        }
+
+        fn read(&mut self, node: u64, position: u64, into: &mut [u8]) -> Result<usize, FileError> {
+            let header = self.files.run(Op::Read, node, position, &[], into)?;
+            Ok(usize::try_from(header.amount)
+                .unwrap_or(usize::MAX)
+                .min(into.len()))
+        }
+
+        fn list(
+            &mut self,
+            node: u64,
+            from: u64,
+            each: &mut dyn FnMut(Listed<'_>),
+        ) -> Result<u64, FileError> {
+            let mut buffer = [0_u8; LIST_BYTES];
+            let header = self.files.run(Op::List, node, from, &[], &mut buffer)?;
+            let mut count = 0;
+            for entry in entries(&buffer, header.amount) {
+                each(Listed {
+                    name: entry.name,
+                    size: u64::from(entry.size),
+                    directory: entry.directory,
+                });
+                count += 1;
+            }
+            Ok(count)
+        }
     }
 
     /// Leave the shell: shut QEMU down.
@@ -389,6 +543,13 @@ mod program {
         let mut services = Services {
             compositor: CompositorClient::new(CompositorBindings::from_imports(init.imports())),
             layout: None,
+            files: {
+                let client = FsClient::new(FsBindings::from_imports(init.imports()));
+                Files {
+                    channel: client.channel(),
+                    client,
+                }
+            },
             init,
             mailbox: MailboxClient::new(MailboxBindings::from_imports(init.imports())),
             power: PowerClient::new(PowerBindings::from_imports(init.imports())),

@@ -21,7 +21,7 @@ Each open item has a label (`2a`, `6a`, ...); work and prompts refer to it by th
 |---|---|---|
 | 1 | **4** Prove the boundaries | done 2026-12-23: `just virtual-check` passes every step, and `just test` passes |
 | 2 | **5** Assembly in `alruna` | fetching Wood, packages, the lock file, building from a lock (decisions 14, 16–18), **5c** and **5d** are done; **5b** waits for **2a** and step 6 (decision 19) |
-| 3 | **6a–6e** Boot set and system volume | can start any time, beside 4 and 5 |
+| 3 | **6a–6e** Boot set and system volume | **6a** is done; **6b** is half done (components load on invocations, Kickstart's wiring does not run in userspace yet); **6c**–**6e** are not started |
 | 4 | **2a** The archive as a separate boot file | with 6 |
 | 5 | **7a, 7b**, then **8** The split | after 5 and 6 |
 | — | **2b** SDK version check at assembly | waits for an SDK repo (step 8) |
@@ -54,8 +54,8 @@ Each open item has a label (`2a`, `6a`, ...); work and prompts refer to it by th
 
 This step lets an image load components from the card. It needs:
 
-- **6a** a read-only filesystem server, FAT32 first (decision 21), planned in [COMPONENTS-47 to COMPONENTS-49](agentic/components-design.md#the-filesystem-server);
-- **6b** Kickstart's wiring code as a library that also runs in userspace;
+- **6a** a read-only filesystem server, FAT32 first (decision 21), done: `fat-fs` and `fs_v1` ([COMPONENTS-47 to COMPONENTS-49](agentic/components-design.md#the-filesystem-server)), which Vesper's image bundles and the shell's `ls` and `cat` use;
+- **6b** Kickstart's wiring code as a library that also runs in userspace: the loading part is done (`libs/component-loader`, [COMPONENTS-38](agentic/components-design.md#components-38-a-loading-crate-on-invocations-and-kickstarts-bootstrap-layer)); wiring a component's imports, io-channels, data areas and device memory is still Kickstart's;
 - **6c** a component loader;
 - **6d** a way to find components that were loaded after boot;
 - **6e** a root dispatcher and exporter tables that accept components arriving later.
@@ -192,7 +192,7 @@ A component has the same format in both places: the same ELF, carrying its own d
 | The boot memory left over (an Untyped) stays with the parked boot Thread, and other free RAM has no capability (MEMORY-1 plans Untypeds for it) | The loader holds RAM Untypeds to give to the components it loads |
 | A resource is a file bundled into the image | A resource is a file on the card |
 | The image list grants authority (`serial`, `layout`, `pci-host`, `video-memory`, `dispatcher`, `shares-kernel-page`) | Policy on the volume decides, and a package must not be able to grant itself authority |
-| There is no filesystem server; the plan has a read-only one over `block_v1` | It is needed first, with an interface for finding files |
+| The read-only filesystem server (`fat-fs`) copies a file's bytes into a client's buffers through `fs_v1` | The loader takes a package's Frames from it ([COMPONENTS-38](agentic/components-design.md#components-38-a-loading-crate-on-invocations-and-kickstarts-bootstrap-layer)) |
 | Nothing is ever unloaded; `KeyTable.Revoke` is not implemented | Loading works without Revoke; replacing or removing a component needs it |
 | Each test kernel is an image of its own | A test is a program run in a platform image |
 

@@ -1,6 +1,6 @@
 // What wood-test bundles (see vesper-image-build): the platform
 // (kernel/kickstart/platform.compdl: the PL011, mailbox, power and fb drivers, the
-// SD controller, the gpio component, the clock manager, the DMA controller,
+// SD controllers, the gpio component, the clock manager, the DMA controller,
 // the DWC2 or PCIe and xHCI host controller, the USB core, the USB HID
 // component and the root dispatcher, each loaded where the board's device tree
 // has its node), plus the compositor with draw-demo's lava-lamp window, Wood,

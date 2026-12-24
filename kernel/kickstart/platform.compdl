@@ -45,6 +45,13 @@ driver "sdhci" {
     memory 131072
 }
 
+// The SD card slot of the Raspberry Pi 3 (SDHOST): brings the card up at boot,
+// routing the card's pins through the gpio component, and serves block_v1. The
+// device tree decides which of the two controllers starts.
+driver "sdhost" {
+    binary "sdhost-bcm2835"
+}
+
 // ─── Pins, clocks and DMA ────────────────────────────────────────────────
 
 // The gpio component, through which the audio driver routes the jack's pins.

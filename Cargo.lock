@@ -3032,11 +3032,13 @@ name = "shell"
 version = "0.0.1"
 dependencies = [
  "compositor-client",
+ "fs-client",
  "mailbox-client",
  "metta-meddle",
  "metta-meddle-runtime",
  "power-client",
  "vesper-device-driver",
+ "vesper-fs-channel",
  "vesper-io-channel",
  "vesper-objects",
  "vesper-serial-channel",

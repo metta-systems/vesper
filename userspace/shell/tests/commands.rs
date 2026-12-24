@@ -3,8 +3,8 @@
 #[cfg(test)]
 mod tests {
     use shell::{
-        Board, Command, Console, Edit, Failure, HELP, LINE_BYTES, LineEditor, MAX_OUTPUTS, Outcome,
-        Output, execute, parse, print_number,
+        Board, Command, Console, Edit, Failure, FileError, Found, HELP, LINE_BYTES, LineEditor,
+        Listed, MAX_OUTPUTS, Outcome, Output, execute, parse, print_number,
     };
 
     #[derive(Default)]
@@ -14,13 +14,57 @@ mod tests {
         fn print(&mut self, text: &str) {
             self.0.push_str(text);
         }
+
+        fn write(&mut self, bytes: &[u8]) {
+            self.0.push_str(&String::from_utf8_lossy(bytes));
+        }
     }
+
+    /// The card's files: node `index + 1` is the entry at `index`, in the
+    /// directory of node `parent` (0 is the root), with its bytes or none for
+    /// a directory.
+    const CARD: &[(u64, &str, Option<&[u8]>)] = &[
+        (0, "hello.txt", Some(b"vesper fs hello\n")),
+        (0, "A Long File Name.txt", Some(b"long name\n")),
+        (0, "docs", None),
+        (3, "nested.txt", Some(b"nested\n")),
+        (3, "two lines.txt", Some(b"first line\nsecond, unended")),
+    ];
+
+    /// Bytes one fake read gives at most, and entries one fake listing: few,
+    /// so the commands must ask again.
+    const READ_BYTES: usize = 5;
+    const LIST_ENTRIES: usize = 2;
 
     #[derive(Default)]
     struct FakeBoard {
         led: Option<bool>,
         fail: Option<Failure>,
         outputs: Vec<Output>,
+        /// What every file operation answers instead.
+        file_error: Option<FileError>,
+        /// Reads from this position on fail.
+        reads_fail_from: Option<u64>,
+    }
+
+    /// `value` as an index; the fakes only see small ones.
+    fn index(value: u64) -> usize {
+        usize::try_from(value).expect("a small index")
+    }
+
+    fn found(node: u64) -> Found {
+        match node.checked_sub(1).map(|at| CARD[index(at)]) {
+            None => Found {
+                node: 0,
+                size: 0,
+                directory: true,
+            },
+            Some((_, _, bytes)) => Found {
+                node,
+                size: bytes.map_or(0, |bytes| bytes.len() as u64),
+                directory: bytes.is_none(),
+            },
+        }
     }
 
     impl FakeBoard {
@@ -99,6 +143,66 @@ mod tests {
             output.x = x;
             output.y = y;
             Ok(())
+        }
+
+        fn find(&mut self, path: &[u8]) -> Result<Found, FileError> {
+            if let Some(error) = self.file_error {
+                return Err(error);
+            }
+            let path = std::str::from_utf8(path).expect("a text path");
+            let mut at = found(0);
+            for name in path.split('/').filter(|name| !name.is_empty()) {
+                if !at.directory {
+                    return Err(FileError::NotADirectory);
+                }
+                let index = CARD
+                    .iter()
+                    .position(|&(parent, entry, _)| {
+                        parent == at.node && entry.eq_ignore_ascii_case(name)
+                    })
+                    .ok_or(FileError::NotFound)?;
+                at = found(index as u64 + 1);
+            }
+            Ok(at)
+        }
+
+        fn read(&mut self, node: u64, position: u64, into: &mut [u8]) -> Result<usize, FileError> {
+            if self.reads_fail_from.is_some_and(|from| position >= from) {
+                return Err(FileError::Failed(Failure {
+                    status: 8,
+                    detail: position,
+                }));
+            }
+            let bytes = CARD[index(node) - 1].2.expect("a file");
+            let rest = bytes.get(index(position)..).unwrap_or_default();
+            let count = rest.len().min(READ_BYTES).min(into.len());
+            into[..count].copy_from_slice(&rest[..count]);
+            Ok(count)
+        }
+
+        fn list(
+            &mut self,
+            node: u64,
+            from: u64,
+            each: &mut dyn FnMut(Listed<'_>),
+        ) -> Result<u64, FileError> {
+            let mut count = 0;
+            for (index, (_, name, _)) in CARD
+                .iter()
+                .enumerate()
+                .filter(|(_, (parent, ..))| *parent == node)
+                .skip(index(from))
+                .take(LIST_ENTRIES)
+            {
+                let entry = found(index as u64 + 1);
+                each(Listed {
+                    name: name.as_bytes(),
+                    size: entry.size,
+                    directory: entry.directory,
+                });
+                count += 1;
+            }
+            Ok(count)
         }
     }
 
@@ -264,7 +368,7 @@ mod tests {
         for line in HELP {
             assert!(output.contains(line), "{line}");
         }
-        for command in ["help", "led", "layout", "end"] {
+        for command in ["help", "led", "layout", "ls", "cat", "end"] {
             assert!(output.contains(command));
         }
         for dropped in ["mmu", "feats", "trap", "map", "draw"] {
@@ -337,5 +441,103 @@ mod tests {
             print_number(&mut screen, value);
             assert_eq!(screen.0, text);
         }
+    }
+
+    #[test]
+    fn ls_and_cat_take_the_rest_of_the_line_as_the_path() {
+        assert_eq!(parse(b"ls"), Command::List { path: b"/" });
+        assert_eq!(parse(b"  ls  "), Command::List { path: b"/" });
+        assert_eq!(parse(b"ls docs"), Command::List { path: b"docs" });
+        assert_eq!(
+            parse(b" cat  A Long File Name.txt "),
+            Command::Cat {
+                path: b"A Long File Name.txt"
+            }
+        );
+        assert_eq!(
+            parse(b"cat\tdocs/nested.txt"),
+            Command::Cat {
+                path: b"docs/nested.txt"
+            }
+        );
+        for text in [&b"cat"[..], b"lsx", b"catalog", b"LS"] {
+            assert_eq!(parse(text), Command::Unknown(text), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn ls_lists_a_directory_over_several_requests() {
+        let mut board = FakeBoard::default();
+        let (outcome, output) = run("ls", &mut board);
+        assert_eq!(outcome, Outcome::Continue);
+        assert_eq!(
+            output,
+            "hello.txt 16 bytes\r\nA Long File Name.txt 10 bytes\r\ndocs/\r\n"
+        );
+        let (_, output) = run("ls DOCS", &mut board);
+        assert_eq!(output, "nested.txt 7 bytes\r\ntwo lines.txt 26 bytes\r\n");
+        // A file lists as itself, by the path typed.
+        let (_, output) = run("ls docs/Nested.txt", &mut board);
+        assert_eq!(output, "docs/Nested.txt 7 bytes\r\n");
+    }
+
+    #[test]
+    fn cat_prints_a_file_with_terminal_line_breaks() {
+        let mut board = FakeBoard::default();
+        let (outcome, output) = run("cat hello.txt", &mut board);
+        assert_eq!(outcome, Outcome::Continue);
+        assert_eq!(output, "vesper fs hello\r\n");
+        assert_eq!(
+            run("cat a long file name.txt", &mut board).1,
+            "long name\r\n"
+        );
+        // Line feeds split across reads, and a last line without one still
+        // ends the output on a line break.
+        assert_eq!(
+            run("cat docs/two lines.txt", &mut board).1,
+            "first line\r\nsecond, unended\r\n"
+        );
+    }
+
+    #[test]
+    fn file_failures_are_reported_by_path() {
+        let mut board = FakeBoard::default();
+        for (line, report) in [
+            (
+                "cat missing.txt",
+                "[!] cat missing.txt: no such file or directory\r\n",
+            ),
+            (
+                "ls missing",
+                "[!] ls missing: no such file or directory\r\n",
+            ),
+            ("cat docs", "[!] cat docs: is a directory\r\n"),
+            (
+                "cat hello.txt/inside",
+                "[!] cat hello.txt/inside: not a directory\r\n",
+            ),
+        ] {
+            assert_eq!(run(line, &mut board).1, report, "{line}");
+        }
+        board.file_error = Some(FileError::NoVolume);
+        assert_eq!(
+            run("ls", &mut board).1,
+            "[!] ls /: no FAT32 volume on the card\r\n"
+        );
+        board.file_error = Some(FileError::Failed(Failure {
+            status: 12288,
+            detail: 0,
+        }));
+        assert_eq!(
+            run("cat hello.txt", &mut board).1,
+            "[!] cat hello.txt: failed, status 12288, detail 0\r\n"
+        );
+        // A read failing midway ends the line printed so far first.
+        board.file_error = None;
+        board.reads_fail_from = Some(10);
+        assert_eq!(
+            run("cat hello.txt", &mut board).1,
+            "vesper fs \r\n[!] cat hello.txt: failed, status 8, detail 10\r\n"
+        );
     }
 }

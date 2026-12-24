@@ -36,11 +36,14 @@ role "pci_host" {
     component "pcie"
 }
 
-// The SD card (block_v1): SDHOST, or else the Arasan controller that holds
-// QEMU's card.
+// The SD card (block_v1): SDHOST (the Raspberry Pi 3), or else the Arasan
+// controller that holds QEMU's card, or else the Raspberry Pi 4's EMMC2, or
+// else the Raspberry Pi 5's card slot.
 role "sd_card" {
     device compatible "brcm,bcm2835-sdhost"
     device compatible "brcm,bcm2835-sdhci"
+    device compatible "brcm,bcm2711-emmc2"
+    device compatible "brcm,bcm2712-sdhci"
 }
 
 // The audio output (audio_v1): the PWM block's audio driver.

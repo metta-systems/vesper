@@ -4,7 +4,7 @@
 #![cfg_attr(qemu, feature(format_args_nl))]
 
 //! wood-test: the platform (kernel/kickstart/platform.compdl: the PL011, the
-//! mailbox, power and fb components, the SD controller, the gpio component,
+//! mailbox, power and fb components, the SD controllers, the gpio component,
 //! the clock manager, the DMA controller, the DWC2 or the PCIe root complex and
 //! xHCI controller, the USB core, the USB HID component and the root
 //! dispatcher), the compositor with draw-demo's lava-lamp window, Wood, the

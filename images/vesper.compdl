@@ -21,11 +21,18 @@ program "compositor" {
     memory 67108864
 }
 
+// The filesystem server: an EL0 program that reads the first FAT32 partition of
+// the card the `sd_card` role finds and serves its files through `fs_v1`.
+program "fat_fs" {
+    binary "fat-fs"
+}
+
 // The shell: an EL0 program, loaded once without a device tree node. It has a
 // command prompt on the PL011's serial channel (`serial #true`), switches the
 // LED through the mailbox component and resets the board through the power
 // component. Its `layout` commands turn and move the compositor's displays
-// (`layout #true`).
+// (`layout #true`), and its `ls` and `cat` commands read the card through the
+// filesystem server.
 program "shell" {
     binary "shell"
     serial #true

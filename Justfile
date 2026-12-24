@@ -1297,16 +1297,24 @@ _test-wood board=boards seconds='90' features=test_kernel_features config=(board
     usb_lines=$(grep -a -c "${prefix}\(([0-9]* dropped) \)\?usb" "$log")
     echo "{{ ok_label }} Wood presented frames in its window and received Escape and Down; its music and sound effects reached the audio driver's capture (at least ${audible% *} of ${audible#* } stream periods audible, ${music#* } of ${music% *} music periods with sound, the songs' first periods as on the host, $underruns underruns); the log server wrote the compositor's, Wood's, the synthesiser's, the audio driver's and the USB components' lines ($usb_lines USB lines, $dropped dropped); the screen is in $screen"
 
-# Boot the production image (rpi3, QEMU) and type commands at the shell on the serial console (the kernel's semihosting output goes to its own file), from a slow feeder so the UART's FIFO never overflows: the commands must answer, and `end` must shut QEMU down with a success status. The feeder starts once the shell's banner is on the console (at most two minutes), since a line typed before it is lost
+# Boot the production image (rpi3, QEMU) with a 64 MiB card makesd builds (images/shell-card.makesd.config: a FAT32 partition holding a file and a nested one) and type commands at the shell on the serial console (the kernel's semihosting output goes to its own file), from a slow feeder so the UART's FIFO never overflows: the commands must answer, `ls` and `cat` must list and print the card's files, and `end` must shut QEMU down with a success status. The feeder starts once the shell's banner is on the console (at most two minutes), since a line typed before it is lost
 _test-shell: (build boards 'qemu')
     @rm -f qemu.log target/shell-test.log target/shell-semihosting.log
-    (waited=0; until grep -q "Vesper shell, type 'help'" target/shell-test.log 2>/dev/null || [ $waited -ge 240 ]; do sleep 0.5; waited=$((waited + 1)); done; sleep 1; printf 'help\n'; sleep 2; printf 'led on\n'; sleep 2; printf 'led off\n'; sleep 2; printf 'feats\n'; sleep 2; printf 'end\n'; sleep 3) | {{ qemu }} -M raspi3b -display none -monitor none {{ qemu_usb }} -chardev stdio,id=uart,signal=off -serial chardev:uart -chardev file,id=semihosting,path=target/shell-semihosting.log -semihosting-config enable=on,userspace=on,chardev=semihosting -dtb "{{ rpi3_dtb }}" -kernel "{{ kernel_qemu_bin }}" > target/shell-test.log
+    @rm -rf target/shell-card
+    @mkdir -p target/shell-card/docs
+    @printf 'vesper shell hello\n' > target/shell-card/hello.txt
+    @printf 'nested line\n' > target/shell-card/docs/nested.txt
+    cargo run --quiet --release -p makesd -- --config images/shell-card.makesd.config --root target/shell-card --output target
+    (waited=0; until grep -q "Vesper shell, type 'help'" target/shell-test.log 2>/dev/null || [ $waited -ge 240 ]; do sleep 0.5; waited=$((waited + 1)); done; sleep 1; printf 'help\n'; sleep 2; printf 'led on\n'; sleep 2; printf 'led off\n'; sleep 2; printf 'feats\n'; sleep 2; printf 'ls\n'; sleep 2; printf 'cat hello.txt\n'; sleep 2; printf 'cat DOCS/nested.txt\n'; sleep 2; printf 'cat missing.txt\n'; sleep 2; printf 'end\n'; sleep 3) | {{ qemu }} -M raspi3b -display none -monitor none {{ qemu_usb }} -chardev stdio,id=uart,signal=off -serial chardev:uart -chardev file,id=semihosting,path=target/shell-semihosting.log -semihosting-config enable=on,userspace=on,chardev=semihosting -drive if=sd,format=raw,file=target/shell-card.img -dtb "{{ rpi3_dtb }}" -kernel "{{ kernel_qemu_bin }}" > target/shell-test.log
     @grep -q "Supported console commands" target/shell-test.log || { echo "shell-test: help printed nothing"; exit 1; }
     @grep -q "Unknown command feats, try 'help'" target/shell-test.log || { echo "shell-test: an unknown command was not reported"; exit 1; }
     @if grep -q "led on failed\|led off failed" target/shell-test.log; then echo "shell-test: the LED command failed"; exit 1; fi
     @grep -q "compositor: frame 1 drew the background: true" target/shell-semihosting.log || { echo "shell-test: the compositor drew no background"; exit 1; }
+    @grep -q "hello.txt 19 bytes" target/shell-test.log && grep -q "^docs/" target/shell-test.log || { echo "shell-test: ls did not list the card's root"; exit 1; }
+    @grep -q "^vesper shell hello" target/shell-test.log && grep -q "^nested line" target/shell-test.log || { echo "shell-test: cat did not print the card's files"; exit 1; }
+    @grep -q "cat missing.txt: no such file or directory" target/shell-test.log || { echo "shell-test: cat of a missing file was not reported"; exit 1; }
     @grep -q "Bye" target/shell-test.log || { echo "shell-test: end did not say goodbye"; exit 1; }
-    @echo "{{ ok_label }} shell answered help, the LED commands, an unknown command and end"
+    @echo "{{ ok_label }} shell answered help, the LED commands, an unknown command, ls, cat and end"
 
 # Run chainboot tests in QEMU (rpi3) with its own linker script
 _test-chainboot: _alruna
