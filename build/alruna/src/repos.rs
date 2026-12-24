@@ -103,24 +103,24 @@ pub fn check(settings: &Settings, request: &Virtual, sources: &Path) -> Result<b
             fs::remove_dir_all(&directory)
                 .with_context(|| format!("removing {}", directory.display()))?;
         }
-        eprintln!("alruna: removed {}", directory.display());
+        eprintln!("🧹 alruna: removed {}", directory.display());
         return Ok(true);
     }
 
     let repos = read(&root, &request.list)?;
     for wanted in &request.repos {
         if !repos.iter().any(|repo| repo.name == *wanted) {
-            bail!("the list has no repo `{wanted}`");
+            bail!("❌ the list has no repo `{wanted}`");
         }
     }
     let packages = packages(&root, &repos)?;
     let mut findings = check_coverage(&repos, &packages);
     findings.extend(check_graph(&repos, &packages));
     for finding in &findings {
-        eprintln!("alruna: {finding}");
+        eprintln!("ℹ️ alruna: {finding}");
     }
     eprintln!(
-        "alruna: {} crates in {} repos: {} outside the repos' graph",
+        "ℹ️ alruna: {} crates in {} repos: {} outside the repos' graph",
         packages.len(),
         repos.len(),
         findings.len()
@@ -137,7 +137,7 @@ pub fn check(settings: &Settings, request: &Virtual, sources: &Path) -> Result<b
     for index in 0..repos.len() {
         materialize(&repos, index, &root, &directory)?;
     }
-    eprintln!("alruna: workspaces in {}", directory.display());
+    eprintln!("📦 alruna: workspaces in {}", directory.display());
     let copies: Vec<PathBuf> = repos
         .iter()
         .map(|repo| directory.join(&repo.name))
@@ -380,14 +380,14 @@ pub fn check(settings: &Settings, request: &Virtual, sources: &Path) -> Result<b
         .filter(|outcome| !outcome.succeeded)
         .collect();
     eprintln!(
-        "\nalruna: {} of {} steps failed, {} dependencies outside the repos' graph",
+        "\n❌ alruna: {} of {} steps failed, {} dependencies outside the repos' graph",
         failed.len(),
         outcomes.len(),
         findings.len()
     );
     for outcome in &failed {
         eprintln!(
-            "alruna:   {}: {} ({})",
+            "❌ alruna:   {}: {} ({})",
             outcome.repo,
             outcome.step,
             outcome.log.display()
@@ -543,7 +543,7 @@ pub fn build_image(settings: &Settings, request: &BuildImage, sources: &Path) ->
         &target_dir,
     )?;
     eprintln!(
-        "alruna: {}: the same image from its record; the record is {}",
+        "🌀 alruna: {}: the same image from its record; the record is {}",
         assembling.name,
         record_path.display()
     );
@@ -556,9 +556,9 @@ pub fn build_image(settings: &Settings, request: &BuildImage, sources: &Path) ->
 ///
 /// A command that cannot start or that fails.
 fn executed(repo: &str, label: &str, command: Command) -> Result<()> {
-    eprintln!("alruna: {repo}: {label}");
+    eprintln!("🌀 alruna: {repo}: {label}");
     if !crate::execute(command)? {
-        bail!("`{repo}`: {label} failed");
+        bail!("❌ `{repo}`: {label} failed");
     }
     Ok(())
 }
@@ -1257,7 +1257,8 @@ fn record(
             .map_or_else(String::new, |error| format!("{error:#}\n")),
     )?;
     eprintln!(
-        "alruna: {repo}: {step} ... {}",
+        "{} alruna: {repo}: {step} ... {}",
+        if succeeded { "✅" } else { "❌" },
         if succeeded { "ok" } else { "FAILED" }
     );
     Ok(Outcome {
@@ -1280,12 +1281,16 @@ fn run(
     let log = log_path(logs, repo, step, number);
     let file = File::create(&log).with_context(|| format!("creating {}", log.display()))?;
     command.stdout(file.try_clone()?).stderr(file);
-    eprint!("alruna: {repo}: {step} ... ");
+    eprint!("❓ alruna: {repo}: {step} ... ");
     let succeeded = command
         .status()
         .with_context(|| format!("running {}", command.get_program().display()))?
         .success();
-    eprintln!("{}", if succeeded { "ok" } else { "FAILED" });
+    eprintln!(
+        "\r{} alruna: {repo}: {step} ... {}",
+        if succeeded { "✅" } else { "❌" },
+        if succeeded { "ok" } else { "FAILED" }
+    );
     Ok(Outcome {
         repo: repo.to_owned(),
         step: step.to_owned(),
