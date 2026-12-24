@@ -20,3 +20,9 @@ leaves a one-line marker in [components-completed.md](components-completed.md).
 - [ ] Move endpoint-test's fixture init pages and hand-wired Invocations onto the init record and the generated-interface import wiring Kickstart gives drivers (`DriverInit`, `imports.if`).
 - [ ] Move the Bounce fixture (sync-test, ppc-test, via `libkicktest::bounce`) onto EL0 components where it does not need EL1 register access.
 - [ ] Mimisbrunnr's own storage interface, which the read-only FAT32 filesystem (COMPONENTS-47 to COMPONENTS-49) leads to.
+
+## COMPONENTS-53 and COMPONENTS-54: the console
+
+- [ ] `console_v1` in `interfaces/`, and `via starter` in Meddle's imports and the image list: the list names the provider of an instance it starts. The shell reads `Text` and `Key` records (`Text` in `libs/input-event`, P-INPUT-3) and writes UTF-8 on it, in place of the serial channel; host tests drive its line editing with records. Needs the PL011's front (LOGGING-16 and LOGGING-17 in the logging plan). Exit: `just _test-shell` passes with the shell on the front.
+- [ ] The console's size: a call that reads its columns and rows and a resize notification, with ANSI cursor and erase sequences in the shell's output.
+- [ ] The terminal: a compositor client that starts a shell per window through the component loader, binding its `console_v1`, maps the window's keys through the terminal's adapter (P-INPUT-3) and draws the shell's output. Needs the component loader's start of a new instance at run time (split items 6b and 6c) and a launcher (N-COMPONENTS-11).

@@ -170,7 +170,7 @@ Kickstart loads the `component` entries of its image (today only test builders l
 
 #### COMPONENTS-29: console wiring
 
-Kickstart ports the uart test builder's attachment of a client to a PL011 driver (see `libserial-channel`) and connects the shell to the PL011 for now; there is no general mechanism yet.
+Kickstart ports the uart test builder's attachment of a client to a PL011 driver (see `libserial-channel`) and connects the shell to the PL011 for now, until the shell's `console_v1` import replaces it (COMPONENTS-53).
 
 #### COMPONENTS-30: the framebuffer window
 
@@ -201,6 +201,24 @@ Provided by the [MEMORY-4](memory-design.md#memory-4-frame-memory-attributes): `
 #### COMPONENTS-46: the shell does not draw
 
 2026-12-23. The shell has no `draw` command and maps no font. Its window, the static scene with the lava lamp on an extra Thread, is draw-demo (`userspace/tests/compositor/draw-demo`), a test program that compositor-test and wood-test bundle as the window to move the cursor over. So the shell builds on no crate of `metta-gui`, and of the compositor it imports only `compositor_v1.display_layout`, for its `layout` commands.
+
+#### COMPONENTS-53: the shell's console is `console_v1`, bound by its starter
+
+2026-12-25. The shell reads its input as input events and writes its output as text, through one import: `uses console_v1 via starter`.
+
+- **Two channels.** `console_v1`'s input channel, in receive mode, carries input-event records ([`libs/input-event`](input-design.md#event-record)): `Text` for typed text and `Key` for every control key ([INPUT-10](input-design.md#input-10-text-carries-only-text)), each frame closed by `Sync`. Its output channel, in transmit mode, carries UTF-8 text with CR, LF and BS, and ANSI cursor and erase sequences once they are implemented. The shell owns the buffers of both, as every channel client does.
+- **`via starter`** is a new import form. The import stays unbound when the program loads, and the component that starts the instance provides it: for an instance the image list starts, the list names the provider; a component that starts an instance at run time binds the import to its own export. The shell's other imports resolve as before.
+- **A console has its own size,** in columns and rows, apart from the size of any window showing it, with a call that reads it and a notification when it changes, so ANSI navigation stays consistent. Both come with ANSI navigation.
+
+This replaces the shell's attachment to the PL011's serial channel (`serial #true`, COMPONENTS-29).
+
+#### COMPONENTS-54: the PL011's front and the terminal provide `console_v1`
+
+2026-12-25.
+
+- **The PL011's front** ([LOGGING-16](logging-design.md#logging-16-the-pl011-drivers-front-serializes-its-clients)) exports `console_v1` to the shell an image list starts on the UART. It turns received bytes into the console's records inside the driver, with a library the driver links, so a key crosses one address space boundary on its way to the shell ([LOGGING-17](logging-design.md#logging-17-received-bytes-go-to-the-fronts-console-client)).
+- **The terminal** is a compositor client and exports `console_v1` to a shell it starts for each of its windows. It receives its focused window's `Key` records from the compositor, turns them into the console's records ([INPUT-8](input-design.md#input-8-the-console-is-an-adapter)), and draws the shell's output into its surface. It starts the shell through the component loader, which loads a new instance for each start and binds its `console_v1` import to the terminal; a program started this way runs as several instances, while programs loaded by dependency still load once (COMPONENTS-50). Closing the window stops its shell.
+- **The terminal is a GUI program,** started by a launcher that is defined later ([N-COMPONENTS-11](components-decisions.md#future-work)).
 
 ### Image manifests
 
@@ -247,3 +265,134 @@ The read-only filesystem server of [split step 6a](../split.md#step-6-boot-set-a
 #### COMPONENTS-49: the shell reads the card
 
 2026-12-24. The shell gets `ls` and `cat`, through `fs_v1`. The platform list carries `sdhost-bcm2835` beside `sdhci`, so a Raspberry Pi 3, whose card is on SDHOST, reaches it too; the device tree decides which of them starts.
+
+### The boot archives
+
+The system boots from two files ([split decision 25](../split.md#decisions)): `kernel8.img`, Kickstart with its archive linked in (the nucleus, the privileged components, and what brings the card up), and `boot.archive` in the root of the card (the main process and the other components). Each archive names the process it starts first and loads what that process depends on ([split decision 24](../split.md#decisions)). Under chainboot the host chooses whether `boot.archive` is sent over the serial line or the card's copy is used.
+
+#### COMPONENTS-50: drivers load by their nodes, programs by dependency
+
+2026-12-24. Every driver whose device tree node is enabled loads, as today, from whichever archive holds it: Kickstart loads those of its own archive, and the component loader those of `boot.archive`. Programs load by dependency, starting from each archive's primary process ([split decision 24](../split.md#decisions)).
+
+#### COMPONENTS-51: the log server is in Kickstart's archive
+
+2026-12-25. Kickstart's archive carries `uart-pl011` and the log server, the system's first logging component, which takes the UART through the driver's front once early boot is done ([LOGGING-16](logging-design.md#logging-16-the-pl011-drivers-front-serializes-its-clients)). The component loader and the other components of both archives log through `log_v1`, so what goes wrong before `boot.archive` loads (no card, no `boot.archive`, an archive that does not read) is said on the UART. The shell in `boot.archive` is a client of the front too.
+
+#### COMPONENTS-52: `boot.archive`'s grants are trusted for now
+
+2026-12-24. The component loader honours the image list settings `boot.archive`'s records carry (`serial`, `layout`, `pci-host`, `video-memory` and the like), as Kickstart honours its linked-in list: the card is trusted. A policy of who may grant what comes with packages on the volume.
+
+**Proposal, not decided.** How the archives are packaged:
+
+- **One format for both.** Both are archives of `build/metadata/src/archive.rs` (`VARC`), as Kickstart reads today: a header, tables of fixed-size records, one string area, then the pages, each segment and resource starting on a page and padded to whole pages. Offsets are from the start of the file, so the file is read where it lies. The records of a component are those of today: its name and kind, its segments, relocations, imports with their providers, the interfaces it exports, its exports, the resources it maps, its further Threads, its `compatible` strings and node paths, and the image list's settings (memory, budget, cores, `serial`, `layout`, `device-tree` and the like).
+- **Version 2 adds the primary process.** The header gains the index of the component to start first; the format version becomes 2, and version 1 is no longer read.
+- **The dependencies are the imports.** A component's imports already name, for each function it calls, how its exporter is found: an image list component (`via component`), a device tree chain ending at a driver's `compatible` string (`via device`, and `via role` once assembly has put the role's providers in its place), or every exporter (`via every`). Its resources are dependencies too. No other dependency list is kept.
+- **The index is the components table.** A dependency is looked up by what it names: a component by name, a driver by the `compatible` strings and node paths it serves, an `every` import by the interfaces each component exports. Nothing else is stored for lookup.
+- **Loading by dependency.** First the archive's drivers load, one instance per enabled node each serves (COMPONENTS-50). Then the loader starts the primary process, and for each of its imports takes the first provider that a loaded instance already resolves; otherwise it loads the program the provider names from the archive and goes on with that program's imports. It loads each program once (a program a component starts at run time gets an instance per start, COMPONENTS-54); an import no loaded instance and no program of the archive resolves stays unlinked, as today.
+- **Kickstart's archive** stays linked into `kernel8.img` (Kickstart's `image` feature). It holds the nucleus, the interrupt controllers, the CPU start methods, the root dispatcher, `uart-pl011` and the log server (COMPONENTS-51), and the components that bring the card up: the SD controllers' drivers and what they import (the mailbox, gpio), the filesystem server, and the EL0 component loader, its primary process. Kickstart lays out the nucleus and the privileged components as today, loads the drivers, then the component loader and what it depends on.
+- **`boot.archive`** holds every other component and resource of the image. The component loader finds `/boot.archive` through `fs_v1`, reads its header, tables and strings into memory of its own, and reads each component's pages with `fs_v1` reads at their offsets, into Frames it carves, only for the components it loads. Imports it resolves to components Kickstart loaded link to the running instances.
+- **Building.** An image has two lists: Kickstart's (its boot set, `kernel/kickstart/boot.compdl`, and the components that bring the card up), which its build links in, and `boot.archive`'s (`images/vesper.compdl`). Each names its primary process. `alruna build-image` writes `boot.archive` beside the kernel binary, and checks the imports of its components against both lists. makesd puts `boot.archive` in the boot partition's root.
+- **Chainboot's protocol** (`libs/chainboot-protocol`): after the kernel, the host says whether it sends `boot.archive`; if it does, the archive follows as the kernel does, its size, its bytes, then its seahash checksum, each answered `OK` or `ERR …`. Chainboot puts it page-aligned after the kernel and hands its range to Kickstart beside the device tree and the rate; Kickstart hands it to the component loader, which then does not read the card's.
+- **Test kernels** keep linking their archive in (`libkicktest`) until they move onto platform images ([split item 7a](../split.md#steps-7-and-8-the-split)).
+
+# kernel8.img
+
+```mermaid
+flowchart TD
+    subgraph K["kernel8.img"]
+        kickstart["Kickstart"]
+        nucleus["nucleus"]
+        irq36["irqchip-bcm2836"]
+        gic["irqchip-gicv2"]
+        spin["cpu-start-spin-table"]
+        psci["cpu-start-psci"]
+        dispatcher["root-dispatcher"]
+        subgraph UART["uart-pl011 driver"]
+            pl011["PL011 serial side"]
+            front["uart_front facade"]
+        end
+        logserver["log-server"]
+        mailbox["mailbox"]
+        gpio["gpio-bcm2835"]
+        sdhost["sdhost-bcm2835<br/>(Pi 3)"]
+        sdhci["sdhci<br/>(Pi 4 EMMC2, Pi 5, QEMU Arasan)"]
+        fatfs["fat-fs"]
+        loader["component loader<br/>(primary, not written yet)"]
+    end
+    card[("SD card:<br/>boot.archive")]
+
+    kickstart -. "lays out" .-> nucleus
+    kickstart -. "lays out, by compatible" .-> irq36 & gic
+    kickstart -. "lays out, by enable-method" .-> spin & psci
+    kickstart -. "binds last" .-> dispatcher
+    kickstart -. "early console, until EL1" .-> pl011
+
+    front --- pl011
+    logserver -- "uart_front" --> front
+
+    sdhost -- "mailbox_v1 get_clock_rate" --> mailbox
+    sdhost -- "gpio_v1 route_pins" --> gpio
+    sdhci -- "mailbox_v1 get_clock_rate<br/>(role firmware)" --> mailbox
+    fatfs -- "block_v1 (role sd_card:<br/>SDHOST first)" --> sdhost
+    fatfs -. "block_v1 (role sd_card:<br/>else)" .-> sdhci
+    loader -- "fs_v1" --> fatfs
+    loader -. "reads /boot.archive" .-> card
+
+    mailbox & sdhost & sdhci & fatfs & loader -- "log_v1" --> logserver
+```
+
+# boot.archive
+
+```mermaid
+flowchart TD
+    subgraph B["boot.archive"]
+        shell["shell<br/>(primary)"]
+        compositor["compositor"]
+        power["power"]
+        fb["fb"]
+        panel["panel-ili9341"]
+        spi["spi-bcm2835"]
+        cprman["cprman-bcm2835"]
+        dma["dma-bcm2835"]
+        dwc2["usb-hcd-dwc2<br/>(Pi 3)"]
+        pcie["pcie-brcmstb<br/>(Pi 4, 5)"]
+        xhci["usb-hcd-xhci<br/>(Pi 4 VL805)"]
+        usbcore["usb-core"]
+        usbhid["usb-hid"]
+    end
+    subgraph K["kernel8.img (already running)"]
+        front["uart-pl011: uart_front"]
+        logserver["log-server"]
+        mailbox["mailbox"]
+        gpio["gpio-bcm2835"]
+        fatfs["fat-fs"]
+    end
+
+    shell -- "uart_front" --> front
+    logserver -- "uart_front" --> front
+    shell -- "mailbox_v1 set_led (role firmware)" --> mailbox
+    shell -- "power_v1 reset (role power)" --> power
+    shell -- "compositor_v1 display_layout" --> compositor
+    shell -- "fs_v1 submitted" --> fatfs
+
+    compositor -- "display_v1 (every, max 2)" --> fb
+    compositor -- "display_v1 (every, max 2)" --> panel
+    compositor -- "input_v1 (role input)" --> usbhid
+
+    power -- "mailbox_v1 set_power_state" --> mailbox
+    fb -- "mailbox_v1 property" --> mailbox
+    panel -- "spi_v1 write (parent node)" --> spi
+    panel -- "gpio_v1 (dc-gpios)" --> gpio
+    spi -- "gpio_v1" --> gpio
+    spi -- "mailbox_v1 get_max_clock_rate" --> mailbox
+    dwc2 -- "mailbox_v1 set_power_state<br/>(role firmware)" --> mailbox
+    xhci -- "pci_v1 address, claim<br/>(role pci_host)" --> pcie
+    xhci -- "mailbox_v1 property" --> mailbox
+    usbcore -- "usb_hcd_v1 (role usb_host:<br/>DWC2 first)" --> dwc2
+    usbcore -. "usb_hcd_v1 (role usb_host:<br/>else)" .-> xhci
+    usbhid -- "usb_v1 claim_interface, …" --> usbcore
+    usbhid -- "usb_hcd_v1 (role usb_host)" --> dwc2
+    usbhid -. "usb_hcd_v1 (role usb_host)" .-> xhci
+
+    compositor & fb & panel & spi & cprman & dma & dwc2 & pcie & xhci & usbcore & usbhid -- "log_v1" --> logserver
+```

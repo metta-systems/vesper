@@ -11,8 +11,8 @@ need a producer only for hardware checks.
 
 ## Dependencies
 
-- Q-INPUT-1 blocks P-INPUT-2, Q-INPUT-2 blocks P-INPUT-3 (the console adapter
-  is INPUT-8), and Q-INPUT-3 blocks P-INPUT-4. See
+- Q-INPUT-3 blocks P-INPUT-4. P-INPUT-2 (INPUT-12) and P-INPUT-3 (INPUT-8,
+  INPUT-10, INPUT-11) are settled. See
   [input-decisions.md](input-decisions.md).
 - The clock is settled in [capabilities-contract.md](capabilities-contract.md): the
   monotonic physical counter in nanoseconds.
@@ -30,9 +30,13 @@ need a producer only for hardware checks.
 ## P-INPUT-3: keymap and console adapter
 
 - New `libs/keymap`: static layouts, modifier and lock state, and LED feedback events.
-- The console adapter turns `Key` events into the bytes the shell reads today, on the
-  same byte channel as `libs/serial-channel`.
-- Host exit: tests map generated `Key` sequences to the expected byte streams.
+- A key repeat library consumers link (INPUT-11): value 2 records for a held key,
+  driven by a timer.
+- `Text` (13) in `libs/input-event` (INPUT-10).
+- The terminal's console adapter (INPUT-8): a window's `Key` records through the
+  keymap into the `Text` and `Key` records of `console_v1`. The PL011's adapter is
+  in the logging plan (LOGGING-17).
+- Host exit: tests map generated `Key` sequences to the expected records.
 - Hardware exit (the shell reads keystrokes from a real keyboard) needs a working USB
   producer, so it is checked after P-USB-4 in
   [usb-implementation-plan.md](usb-implementation-plan.md).

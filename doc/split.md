@@ -28,7 +28,7 @@ Each open item has a label (`2a`, `6a`, ...); work and prompts refer to it by th
 
 ### Step 2: components describe themselves
 
-- **2a** The archive is still compiled into the image through a generated `components.rs`. It becomes a separate boot file in step 6.
+- **2a** The archive is still compiled into the image through a generated `components.rs`. In step 6 it keeps only the boot set, and the rest moves to `boot.archive` on the card (decision 25).
 - **2b** Assembly does not check which SDK version a component was built with. There is nothing to record until the SDK has a repo and versions of its own. A package already records the version of every repo of its closure, `vesper-rig` among them, and assembly refuses packages that disagree (decision 17); until the split, that version is the tree's commit.
 
 ### Step 4: prove the boundaries
@@ -164,16 +164,22 @@ Code and other documents cite these decisions by number.
 21. **The filesystem server reads FAT32 first** (**6a**): the boot partition makesd already writes, with long file names. The firmware needs that partition anyway, so makesd needs no change. exFAT and ext4 wait.
 22. **`just build` is `alruna build-image`**, then the raw binary. The command builds every variant `just build` built: none (hardware), `qemu`, `debug_kernel` and `test_image`, at either cargo profile, with the extra rustflags. Every build stores its packages and builds its image a second time from its record.
 23. **The local store is pruned by hand.** `alruna prune-store` (`just prune-store`) deletes every package that no configuration's record (`target/<config>/vesper-output.lock`) names. Every image build says how to run it once the store holds more than 500 MiB. The store, the packages and the fetched packages share their files as hard links where the filesystem has them, and copy them otherwise.
+24. **The archive says what loads.** A short header names the primary process to load from the archive, and each component lists its dependencies, so they can be pulled from the archive when needed. The loader starts the primary process (the shell, when the archive holds it), and each dependency it lists that no loaded component resolves is looked up in the archive's index and loaded.
+25. **Two files boot the system** (**2a**, step 6).
+    - `kernel8.img` holds Kickstart with its archive linked in, as today: the nucleus, the privileged components (the interrupt controllers, the CPU start methods), and what brings the card up: its SD controllers' drivers and the filesystem server.
+    - `boot.archive`, in the root of the card, holds the main process and the other components. It is loaded from the card through the filesystem server.
+    - Under chainboot the host says whether it sends `boot.archive` over the serial line or the card's copy is used. What changes travels, and what stays the same stays on the card.
+    - Loading by dependency (decision 24) comes in the same piece of work as the separate file. How the archives are packaged: [components-design.md](agentic/components-design.md#the-boot-archives).
 
 ## Three layers of a running system
 
 | Layer | What it holds | How it is delivered | When it changes |
 |---|---|---|---|
 | **Kernel image** | Kickstart, the nucleus, the privileged components (interrupt controllers, CPU start methods) | `kernel8.img` on the boot partition | with the kernel |
-| **Boot set** | the userspace components needed to reach the system volume, and a fallback console | an archive packed behind the kernel image | rarely, per platform family |
-| **System volume** | every other driver, service and program, and data such as fonts, SoundFonts and WADs | component packages and data files on the card's filesystem | at any time, without a new image |
+| **Boot set** | the userspace components needed to reach the system volume, and a fallback console | the archive linked into `kernel8.img` (decision 25) | rarely, per platform family |
+| **System volume** | every other driver, service and program, and data such as fonts, SoundFonts and WADs | for now `boot.archive`, an archive in the root of the card (decision 25) | at any time, without a new image |
 
-A first boot set for the Raspberry Pi 3 to 5: the root dispatcher, the log server, `uart-pl011`, the mailbox, gpio, `sdhci`, `sdhost-bcm2835`, the filesystem server and the component loader. As today, the device tree decides which drivers start, so a driver for hardware the board lacks does nothing.
+A first boot set for the Raspberry Pi 3 to 5: the root dispatcher, `uart-pl011` and the log server ([COMPONENTS-51](agentic/components-design.md#components-51-the-log-server-is-in-kickstarts-archive)), the mailbox, gpio, `sdhci`, `sdhost-bcm2835`, the filesystem server and the component loader. As today, the device tree decides which drivers start, so a driver for hardware the board lacks does nothing ([COMPONENTS-50](agentic/components-design.md#components-50-drivers-load-by-their-nodes-programs-by-dependency)).
 
 USB, displays, audio, the compositor, the shell and the programs are loaded from the volume. If the volume cannot be read, the boot set must still say so on the UART ([Open decisions](#open-decisions)).
 
@@ -304,10 +310,9 @@ Suggested order:
 
 Platform images:
 
-- **Who decides what loads?** A list on the volume, device tree matching as today, or a device manager that asks drivers (N-COMPONENTS-1).
-- **What authority does a loaded component get?** Where are the grants kept that the image list makes today, and what may a package ask for?
-- **How far are packages trusted?** Not at all, by hashes kept in the boot set, or by signatures. The answer also decides who may update the kernel image on the card.
-- **What happens when the volume is missing or broken?** Log it and stop, start a shell kept in the boot set, or load over serial or the network.
+- **What authority does a loaded component get?** Where are the grants kept that the image list makes today, and what may a package ask for? Until packages, `boot.archive`'s own records grant it ([COMPONENTS-52](agentic/components-design.md#components-52-bootarchives-grants-are-trusted-for-now)).
+- **How far are packages trusted?** Not at all, by hashes kept in the boot set, or by signatures. The answer also decides who may update the kernel image on the card. Until packages, the card is trusted (COMPONENTS-52).
+- **What happens when the volume is missing or broken?** Log it and stop, start a shell kept in the boot set, or load over serial or the network. The component loader says so through the log server ([COMPONENTS-51](agentic/components-design.md#components-51-the-log-server-is-in-kickstarts-archive)); what it does next is open.
 - **Unloading and replacing components:** they need Revoke. In the first version, or later?
 - **Late linking:** when a component calls an import whose exporter has not arrived yet, does the call fail (as today) or wait?
 

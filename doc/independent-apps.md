@@ -78,9 +78,10 @@ the loader its authority and the directory of what it loaded (6d).
 
 ### 2.2 The sequence
 
-1. **Find.** Something asks the loader for a package by name: the shell, a policy
-   list on the volume, or a device manager (split open decision "Who decides what
-   loads?", N-COMPONENTS-1).
+1. **Find.** The archive says what loads (split decision 24): its header names the
+   primary process (the shell, when the archive holds it), and each dependency a
+   component lists that no loaded component resolves is looked up in the
+   archive's index and loaded.
 2. **Read.** The loader gets the package's pages as Frames from the filesystem
    server (COMPONENTS-38 says exactly this). Split decision 10 says the loader reads
    the archive "where it lies" with no ELF parser, so **Proposal (P-2):** a package
