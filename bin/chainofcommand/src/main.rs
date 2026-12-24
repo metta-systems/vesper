@@ -651,6 +651,7 @@ async fn console_loop<P>(
     mut from_serial: Receiver,
     kernel: Option<P>,
     rates: Rates,
+    local_echo: bool,
 ) -> Result<()>
 where
     P: ThePath,
@@ -858,9 +859,10 @@ where
                         }
                         if let Some(key) = handle_key_event(key_event) {
                             to_serial.send(Ok(Message::Binary(Bytes::copy_from_slice(&key)))).await?;
-                            // Local echo
-                            execute!(w, style::Print(format!("{key:?}")))?;
-                            w.flush()?;
+                            if local_echo {
+                                execute!(w, style::Print(echo_text(&key)))?;
+                                w.flush()?;
+                            }
                         }
                     }
                     Some(Ok(_)) => {},
@@ -875,7 +877,7 @@ where
     }
 }
 
-async fn main_loop<T, P>(port: T, kernel: Option<P>, rates: Rates) -> Result<()>
+async fn main_loop<T, P>(port: T, kernel: Option<P>, rates: Rates, local_echo: bool) -> Result<()>
 where
     T: AsyncRead + AsyncWrite + RateControl + Unpin + Send + 'static,
     P: ThePath,
@@ -902,6 +904,7 @@ where
         from_serial,
         kernel,
         rates,
+        local_echo,
     )
     .await
 
@@ -957,6 +960,16 @@ fn handle_key_event(key_event: KeyEvent) -> Option<Bytes> {
     key_str.map(Bytes::copy_from_slice)
 }
 
+/// What `--local-echo` prints for the bytes of a typed key: the text, with
+/// Enter as a line break and Backspace erasing the character before.
+fn echo_text(key: &[u8]) -> String {
+    match key {
+        b"\r" => "\r\n".into(),
+        b"\x08" => "\x08 \x08".into(),
+        _ => String::from_utf8_lossy(key).into_owned(),
+    }
+}
+
 // 1. connect to given serial port, e.g. /dev/ttyUSB23234
 // 2. Await for \3\3\3 start signal, meanwhile pass-through all traffic to console
 // 3. with --load-baud, ask chainboot for that rate and switch to it
@@ -996,6 +1009,10 @@ struct Args {
     /// back to the connect rate
     #[argh(option, default = "true")]
     rate_reset: bool,
+    /// print typed keys as text, for a target that does not echo them (the
+    /// shell does)
+    #[argh(switch)]
+    local_echo: bool,
     /// positional form: <port> [baud] [kernel]
     #[argh(positional)]
     positional: Vec<String>,
@@ -1007,6 +1024,8 @@ struct Settings {
     rates: Rates,
     /// The kernel to send, none in console mode.
     kernel: Option<String>,
+    /// Whether typed keys are printed as text.
+    local_echo: bool,
 }
 
 impl Args {
@@ -1042,6 +1061,7 @@ impl Args {
                 silence_fallback: self.rate_reset,
             },
             kernel,
+            local_echo: self.local_echo,
         })
     }
 }
@@ -1069,6 +1089,7 @@ async fn main() -> Result<()> {
         port,
         rates,
         kernel,
+        local_echo,
     } = args.resolve()?;
     let baud = rates.initial;
 
@@ -1219,9 +1240,9 @@ async fn main() -> Result<()> {
         // Input from serial should pass through to STDOUT
 
         let loop_result = match opened_port {
-            OpenedPort::Serial(port) => main_loop(port, kernel.clone(), rates).await,
-            OpenedPort::Raw(port) => main_loop(port, kernel.clone(), rates).await,
-            OpenedPort::Tcp(port) => main_loop(port, kernel.clone(), rates).await,
+            OpenedPort::Serial(port) => main_loop(port, kernel.clone(), rates, local_echo).await,
+            OpenedPort::Raw(port) => main_loop(port, kernel.clone(), rates, local_echo).await,
+            OpenedPort::Tcp(port) => main_loop(port, kernel.clone(), rates, local_echo).await,
         };
 
         if let Err(e) = loop_result {
@@ -1526,6 +1547,7 @@ mod tests {
             kernel: None,
             console: false,
             rate_reset: true,
+            local_echo: false,
             positional: vec!["/dev/ttyUSB0".into()],
         };
         let settings = args.resolve().expect("valid");
@@ -1533,6 +1555,7 @@ mod tests {
         assert_eq!(settings.rates.initial, 115_200);
         assert_eq!(settings.rates.load, None);
         assert_eq!(settings.kernel.as_deref(), Some("kernel8.img"));
+        assert!(!settings.local_echo);
 
         let args = Args {
             port: None,
@@ -1541,12 +1564,23 @@ mod tests {
             kernel: Some("wood.bin".into()),
             console: false,
             rate_reset: true,
+            local_echo: true,
             positional: vec!["/dev/ttyUSB0".into(), "115200".into()],
         };
         let settings = args.resolve().expect("valid");
         assert_eq!(settings.rates.initial, 115_200);
         assert_eq!(settings.rates.load, Some(2_000_000));
         assert_eq!(settings.kernel.as_deref(), Some("wood.bin"));
+        assert!(settings.local_echo);
+    }
+
+    #[test]
+    fn local_echo_prints_keys_as_text() {
+        assert_eq!(echo_text(b"l"), "l");
+        assert_eq!(echo_text("ö".as_bytes()), "ö");
+        assert_eq!(echo_text(b"\r"), "\r\n");
+        assert_eq!(echo_text(b"\x08"), "\x08 \x08");
+        assert_eq!(echo_text(b"\x1b[A"), "\x1b[A");
     }
 
     #[test]
@@ -1558,6 +1592,7 @@ mod tests {
             kernel: None,
             console: true,
             rate_reset: true,
+            local_echo: false,
             positional: vec!["/dev/ttyUSB0".into(), "115200".into()],
         };
         let settings = args.resolve().expect("valid");
@@ -1571,6 +1606,7 @@ mod tests {
             kernel: Some("wood.bin".into()),
             console: true,
             rate_reset: true,
+            local_echo: false,
             positional: vec!["/dev/ttyUSB0".into()],
         };
         assert!(args.resolve().is_err());
