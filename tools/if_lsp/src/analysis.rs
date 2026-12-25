@@ -227,7 +227,9 @@ impl Analysis {
                 .filter_map(|provider| match provider {
                     Provider::Component(name) => Some(("component", name)),
                     Provider::Role(name) => Some(("role", name)),
-                    Provider::Device(_) | Provider::Every { .. } => None,
+                    Provider::Device(_) | Provider::Every { .. } | Provider::Binding { .. } => {
+                        None
+                    }
                 })
             {
                 found.push(Occurrence {

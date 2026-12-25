@@ -45,12 +45,13 @@ mod components {
 
 use {
     audio::audio_v1::{
-        CHANNEL_PAGES as AUDIO_CHANNEL_PAGES, FUNCTION_COUNT as AUDIO_V1_FUNCTIONS,
-        TYPE_CODE as AUDIO_V1,
+        CHANNEL_CONTROL_PAGES as AUDIO_CONTROL_PAGES, CHANNEL_PAGES as AUDIO_CHANNEL_PAGES,
+        FUNCTION_COUNT as AUDIO_V1_FUNCTIONS, TYPE_CODE as AUDIO_V1,
     },
     clock::clock_v1::TYPE_CODE as CLOCK_V1,
     dma::dma_v1::{
-        CHANNEL_PAGES as DMA_CHANNEL_PAGES, FUNCTION_COUNT as DMA_V1_FUNCTIONS, TYPE_CODE as DMA_V1,
+        CHANNEL_CONTROL_PAGES as DMA_CONTROL_PAGES, CHANNEL_PAGES as DMA_CHANNEL_PAGES,
+        FUNCTION_COUNT as DMA_V1_FUNCTIONS, TYPE_CODE as DMA_V1,
     },
     gpio::gpio_v1::TYPE_CODE as GPIO_V1,
     kickstart::{
@@ -112,9 +113,8 @@ pub fn run() -> ! {
         if name == "audio" {
             // The audio driver: the PWM block's page, four functions of
             // clock_v1, set_function of gpio_v1, `flush` of log_v1, the
-            // jack's pins from the node's pin group, no serial channel,
-            // and the test client as the one client of audio_v1, with an
-            // io-channel and no data area.
+            // jack's pins from the node's pin group, and the test client as
+            // the one client of audio_v1, with an io-channel and no data area.
             assert_eq!(init.pages().len(), 1, "the PWM block's page");
             assert!(
                 imports
@@ -142,7 +142,9 @@ pub fn run() -> ! {
             assert!(
                 dma().all(|record| record.channel_base != 0
                     && record.channel_base == dma().next().unwrap().channel_base
-                    && record.channel(DMA_CHANNEL_PAGES).is_some()),
+                    && record
+                        .channel(DMA_CONTROL_PAGES, DMA_CHANNEL_PAGES)
+                        .is_some()),
                 "the functions of dma_v1 share one io-channel"
             );
             assert_eq!(imports.len(), 5 + DMA_V1_FUNCTIONS + 1);
@@ -151,7 +153,6 @@ pub fn run() -> ! {
                 init.device_tree_len, 0,
                 "no device tree copy: the gpio component reads its pin group"
             );
-            assert_eq!(init.serial.transmit_submitted, 0, "no serial channel");
             assert_ne!(init.export_pool, 0, "the audio driver serves calls");
             let [area] = init.areas() else {
                 panic!("one client of audio_v1, found {}", init.areas().len());
@@ -170,7 +171,9 @@ pub fn run() -> ! {
                     && record.area_len == 0
                     && record.channel_base != 0
                     && record.channel_base == imports[0].channel_base
-                    && record.channel(AUDIO_CHANNEL_PAGES).is_some()),
+                    && record
+                        .channel(AUDIO_CONTROL_PAGES, AUDIO_CHANNEL_PAGES)
+                        .is_some()),
                 "the functions of audio_v1 share one io-channel"
             );
             assert!(
@@ -220,10 +223,16 @@ pub fn run() -> ! {
             assert_eq!(imports.len(), 1, "flush of log_v1");
             assert_ne!(init.export_pool, 0, "the clock manager serves calls");
         } else if name == "log_server" {
-            // The log server: the serial channel, and the audio driver, the
-            // DMA controller and the clock manager as its clients.
-            assert_ne!(init.serial.transmit_submitted, 0, "a serial channel");
-            assert!(imports.is_empty());
+            // The log server: `flush` of the console UART's serial output,
+            // on an io-channel, and the audio driver, the DMA controller and
+            // the clock manager as its clients.
+            let [serial] = imports else {
+                panic!("flush of serial_output_v1, found {}", imports.len());
+            };
+            assert_ne!(
+                serial.channel_event, 0,
+                "serial_output_v1 has an io-channel"
+            );
             assert_eq!(init.areas().len(), 3, "audio, dma and cprman");
         } else if name != "dispatcher" {
             // The gpio component and the PL011 driver: their registers.

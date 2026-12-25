@@ -7,7 +7,7 @@
 // the Room Doom engine, in a window of its own, with the shareware IWAD as its
 // resource, the PWM audio driver for Wood's sound effects, the MIDI synthesiser
 // component with its SoundFont for Wood's music, and the log server, which
-// holds the PL011's serial channel and writes the lines of the compositor,
+// writes the lines of the compositor,
 // Wood, the synthesiser, the audio driver, the SD controller, the PCIe root
 // complex and the USB components to the UART.
 include "kernel/kickstart/boot.compdl" "kernel/kickstart/platform.compdl"
@@ -24,7 +24,7 @@ program "compositor" {
     memory 67108864
 }
 
-// The log server: the one holder of the PL011's serial channel. The
+// The log server: a client of the console UART's serial_output_v1. The
 // compositor, Wood, the MIDI synthesiser, the audio driver, the USB controller,
 // the USB core, the USB HID component and, on the Raspberry Pi 4 and 5, the SD
 // controller and the PCIe root complex import its log_v1 (up to 9 of the 16
@@ -33,7 +33,6 @@ program "compositor" {
 // what the UART cannot keep up with.
 program "log_server" {
     binary "log-server"
-    serial #true
 }
 
 // draw-demo (userspace/tests/compositor/draw-demo): a window of the compositor

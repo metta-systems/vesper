@@ -888,6 +888,9 @@ struct ManifestEntry {
     /// (`expects-fp-trap #true`, fp-trap-test's probe): its FP hits are
     /// allowed and it stays integer-only. See [`fp_simd_flag`].
     expects_fp_trap: bool,
+    /// The providers of each `via binding` import of a program, by interface
+    /// (`binding "console_v1" { ... }`); empty for other entries
+    bindings: Vec<(String, Vec<Provider>)>,
 }
 
 /// A `resource` manifest entry: a data file bundled into the boot image
@@ -912,9 +915,6 @@ struct Settings {
     /// as the `libimage::Extra` variant's name: `VideoMemory` for
     /// `video-memory #true`, `PciHost` for `pci-host #true`
     extra: &'static str,
-    /// Whether the instance is attached to the PL011 driver's serial channel
-    /// (`serial #true`)
-    serial: bool,
     /// Whether the instance may arrange the compositor's outputs
     /// (`layout #true`)
     layout: bool,
@@ -981,6 +981,57 @@ fn bind_roles(
         }
     }
     unbound
+}
+
+/// Put in place of each `via binding` provider of `descriptions`, those of
+/// the list's entry `name`, the providers the entry's `bindings` give its
+/// interface (which may name roles, bound next by [`bind_roles`]).
+///
+/// # Panics
+///
+/// On a `via binding` import the entry does not bind: a program without its
+/// `binding`, or any other entry, which has none. On a `binding` for an
+/// interface the entry does not import, or imports other than `via binding`.
+fn bind_bindings(
+    descriptions: &mut [Description],
+    bindings: &[(String, Vec<Provider>)],
+    name: &str,
+    program: bool,
+) {
+    let mut used = vec![false; bindings.len()];
+    for description in descriptions {
+        let Description::Imports(imports) = description else {
+            continue;
+        };
+        // One record per function: each record of the interface is bound.
+        for import in imports {
+            let interface = &import.interface;
+            let bound = bindings.iter().position(|(bound, _)| bound == interface);
+            match (import.providers.contains(&Provider::Binding), bound) {
+                (false, None) => {}
+                (false, Some(_)) => {
+                    panic!("program `{name}` binds {interface}, but does not import it via binding")
+                }
+                (true, None) if program => panic!(
+                    "program `{name}` imports {interface} via binding, but its entry has no `binding \"{interface}\"`"
+                ),
+                (true, None) => panic!(
+                    "`{name}` imports {interface} via binding, which only a program's entry binds"
+                ),
+                (true, Some(index)) => {
+                    used[index] = true;
+                    // Meddle makes `via binding` the import's only provider.
+                    import.providers.clone_from(&bindings[index].1);
+                }
+            }
+        }
+    }
+    if let Some(index) = used.iter().position(|used| !used) {
+        panic!(
+            "program `{name}` binds {}, which it does not import",
+            bindings[index].0
+        );
+    }
 }
 
 /// Warn that `binary`'s imports of the `unbound` roles (interface, role) stay
@@ -1152,6 +1203,12 @@ fn bundle(manifest: Manifest, replacements: &[(&str, &str)]) {
         let path = find_component_artifact(&component.binary, &fp_components);
         let mut image = ElfImage::read(&path);
         check_component_target(&component.binary, &image.target);
+        bind_bindings(
+            &mut image.descriptions,
+            &component.bindings,
+            &component.name,
+            component.program.is_some(),
+        );
         warn_unbound(
             bind_roles(&mut image.descriptions, &roles),
             &component.binary,
@@ -1184,6 +1241,12 @@ fn bundle(manifest: Manifest, replacements: &[(&str, &str)]) {
         let path = find_component_artifact(&driver.component.binary, &fp_components);
         let mut image = ElfImage::read(&path);
         check_component_target(&driver.component.binary, &image.target);
+        bind_bindings(
+            &mut image.descriptions,
+            &driver.component.bindings,
+            &driver.component.name,
+            false,
+        );
         warn_unbound(
             bind_roles(&mut image.descriptions, &roles),
             &driver.component.binary,
@@ -1317,6 +1380,16 @@ fn archive_entry(
                             providers: import.providers.clone(),
                             data_bytes: import.data_bytes,
                             placement_slots: import.placement_slots,
+                            has_channel: import.has_channel,
+                            channel_control_pages: u32::try_from(import.channel_control_pages)
+                                .unwrap_or_else(|_| {
+                                    panic!(
+                                        "{}: `{}` has {} control pages",
+                                        component.binary,
+                                        import.interface,
+                                        import.channel_control_pages
+                                    )
+                                }),
                             channel_pages: import.channel_pages,
                             node_badged: import.node_badged,
                             lends: function.lends,
@@ -1350,7 +1423,6 @@ fn archive_entry(
             "PciHost" => archive::Extra::PciHost,
             _ => archive::Extra::Nothing,
         },
-        serial: settings.serial,
         layout: settings.layout,
         device_tree: settings.device_tree,
         dispatcher: settings.dispatcher,
@@ -1507,8 +1579,8 @@ fn pie_entry(name: &str, binary: &str, kind: PieKind) -> archive::ComponentEntry
 mod tests {
     use {
         super::{
-            DriverThread, bind_roles, built_hard_float, fp_simd_flag, import_problems,
-            parse_threads, target_accepted,
+            DriverThread, bind_bindings, bind_roles, built_hard_float, fp_simd_flag,
+            import_problems, parse_threads, target_accepted,
         },
         fp_scan::{FpClass, Hit},
         libcomponent_metadata::{
@@ -1531,6 +1603,8 @@ mod tests {
             providers: vec![provider],
             data_bytes: 0,
             placement_slots: 0,
+            has_channel: false,
+            channel_control_pages: 0,
             channel_pages: 0,
             node_badged: false,
             functions: vec![ImportedFunction {
@@ -1590,6 +1664,100 @@ mod tests {
             })
             .collect();
         assert_eq!(providers, [vec![device, xhci, Provider::Every(1)], vec![]]);
+    }
+
+    /// The providers of `descriptions`' first import of each description.
+    fn first_providers(descriptions: &[Description]) -> Vec<Vec<Provider>> {
+        descriptions
+            .iter()
+            .map(|description| match description {
+                Description::Imports(imports) => imports[0].providers.clone(),
+                Description::Export(_) => unreachable!(),
+            })
+            .collect()
+    }
+
+    /// A program's `binding` takes the place of its `via binding` import: a
+    /// role, which [`bind_roles`] then binds, or a device chain; its other
+    /// imports keep their providers.
+    #[test]
+    fn a_binding_takes_the_place_of_via_binding() {
+        let pl011 = Provider::Device(vec![Link::Compatible("arm,pl011".to_owned())]);
+        let log = Provider::Component("log_server".to_owned());
+
+        let mut descriptions = vec![
+            imports("console_v1", 1, Provider::Binding),
+            imports("log_v1", 2, log.clone()),
+        ];
+        let bindings = [(
+            "console_v1".to_owned(),
+            vec![Provider::Role("console".to_owned())],
+        )];
+        bind_bindings(&mut descriptions, &bindings, "shell", true);
+        let roles = [("console".to_owned(), vec![pl011.clone()])];
+        assert!(bind_roles(&mut descriptions, &roles).is_empty());
+        assert_eq!(
+            first_providers(&descriptions),
+            [vec![pl011.clone()], vec![log]]
+        );
+
+        let mut descriptions = vec![imports("console_v1", 1, Provider::Binding)];
+        bind_bindings(
+            &mut descriptions,
+            &[("console_v1".to_owned(), vec![pl011.clone()])],
+            "shell",
+            true,
+        );
+        assert_eq!(first_providers(&descriptions), [vec![pl011]]);
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "program `shell` imports console_v1 via binding, but its entry has no `binding \"console_v1\"`"
+    )]
+    fn a_via_binding_import_needs_a_binding() {
+        let mut descriptions = vec![imports("console_v1", 1, Provider::Binding)];
+        bind_bindings(&mut descriptions, &[], "shell", true);
+    }
+
+    #[test]
+    #[should_panic(expected = "program `shell` binds fs_v1, which it does not import")]
+    fn a_binding_needs_an_import() {
+        let mut descriptions = vec![imports("console_v1", 1, Provider::Binding)];
+        let bindings = [
+            (
+                "console_v1".to_owned(),
+                vec![Provider::Role("console".to_owned())],
+            ),
+            (
+                "fs_v1".to_owned(),
+                vec![Provider::Component("fat".to_owned())],
+            ),
+        ];
+        bind_bindings(&mut descriptions, &bindings, "shell", true);
+    }
+
+    #[test]
+    #[should_panic(expected = "program `shell` binds log_v1, but does not import it via binding")]
+    fn a_binding_needs_a_via_binding_import() {
+        let mut descriptions = vec![imports(
+            "log_v1",
+            1,
+            Provider::Component("log_server".to_owned()),
+        )];
+        let bindings = [("log_v1".to_owned(), vec![Provider::Role("log".to_owned())])];
+        bind_bindings(&mut descriptions, &bindings, "shell", true);
+    }
+
+    /// A driver's entry has no `binding`, so its `via binding` import is
+    /// refused.
+    #[test]
+    #[should_panic(
+        expected = "`uart` imports console_v1 via binding, which only a program's entry binds"
+    )]
+    fn a_driver_cannot_import_via_binding() {
+        let mut descriptions = vec![imports("console_v1", 1, Provider::Binding)];
+        bind_bindings(&mut descriptions, &[], "uart", false);
     }
 
     /// An exporter of another version, and a named provider that does not export

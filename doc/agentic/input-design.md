@@ -59,12 +59,12 @@ channel's life and never reused.
 
 2026-12-25. The shell consumes events directly: its console input is `Text` and
 `Key` records (INPUT-10) on `console_v1`
-([COMPONENTS-53](components-design.md#components-53-the-shells-console-is-console_v1-bound-by-its-starter)).
+([COMPONENTS-53](components-design.md#components-53-the-shells-console-is-console_v1-a-via-binding-import)).
 The console adapter turns a source's input into those records and is a library
 linked into the component that owns the source, not a component between it and
 the shell: the terminal maps its window's `Key` records through the keymap, and the
 PL011's front decodes received bytes
-([LOGGING-17](logging-design.md#logging-17-received-bytes-go-to-the-fronts-console-client)).
+([LOGGING-17](logging-design.md#logging-17-received-bytes-go-to-the-fronts-console-clients)).
 Not chosen: a serial-compatible byte channel to the shell (the 2026-10-29 answer).
 
 ## INPUT-9: the compositor routes input
@@ -99,6 +99,15 @@ state from the producer's snapshot (see Behaviour rules). The producer never blo
 and the loss is visible. Not chosen: dropping the oldest, as Fuchsia does (keeps
 the latest state, but the loss is silent unless the consumer compares sequence
 numbers).
+
+## INPUT-13: a console has a snapshot of the keys held
+
+2026-12-26. `console_v1` has a snapshot call of the keys held, as `input_v1` has, so
+a console's consumer resynchronises after `Dropped` as every consumer does
+(INPUT-12). The terminal answers with the keys its window holds down (a held Shift
+or Control). The PL011 front always answers with none: it sends each key's down and
+up together, so no key is ever held on the UART. Not chosen: no snapshot on a
+console, the consumer treating every key it holds as released after `Dropped`.
 
 ## Prior art
 
@@ -237,7 +246,7 @@ functions ([usb-design.md](usb-design.md)).
 - **Removal.** Because producers send only changes, a consumer treats every key and
   button of a device as released when it receives `DeviceRemoved` for it.
 - **Overflow.** When no empty IO_Rec is posted, the producer drops and counts, as
-  `libs/serial-channel` does. The next delivery starts with `Dropped`. The consumer
+  the PL011's front does for a console client. The next delivery starts with `Dropped`. The consumer
   resynchronises from a state snapshot, a Call that returns the key bitmap and axis
   values through the data area, as `SYN_DROPPED` is followed by a state read.
   Without this, a lost key-up leaves a key stuck (INPUT-12).
@@ -265,7 +274,7 @@ INPUT-10). Two adapters, both libraries, produce them:
   parsed at runtime;
 - the PL011 front's: received bytes, UTF-8 into `Text` records, control bytes and
   ANSI escape sequences (`ESC [ A` and the like) into `Key` downs and ups
-  ([LOGGING-17](logging-design.md#logging-17-received-bytes-go-to-the-fronts-console-client)).
+  ([LOGGING-17](logging-design.md#logging-17-received-bytes-go-to-the-fronts-console-clients)).
 
 **Compositor.** Consumes the same record and routes it (see
 [ui-compositor-design.md](ui-compositor-design.md)). Pointer acceleration and focus
@@ -292,4 +301,4 @@ Touch uses contact ids and frames. Deferred until a device is in hand.
 - [usb-design.md](usb-design.md): producer side (USB HID).
 - [capabilities-contract.md](capabilities-contract.md): io-channel, EventCounts and
   the monotonic clock.
-- `libs/io-channel`, `libs/serial-channel`: the transport and the current byte path.
+- `libs/io-channel`: the transport; `drivers/uart-pl011`: the console's byte path.

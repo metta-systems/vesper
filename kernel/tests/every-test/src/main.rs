@@ -105,10 +105,11 @@ pub fn run() -> ! {
         semi::println!("every-test: {name} starts on core {expected}");
         if name == "client" {
             // One record of `count` per linked exporter, each pair with an
-            // area of its own.
-            let [first, second] = init.imports() else {
+            // area of its own, then echo_a's `tally_v1.area`, with an area
+            // apart from echo_a's echo_v1 area (COMPONENTS-55).
+            let [first, second, tally] = init.imports() else {
                 panic!(
-                    "two records of count (echo_a and echo_b), found {}",
+                    "two records of count (echo_a and echo_b) and one of area, found {}",
                     init.imports().len()
                 );
             };
@@ -117,8 +118,20 @@ pub fn run() -> ! {
             assert_ne!(first.invocation, second.invocation, "two exporters");
             assert_ne!(first.area_base, second.area_base, "an area for each pair");
             assert_eq!((first.area_len, second.area_len), (4096, 4096));
+            assert_ne!(tally.type_code, first.type_code, "a second interface");
+            assert_ne!(
+                tally.area_base, first.area_base,
+                "an area for each interface of a pair"
+            );
+            assert_eq!(tally.area_len, 4096);
             loaded.grant_report(report_id, 1);
-        } else if name == "echo_a" || name == "echo_b" {
+        } else if name == "echo_a" {
+            assert_eq!(
+                init.areas().len(),
+                2,
+                "echo_a serves the client's echo_v1 and tally_v1"
+            );
+        } else if name == "echo_b" {
             assert_eq!(init.areas().len(), 1, "{name} serves the client");
         } else if name == "echo_c" {
             assert!(init.areas().is_empty(), "echo_c is past the client's max");

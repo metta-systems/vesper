@@ -26,54 +26,21 @@
 
 use {
     core::ptr,
-    libio_channel::{Channel, DataArea, IoRec, MAX_PACKET_RECS, Packet},
+    libio_channel::{DataArea, IoRec, MAX_PACKET_RECS, Packet},
 };
 
 /// Bytes of a block, the unit of every transfer.
 pub const BLOCK_BYTES: u64 = 512;
 
-/// Slots of each FIFO.
-pub const SLOTS: usize = 32;
+/// Slots of each FIFO, as `block_v1` declares them.
+pub const SLOTS: usize = block::block_v1::REQUESTS_SLOTS;
 
 /// Most buffers one request carries: the records after its header.
 pub const MAX_BUFFERS: usize = MAX_PACKET_RECS - 1;
 
-/// The channel in its control page.
-#[repr(C)]
-pub struct BlockChannel {
-    /// Requests from the client; the same packets back from the driver.
-    pub requests: Channel<SLOTS>,
-}
-
-const _: () = assert!(size_of::<BlockChannel>() <= 4096);
-
-impl BlockChannel {
-    #[must_use]
-    pub const fn new() -> Self {
-        Self {
-            requests: Channel::new(),
-        }
-    }
-
-    /// The channel in the control page at `address`.
-    ///
-    /// # Safety
-    ///
-    /// `address` is the start of a page mapped read/write for as long as the
-    /// channel is used, which holds a channel or zeroes.
-    #[must_use]
-    pub unsafe fn at<'page>(address: u64) -> &'page Self {
-        // SAFETY: forwarded caller contract; every field is atomic, so the
-        // peer's concurrent access is sound.
-        unsafe { &*(address as *const Self) }
-    }
-}
-
-impl Default for BlockChannel {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+/// The channel in its control pages, as `block_v1` generates it: `requests`,
+/// from the client, and the same packets back from the driver.
+pub type BlockChannel = block::block_v1::ChannelQueues;
 
 /// What a request asks for.
 #[repr(u32)]

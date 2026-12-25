@@ -2,6 +2,10 @@
 //! the crate documentation in `main.rs`).
 
 use {
+    console_client::serial_output_v1::{
+        self, Bindings as SerialBindings, ChannelQueues as SerialQueues, Client as SerialClient,
+        OUTPUT_SLOTS,
+    },
     core::sync::atomic::{AtomicU64, Ordering},
     libdevice_driver::{DriverInit, INIT_VA, driver_init},
     libio_channel::{Consumer, DataArea, IoRec, NoEvent, Packet, Producer},
@@ -12,12 +16,14 @@ use {
     libobject::{
         CapError, EventCountKey, RawKey, export::init_return_key, thread::ThreadReturnKey,
     },
-    libserial_channel::{CONTROL_VA, DATA_AREA_VA, DATA_PAGES, SLOTS, SerialChannel},
     log_interface::{
         log_server_v1::LogServerV1,
-        log_v1::{CHANNEL_PAGES as DECLARED_PAGES, LogV1},
+        log_v1::{CHANNEL_CONTROL_PAGES, LogV1},
     },
 };
+
+// The imports this component records in its ELF (`interfaces/imports.if`).
+include!(concat!(env!("OUT_DIR"), "/imports.rs"));
 
 /// The least severe level written ([`level_number`]), for every client
 /// (LOGGING-15): `trace`, every line, until `log_server_v1.set_level`.
@@ -28,11 +34,6 @@ static LEVEL: AtomicU64 = AtomicU64::new(level_number(Level::Trace));
 fn written(level: Option<Level>) -> bool {
     level.is_none_or(|level| level_number(level) <= LEVEL.load(Ordering::Relaxed))
 }
-
-const _: () = assert!(
-    DECLARED_PAGES == CHANNEL_PAGES,
-    "log_v1.if and liblog-protocol agree"
-);
 
 libuser::entry!(main);
 
@@ -54,16 +55,16 @@ const POLL_NS: u64 = 20_000_000;
 /// Bytes of one serial buffer: several lines go to the driver in one packet.
 const SERIAL_BUFFER_BYTES: u64 = 1024;
 
-/// Serial buffers in the serial channel's data area.
+/// Serial buffers in the serial output's data pages.
 const SERIAL_BUFFERS: u32 = 16;
 
 const _: () = assert!(
-    SERIAL_BUFFERS as u64 * SERIAL_BUFFER_BYTES == DATA_PAGES as u64 * 4096,
-    "the buffers fill the data area"
+    SERIAL_BUFFERS as u64 * SERIAL_BUFFER_BYTES == serial_output_v1::CHANNEL_PAGES * 4096,
+    "the buffers fill the data pages"
 );
 const _: () = assert!(
-    SERIAL_BUFFERS as usize * 2 <= SLOTS,
-    "every serial buffer fits the transmit FIFO at once"
+    SERIAL_BUFFERS as usize * 2 <= OUTPUT_SLOTS,
+    "every serial buffer fits the output queue at once"
 );
 const _: () = assert!(SERIAL_BUFFER_BYTES >= OUTPUT_LINE_BYTES as u64);
 
@@ -102,12 +103,15 @@ impl Client {
     }
 }
 
-/// The transmit side of the PL011's serial channel, with the buffer being
-/// filled.
+/// The output queue of the console UART's `serial_output_v1` (LOGGING-21),
+/// with the buffer being filled.
 struct Serial {
-    submit: Producer<'static, SLOTS, EventCountKey>,
-    sent: Consumer<'static, SLOTS, EventCountKey>,
+    client: SerialClient,
+    submit: Producer<'static, OUTPUT_SLOTS, NoEvent>,
+    sent: Consumer<'static, OUTPUT_SLOTS, EventCountKey>,
     sent_count: EventCountKey,
+    /// Where the data pages start
+    data_base: u64,
     /// Buffers not in flight, one bit each
     free: u32,
     /// Buffers back from the driver whose clients' lines are not given back
@@ -120,26 +124,27 @@ struct Serial {
 }
 
 impl Serial {
-    /// The serial channel Kickstart attached, if the image gives this
-    /// component one (`serial #true`). None under QEMU, where the lines go to
-    /// the semihosting console ([`print_semihosting`]).
+    /// The serial output Kickstart linked, if the image has a UART the
+    /// `console` role names. None under QEMU, where the lines go to the
+    /// semihosting console ([`print_semihosting`]).
     fn attach(init: &DriverInit) -> Option<Self> {
-        let keys = init.serial;
-        if cfg!(qemu) || keys.transmit_submitted == 0 {
+        if cfg!(qemu) {
             return None;
         }
-        // SAFETY: Kickstart mapped the control page read/write at
-        // `CONTROL_VA` for this component's lifetime.
-        let channel = unsafe { SerialChannel::at(CONTROL_VA) };
-        let event = |wire: u64| EventCountKey::from_key(RawKey::from_wire(wire));
-        let (submit, sent) = channel.transmit.client(
-            event(keys.transmit_submitted),
-            event(keys.transmit_completed),
-        );
+        let client = SerialClient::new(SerialBindings::from_imports(init.imports()));
+        let area = client.channel()?;
+        // SAFETY: Kickstart mapped the channel's control pages read/write at
+        // `area.control` for this component's lifetime.
+        let channel = unsafe { SerialQueues::at(area.control) };
+        let event = || EventCountKey::from_key(RawKey::from_wire(area.event));
+        let (submit, sent) = channel.output.client(NoEvent, event());
+        let sent_count = event();
         Some(Self {
+            client,
             submit,
             sent,
-            sent_count: event(keys.transmit_completed),
+            sent_count,
+            data_base: area.data.base,
             free: (1 << SERIAL_BUFFERS) - 1,
             sent_back: 0,
             filling: None,
@@ -171,8 +176,8 @@ impl Serial {
     }
 
     /// Where buffer `index` lies.
-    const fn buffer_base(index: u32) -> u64 {
-        DATA_AREA_VA + index as u64 * SERIAL_BUFFER_BYTES
+    const fn buffer_base(&self, index: u32) -> u64 {
+        self.data_base + index as u64 * SERIAL_BUFFER_BYTES
     }
 
     /// Format a line into the buffer being filled (starting one if needed);
@@ -192,8 +197,8 @@ impl Serial {
                 (index, 0)
             }
         };
-        let address = usize::try_from(Self::buffer_base(index) + len).unwrap_or(usize::MAX);
-        // SAFETY: the buffer lies in the serial data area, mapped read/write
+        let address = usize::try_from(self.buffer_base(index) + len).unwrap_or(usize::MAX);
+        // SAFETY: the buffer lies in the serial data pages, mapped read/write
         // for good; the driver reads a buffer only while it holds the packet
         // naming it, and this one is not in flight. `has_room` checked
         // `OUTPUT_LINE_BYTES` fit after `len`.
@@ -214,7 +219,7 @@ impl Serial {
             return;
         };
         let record = IoRec {
-            base: Self::buffer_base(index),
+            base: self.buffer_base(index),
             len,
         };
         let packet = Packet::new(u64::from(index), &[record]).expect("one record");
@@ -231,7 +236,9 @@ impl Serial {
     fn send(&mut self) {
         self.put();
         if core::mem::take(&mut self.unsignalled) {
-            let _signalled = self.submit.signal();
+            // A refused call leaves the buffers in the queue until the next
+            // `flush`.
+            let _flushed = self.client.flush();
         }
     }
 }
@@ -290,15 +297,15 @@ fn main(_init_va: u64) -> ! {
         if area.channel_base == 0 {
             continue;
         }
-        // SAFETY: Kickstart mapped the client's control page read/write for
+        // SAFETY: Kickstart mapped the client's control pages read/write for
         // good, shared with that client only.
         let channel = unsafe { channel_at(area.channel_base) };
-        let (lines, returns) = channel.server(NoEvent, NoEvent);
+        let (lines, returns) = channel.lines.server(NoEvent, NoEvent);
         *slot = Some(Client {
             lines,
             returns,
             data: DataArea {
-                base: area.channel_base + 4096,
+                base: area.channel_base + CHANNEL_CONTROL_PAGES * 4096,
                 len: CHANNEL_PAGES * 4096,
             },
             held: [0; SERIAL_BUFFERS as usize],

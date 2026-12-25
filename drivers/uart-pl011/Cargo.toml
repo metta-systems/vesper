@@ -1,7 +1,7 @@
 [package]
 name = "uart-pl011"
 
-description = "EL0 driver component for the Arm PL011 UART: serves a serial channel's transmit and receive IO channels from the UART's interrupts."
+description = "EL0 driver component for the Arm PL011 UART and its front: serves console_v1 and serial_output_v1 clients from the UART's interrupts, decoding received bytes into console records."
 
 authors = { workspace = true }
 categories = { workspace = true }
@@ -22,14 +22,16 @@ host-tests = []
 [dependencies]
 arbitrary-int = { workspace = true }
 bitbybit = { workspace = true }
+console = { workspace = true }
 derive-mmio = { workspace = true }
 libio-channel = { workspace = true }
 libmmio = { workspace = true }
-libserial-channel = { workspace = true }
+vesper-input-event = { workspace = true }
 
 # The component itself only builds for Vesper; host tests use the library.
 [target.'cfg(target_os = "vesper")'.dependencies]
 libdevice-driver = { workspace = true }
+libmeddle-runtime = { workspace = true }
 libobject = { workspace = true }
 libuser = { workspace = true }
 

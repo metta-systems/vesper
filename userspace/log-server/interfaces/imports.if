@@ -1,0 +1,8 @@
+#
+# SPDX-License-Identifier: BlueOak-1.0.0
+# Copyright (c) Berkus Decker <berkus+vesper@metta.systems>
+#
+# Functions of other components the log server calls: the serial output of the
+# UART the board set's `console` role names (LOGGING-21), where its lines go
+# on the board.
+uses serial_output_v1 via role console { flush }

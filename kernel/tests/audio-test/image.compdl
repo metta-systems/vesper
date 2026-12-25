@@ -39,7 +39,6 @@ driver "uart" {
 
 program "log_server" {
     binary "log-server"
-    serial #true
 }
 
 // The test client: a program (Kickstart starts it at boot, without a device

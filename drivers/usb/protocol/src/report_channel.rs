@@ -9,54 +9,23 @@
 //! controller polls a pipe only while a buffer waits, so a client that stops
 //! submitting stops the polls and no report is dropped.
 
-use libio_channel::{Channel, DataArea};
+use {
+    libio_channel::DataArea,
+    usb_hcd::usb_hcd_v1::{CHANNEL_CONTROL_PAGES, CHANNEL_PAGES},
+};
 
-/// Slots of the channel's FIFOs.
-pub const SLOTS: usize = 16;
+/// Slots of the channel's FIFOs, as `usb_hcd_v1` declares them.
+pub const SLOTS: usize = usb_hcd::usb_hcd_v1::REPORTS_SLOTS;
 
-/// The channel in its control page.
-#[repr(C)]
-pub struct ReportChannel {
-    /// Empty buffers from the client; reports back from the controller.
-    pub reports: Channel<SLOTS>,
-}
+/// The channel in its control pages, as `usb_hcd_v1` generates it: `reports`,
+/// empty buffers from the client and reports back from the controller.
+pub type ReportChannel = usb_hcd::usb_hcd_v1::ChannelQueues;
 
-const _: () = assert!(size_of::<ReportChannel>() <= 4096);
-
-impl ReportChannel {
-    #[must_use]
-    pub const fn new() -> Self {
-        Self {
-            reports: Channel::new(),
-        }
-    }
-
-    /// The channel in the control page at `address`.
-    ///
-    /// # Safety
-    ///
-    /// `address` is the start of a page mapped read/write for as long as the
-    /// channel is used, which holds a channel or zeroes.
-    #[must_use]
-    pub unsafe fn at<'page>(address: u64) -> &'page Self {
-        // SAFETY: forwarded caller contract; every field is atomic, so the
-        // peer's concurrent access is sound.
-        unsafe { &*(address as *const Self) }
-    }
-}
-
-impl Default for ReportChannel {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// The data area behind a control page at `control`: the one page that follows
-/// it.
+/// The data area behind the control pages at `control`.
 #[must_use]
 pub const fn data_area(control: u64) -> DataArea {
     DataArea {
-        base: control + 4096,
-        len: 4096,
+        base: control + CHANNEL_CONTROL_PAGES * 4096,
+        len: CHANNEL_PAGES * 4096,
     }
 }

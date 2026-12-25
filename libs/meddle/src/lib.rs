@@ -15,7 +15,8 @@
 //! interface = { doc } [ "local" ] "interface" name "{" { member } "}" ;
 //! member    = { doc } ( alias | enum | record | exception | data | channel | placement | badged | method ) ;
 //! data      = "data" number ";" ;
-//! channel   = "channel" number ";" ;
+//! channel   = "channel" number "{" { queue } "}" ;
+//! queue     = { doc } name ( "transmit" | "receive" | "duplex" ) [ number ] ";" ;
 //! placement = "placement" number ";" ;
 //! badged    = "badged" [ "by" "node" ] ";" ;
 //! alias     = "type" type name ";" ;
@@ -32,7 +33,7 @@
 //! uses      = "uses" name "via" provider { "or" provider }
 //!             "{" name { "," name } [ "," ] "}" ;
 //! provider  = "device" link { "," link } | "component" name | "role" name
-//!           | "every" "max" number ;
+//!           | "every" "max" number | "binding" ;
 //! link      = name | string | "compatible" string | "parent" ;
 //! ```
 //!
@@ -45,12 +46,18 @@
 //! each client of the interface one such area, mapped at the same address in
 //! the client and its exporter.
 //!
-//! A `local` interface can also declare `channel <pages>;` (1 to 16): an
+//! A `local` interface can also declare a `channel <pages> { ... }` block: an
 //! io-channel (`libio-channel`) between each client and its exporter, for data
-//! that flows without calls. Kickstart maps its control page and `<pages>`
-//! data pages right after the data area, at the same address in both. The
-//! generated client reaches it as `Bindings::channel`, and an exporter finds
-//! it in its `ExportedArea` record.
+//! that flows without calls. The block names its queues, each with its mode
+//! and a length in slots (more than 8; 32 when not given), which share
+//! `<pages>` data pages (1 to 16). The interface crate generates
+//! `ChannelQueues`, a `Channel` per queue in declaration order, and
+//! `CHANNEL_CONTROL_PAGES`, the whole pages they take. Kickstart maps the
+//! control pages and the data pages right after the data area, at the same
+//! address in both. `channel 0 {}` has no queues and no pages, only the
+//! channel's `EventCount`. The generated client reaches the channel as
+//! `Bindings::channel`, and an exporter finds it in its `ExportedArea`
+//! record.
 //!
 //! A function that takes a key from its caller says so in a `lends` clause:
 //! `lends (key_table into)` or `lends (frame page)`, the kind being one of
@@ -105,10 +112,13 @@
 //!   such as a board's device. A generic component names its providers this
 //!   way, never by a board's compatible string.
 //! - `via every max N`: every loaded instance exporting the interface.
+//! - `via binding`: the providers whoever starts the instance binds, such as
+//!   the image list's `binding "interface" { ... }` in a program's entry. It
+//!   is the only provider of its `uses`.
 //!
 //! Further providers follow `or`, tried in order: the first that finds a
 //! loaded instance exporting the interface is the exporter. `device`,
-//! `component`, `role`, `every` and `or` are words only there.
+//! `component`, `role`, `every`, `binding` and `or` are words only there.
 //!
 //! A call passes at most six argument words and answers with an outcome word
 //! and five more words, so a function's results, and an exception's fields,
@@ -396,8 +406,13 @@ pub struct InterfaceSummary {
     /// Slots of the exporter's table reserved for each client's lent keys
     /// (zero: no function lends a key)
     pub placement_slots: u64,
+    /// Whether the interface declares a channel, which may have no pages
+    /// (COMPONENTS-57)
+    pub has_channel: bool,
+    /// Pages of the channel's queues, before its data pages (zero: none)
+    pub channel_control_pages: u64,
     /// Data pages of the io-channel each client shares with the exporter
-    /// besides its control page (zero: none)
+    /// after its control pages (zero: none)
     pub channel_pages: u64,
     /// Whether each client's key is badged with its device tree node
     /// (`badged by node;`)
@@ -444,6 +459,8 @@ pub enum ProviderSummary {
     Role(String),
     /// Every loaded instance exporting the interface, at most this many
     Every(u64),
+    /// The providers whoever starts the instance binds
+    Binding,
 }
 
 /// The functions a component uses of one interface.
@@ -466,6 +483,8 @@ pub fn summarize_interface(
         type_code: checked.type_code(),
         data_bytes: checked.data_bytes(),
         placement_slots: checked.placement_slots(),
+        has_channel: checked.has_channel(),
+        channel_control_pages: checked.channel_control_pages(),
         channel_pages: checked.channel_pages(),
         node_badged: checked.interface().node_badged,
         functions: checked
@@ -536,6 +555,7 @@ pub fn summarize_imports(
                         }
                         ast::Provider::Role(name) => ProviderSummary::Role(name.text.clone()),
                         ast::Provider::Every { max, .. } => ProviderSummary::Every(*max),
+                        ast::Provider::Binding { .. } => ProviderSummary::Binding,
                     })
                     .collect(),
                 interface,
@@ -582,10 +602,13 @@ pub fn describe_imports(
                     ProviderSummary::Component(name) => metadata::Provider::Component(name.clone()),
                     ProviderSummary::Role(name) => metadata::Provider::Role(name.clone()),
                     ProviderSummary::Every(max) => metadata::Provider::Every(*max),
+                    ProviderSummary::Binding => metadata::Provider::Binding,
                 })
                 .collect(),
             data_bytes: summary.interface.data_bytes,
             placement_slots: summary.interface.placement_slots,
+            has_channel: summary.interface.has_channel,
+            channel_control_pages: summary.interface.channel_control_pages,
             channel_pages: summary.interface.channel_pages,
             node_badged: summary.interface.node_badged,
             functions: summary

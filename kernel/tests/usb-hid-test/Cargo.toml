@@ -1,7 +1,7 @@
 [package]
 name = "usb-hid-test"
 
-description = "Vesper end-to-end test kernel: Kickstart loads the DWC2 USB host controller component, the PL011 driver, the USB core, the USB HID component and a program that traces the HID component's input events on the serial channel."
+description = "Vesper end-to-end test kernel: Kickstart loads the DWC2 USB host controller component, the PL011 driver, the USB core, the USB HID component and a program that traces the HID component's input events through the log server."
 
 authors = { workspace = true }
 categories = { workspace = true }

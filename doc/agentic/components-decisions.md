@@ -5,8 +5,6 @@ answers it explicitly. An answered question becomes a numbered section of
 [components-design.md](components-design.md#decisions) and leaves this file; its tasks go into
 [components-implementation-plan.md](components-implementation-plan.md).
 
-No component decision is open.
-
 ## Future work
 
 Not decisions to make now and not planned work; revisit only if the project needs them.
@@ -21,10 +19,10 @@ Not decisions to make now and not planned work; revisit only if the project need
   file. Today the manifest list does the job.
 - **N-COMPONENTS-4: universal channel provisioning.** a general way to set up shared control
   pages and data areas between components, instead of per-interface wiring (the
-  per-pair data areas Kickstart builds for Meddle `data` declarations, the
-  interrupt-IN channel of the USB stack and the hand-wired serial channel are
-  three cases of it). Would need its own design, for example a Meddle `channel`
-  declaration shared by all of them, or client-lent Frames with a mapping window.
+  per-pair data areas Kickstart builds for Meddle `data` declarations and the
+  interrupt-IN channel of the USB stack are two cases of it). Would need its own
+  design, for example a Meddle `channel` declaration shared by all of them, or
+  client-lent Frames with a mapping window.
 - **N-COMPONENTS-5: Arasan SDHCI for the card on the boards.** the Raspberry Pi 3 has two SD
   controllers, and the device tree says which one has the card (the enabled
   node whose pin group holds GPIO 48 to 53). The stock tree enables SDHOST and
@@ -62,3 +60,4 @@ Not decisions to make now and not planned work; revisit only if the project need
   read-only, so no driver carries the blob or parses it.
 - **N-COMPONENTS-10: chainboot writes what it was sent to the card.** The host could also say that an archive sent over the serial line replaces the card's copy, once its checksum is checked, so the card keeps the last build. The filesystem server is read-only, so whatever writes the file needs a filesystem that writes.
 - **N-COMPONENTS-11: a launcher for GUI programs.** The terminal (COMPONENTS-54) and other GUI programs are started by a launcher, which asks the component loader to start them; what the launcher is and how it lists the programs is defined later.
+- **N-COMPONENTS-12: the console the device tree chooses.** A device link that follows `/chosen` `stdout-path` or the `serial0` alias would let the `console` role (COMPONENTS-56) follow the firmware's choice of UART, `config.txt` overlays included. On the Raspberry Pi 3 `serial0` may name the mini UART, which no driver serves, unless Bluetooth is moved off the PL011.

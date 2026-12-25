@@ -13,9 +13,13 @@
 ## Prototype: edited in place.
 local interface fs_v1
 {
-    ## The io-channel requests travel on: a control page and sixteen data pages,
-    ## shared by each client and the server.
-    channel 16;
+    ## The io-channel requests travel on: sixteen data pages, shared by each
+    ## client and the server.
+    channel 16 {
+        ## A find names a full buffer, a read or a list an empty one
+        ## (`libfs_channel`).
+        requests duplex 32;
+    }
 
     ## Every function receives the badge of the key it was called through: the
     ## server finds the caller's channel by it.

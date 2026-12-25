@@ -16,7 +16,7 @@
 //! from its resource and runs the engine, which plays its demos until keys
 //! arrive: the window is the newest, so it has the keyboard focus, and the
 //! compositor sends it the keyboard's keys on its event channel. The log
-//! server holds the PL011's serial channel: Wood's log (with a line per
+//! server writes to the PL011's `serial_output_v1`: Wood's log (with a line per
 //! power-of-two frame and a music summary every 256 periods), the
 //! compositor's, the synthesiser's, the audio driver's and the USB, SD and
 //! PCIe components' trace reach the UART through it, and the semihosting

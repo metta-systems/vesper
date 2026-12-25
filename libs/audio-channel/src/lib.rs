@@ -7,30 +7,24 @@
 //! A client frame is four bytes: the left sample, then the right one, each
 //! signed 16-bit little-endian.
 
-use libio_channel::Channel;
+/// Slots of each FIFO of the `samples` queue, as `audio_v1` declares them:
+/// 64 slots hold 32 packets of one buffer each.
+pub const CHANNEL_SLOTS: usize = audio::audio_v1::SAMPLES_SLOTS;
 
-/// Slots of each FIFO of the channel: 64 slots hold 32 packets of one
-/// buffer each.
-pub const CHANNEL_SLOTS: usize = 64;
+/// The control pages of an `audio_v1` io-channel, as `audio_v1` generates
+/// them: on its `samples` queue the client submits packets of sample buffers
+/// and the driver hands them back.
+pub type AudioChannel = audio::audio_v1::ChannelQueues;
 
-/// The control page of an `audio_v1` io-channel: the client submits packets
-/// of sample buffers on `submit` and the driver hands them back on
-/// `complete`.
-pub type AudioChannel = Channel<CHANNEL_SLOTS>;
-
-const _: () = assert!(size_of::<AudioChannel>() <= 4096, "one control page");
-
-/// The channel whose control page is at `address`.
+/// The channel whose control pages start at `address`.
 ///
 /// # Safety
 ///
-/// `address` must be the start of a channel control page mapped read/write
-/// for `'page`, shared with the peer only.
+/// `address` must be the start of a channel's control pages mapped
+/// read/write for `'page`, shared with the peer only.
 pub unsafe fn channel_at<'page>(address: u64) -> &'page AudioChannel {
-    let address = usize::try_from(address).unwrap_or(usize::MAX);
-    // SAFETY: forwarded caller contract; every field is atomic, so the
-    // peer's concurrent access is sound.
-    unsafe { &*core::ptr::with_exposed_provenance::<AudioChannel>(address) }
+    // SAFETY: forwarded caller contract.
+    unsafe { AudioChannel::at(address) }
 }
 
 /// Bytes of one client frame: two signed 16-bit samples.

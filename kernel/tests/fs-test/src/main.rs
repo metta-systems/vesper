@@ -27,7 +27,7 @@ mod components {
 }
 
 use {
-    fs::fs_v1::{CHANNEL_PAGES, TYPE_CODE as FS_V1},
+    fs::fs_v1::{CHANNEL_CONTROL_PAGES, CHANNEL_PAGES, TYPE_CODE as FS_V1},
     kickstart::{
         image::{BUILDER_ARCHIVE_GUARD, BootObjects},
         kickstart_init_el2,
@@ -77,7 +77,11 @@ pub fn run() -> ! {
             let imports = init.imports();
             assert_eq!(imports.len(), 1, "submitted of fs_v1");
             assert_eq!(imports[0].type_code, FS_V1);
-            assert!(imports[0].channel(CHANNEL_PAGES).is_some());
+            assert!(
+                imports[0]
+                    .channel(CHANNEL_CONTROL_PAGES, CHANNEL_PAGES)
+                    .is_some()
+            );
             client_channel = imports[0].channel_base;
             // The report key, in the client's table only.
             loaded.grant_report(report_id, 1);

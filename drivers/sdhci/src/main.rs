@@ -527,7 +527,7 @@ mod component {
     ) {
         // The channel's data pages follow its control page.
         let data = DataArea {
-            base: exported.channel_base + PAGE_BYTES,
+            base: exported.channel_base + block::block_v1::CHANNEL_CONTROL_PAGES * PAGE_BYTES,
             len: block::block_v1::CHANNEL_PAGES * PAGE_BYTES,
         };
         // SAFETY: Kickstart mapped the channel's control page and data pages

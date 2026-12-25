@@ -1,0 +1,6 @@
+#
+# SPDX-License-Identifier: BlueOak-1.0.0
+# Copyright (c) Berkus Decker <berkus+vesper@metta.systems>
+#
+# The console uart-test's image list binds each writer to: the PL011's front.
+uses console_v1 via binding { flush, set_loopback }

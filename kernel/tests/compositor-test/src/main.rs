@@ -12,7 +12,7 @@
 //! keyboard and serves it on `input_v1`. The compositor is that interface's
 //! only client: it reads the device's descriptor and state, posts buffers on
 //! the event channel and routes the records it gets to its windows, tracing
-//! what each window receives on the PL011's serial channel. It also owns the
+//! what each window receives through the log server. It also owns the
 //! display: it maps the framebuffer through the fb component's `display_v1`
 //! (the image's only output) and draws the
 //! background and the cursor, which it says under QEMU (the recipe checks).
@@ -82,13 +82,13 @@ pub fn run() -> ! {
             assert_eq!(init.areas().len(), 2, "usb-core and usb-hid");
             assert!(init.areas().iter().all(|area| area.channel_event != 0));
         } else if name == "uart" {
-            // The serial driver: its registers, and a client attached.
+            // The serial driver: its registers, and the log server as a client.
             assert!(!init.pages().is_empty());
             assert!(imports.is_empty());
         } else if name == "log_server" {
-            // The log server: the serial channel, and every component that
-            // logs as its client.
-            assert_ne!(init.serial.transmit_submitted, 0, "a serial channel");
+            // The log server: `flush` of the console UART's serial output,
+            // and every component that logs as its client.
+            assert_eq!(imports.len(), 1, "flush of serial_output_v1");
             assert_eq!(
                 init.areas().len(),
                 6,
@@ -114,9 +114,8 @@ pub fn run() -> ! {
             assert_ne!(init.areas()[0].channel_event, 0);
         } else if name == "compositor" {
             // The compositor: the five functions of display_v1 from the one
-            // output, the two of input_v1, `flush` of log_v1 and no serial
-            // channel; the report key goes in its table only.
-            assert_eq!(init.serial.transmit_submitted, 0, "no serial channel");
+            // output, the two of input_v1 and `flush` of log_v1; the report
+            // key goes in its table only.
             assert_eq!(
                 imports.len(),
                 8,

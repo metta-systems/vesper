@@ -28,7 +28,7 @@ mod components {
 }
 
 use {
-    block::block_v1::{CHANNEL_PAGES, TYPE_CODE as BLOCK_V1},
+    block::block_v1::{CHANNEL_CONTROL_PAGES, CHANNEL_PAGES, TYPE_CODE as BLOCK_V1},
     gpio::gpio_v1::TYPE_CODE as GPIO_V1,
     kickstart::{
         device_tree::enabled_nodes,
@@ -124,7 +124,9 @@ pub fn run() -> ! {
                 block().all(|record| record.area_len == 0
                     && record.channel_base != 0
                     && record.channel_base == imports[0].channel_base
-                    && record.channel(CHANNEL_PAGES).is_some()),
+                    && record
+                        .channel(CHANNEL_CONTROL_PAGES, CHANNEL_PAGES)
+                        .is_some()),
                 "the functions of one pair share one channel"
             );
             assert!(block().map(|record| record.function).eq(0..2));

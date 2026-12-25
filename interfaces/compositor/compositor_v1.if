@@ -32,8 +32,12 @@ local interface compositor_v1
     ## window titles from and writes snapshots to.
     data 4096;
 
-    ## The io-channel input events travel on: a control page and one data page.
-    channel 1;
+    ## The io-channel input events travel on: one data page.
+    channel 1 {
+        ## The client posts empty buffers; the compositor fills them with its
+        ## windows' records (`libcompositor_core::events`).
+        events receive 16;
+    }
 
     ## Every function receives the badge of the key it was called through.
     badged;

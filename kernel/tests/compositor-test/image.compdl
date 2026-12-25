@@ -7,7 +7,7 @@ include "kernel/kickstart/boot.compdl"
 // mailbox and fb components the compositor draws through, and the compositor,
 // which owns the display and is the single consumer of the HID component's input
 // stream. The log server writes the components' lines, what the compositor
-// routes among them, to the PL011 driver's serial channel. The core, the HID component and the compositor are
+// routes among them, to the PL011 driver's serial_output_v1. The core, the HID component and the compositor are
 // programs: Kickstart starts them at boot,
 // without a device tree node.
 
@@ -39,7 +39,6 @@ program "usb_hid" {
 
 program "log_server" {
     binary "log-server"
-    serial #true
 }
 
 program "compositor" {

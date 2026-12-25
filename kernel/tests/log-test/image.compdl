@@ -2,7 +2,7 @@
 include "kernel/kickstart/boot.compdl"
 
 // What log-test bundles (see vesper-image-build): the PL011 driver, the log
-// server holding its serial channel, the probe whose Threads overflow a stack
+// server writing to its serial_output_v1, the probe whose Threads overflow a stack
 // and panic, and the root dispatcher.
 
 driver "uart" {
@@ -11,7 +11,6 @@ driver "uart" {
 
 program "log_server" {
     binary "log-server"
-    serial #true
 }
 
 // Imports log_v1; links liblog_client, so its image exports the fault handler.

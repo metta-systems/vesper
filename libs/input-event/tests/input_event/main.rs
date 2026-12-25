@@ -3,6 +3,8 @@
 //! decode refusals and the state tracker.
 
 #[cfg(test)]
+mod console;
+#[cfg(test)]
 mod descriptor;
 #[cfg(test)]
 mod record;

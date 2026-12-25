@@ -31,9 +31,36 @@ pub mod generic_desktop {
     pub const HAT_SWITCH: u16 = 0x39;
 }
 
-/// Keyboard page usages: the modifiers. Other keys are the usages of the
-/// table (0x04 `a` to 0xE7).
+/// Keyboard page usages (HID Usage Tables, Keyboard/Keypad page 0x07): the
+/// keys a console adapter sends, and the modifiers. The letters run from
+/// [`A`](keyboard::A) to `Z` (0x1D), the digits from `1`
+/// ([`DIGIT_1`](keyboard::DIGIT_1)) to `9`, then `0`
+/// ([`DIGIT_0`](keyboard::DIGIT_0)).
 pub mod keyboard {
+    pub const A: u16 = 0x04;
+    pub const DIGIT_1: u16 = 0x1E;
+    pub const DIGIT_0: u16 = 0x27;
+    pub const ENTER: u16 = 0x28;
+    pub const ESCAPE: u16 = 0x29;
+    pub const BACKSPACE: u16 = 0x2A;
+    pub const TAB: u16 = 0x2B;
+    pub const SPACE: u16 = 0x2C;
+    pub const MINUS: u16 = 0x2D;
+    pub const RIGHT_BRACKET: u16 = 0x30;
+    pub const BACKSLASH: u16 = 0x31;
+    /// F1 to F12 are consecutive.
+    pub const F1: u16 = 0x3A;
+    pub const INSERT: u16 = 0x49;
+    pub const HOME: u16 = 0x4A;
+    pub const PAGE_UP: u16 = 0x4B;
+    pub const DELETE: u16 = 0x4C;
+    pub const END: u16 = 0x4D;
+    pub const PAGE_DOWN: u16 = 0x4E;
+    pub const RIGHT_ARROW: u16 = 0x4F;
+    pub const LEFT_ARROW: u16 = 0x50;
+    pub const DOWN_ARROW: u16 = 0x51;
+    pub const UP_ARROW: u16 = 0x52;
+
     pub const LEFT_CTRL: u16 = 0xE0;
     pub const LEFT_SHIFT: u16 = 0xE1;
     pub const LEFT_ALT: u16 = 0xE2;

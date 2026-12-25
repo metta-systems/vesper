@@ -2,7 +2,7 @@
 //! documentation in `main.rs`).
 
 use {
-    audio::audio_v1::{AudioV1, CHANNEL_PAGES, Exception},
+    audio::audio_v1::{AudioV1, CHANNEL_CONTROL_PAGES, CHANNEL_PAGES, Exception},
     audio_pwm_bcm2835::{
         JACK_PINS, PERIOD_BYTES, PERIOD_FRAMES, PERIODS, TIMINGS, Timing,
         stream::{Fill, Queue, Ring, Stream, ramp_down, ramp_up},
@@ -202,12 +202,10 @@ fn start_clock(clock: &clock_v1::Client) -> u32 {
 }
 
 /// Where the driver maps the memory the DMA controller reaches, in the
-/// device window: above the room of the device pages and the serial
-/// channel's control page and data area, which follow them
-/// (`libserial_channel::CONTROL_VA`, five pages from `0x3802_0000`).
+/// device window: above the room of the device pages.
 const DMA_PAGES_VA: u64 = DEVICE_WINDOW_VA + 0x4_0000;
 
-const _: () = assert!(DMA_PAGES_VA >= DEVICE_WINDOW_VA + (MAX_DEVICE_PAGES as u64 + 5) * 4096);
+const _: () = assert!(DMA_PAGES_VA >= DEVICE_WINDOW_VA + MAX_DEVICE_PAGES as u64 * 4096);
 
 /// Where the ring's periods are mapped.
 const RING_VA: u64 = DMA_PAGES_VA;
@@ -489,7 +487,7 @@ fn play(ring_pages: &DmaPages, output: &mut Output<'_>) {
     // SAFETY: Kickstart mapped the channel's control page and data pages
     // read/write for the driver's lifetime.
     let channel = unsafe { channel_at(area.channel_base) };
-    let (submitted, completed) = channel.server(
+    let (submitted, completed) = channel.samples.server(
         NoEvent,
         EventCountKey::from_key(RawKey::from_wire(area.channel_event)),
     );
@@ -500,7 +498,7 @@ fn play(ring_pages: &DmaPages, output: &mut Output<'_>) {
             returned: 0,
         },
         data: DataArea {
-            base: area.channel_base + PAGE_BYTES,
+            base: area.channel_base + CHANNEL_CONTROL_PAGES * PAGE_BYTES,
             len: CHANNEL_PAGES * PAGE_BYTES,
         },
         stream: Stream::new(timing().range),

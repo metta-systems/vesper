@@ -11,6 +11,7 @@ mod tests {
             len: 0x1000,
             channel_base: 0,
             channel_event: 0,
+            type_code: 0,
         }
     }
 

@@ -673,7 +673,7 @@ mod tests {
             assert!(
                 diagnostics[0]
                     .message
-                    .contains("`device`, `component`, `role` or `every max <count>`"),
+                    .contains("`device`, `component`, `role`, `every max <count>` or `binding`"),
                 "{old}: {diagnostics:?}"
             );
         }
@@ -763,6 +763,55 @@ mod tests {
 
         // `every` and `max` stay ordinary identifiers elsewhere.
         let (file, diagnostics) = parse("interface every_v1 { max(card32 every); }");
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert!(file.is_some());
+    }
+
+    /// `via binding` leaves the providers to whoever starts the instance (the
+    /// image list's `binding` in a program's entry), so it stands alone.
+    #[test]
+    fn binding_is_the_only_provider_of_its_use() {
+        let (file, diagnostics) = parse("uses mailbox_v1 via binding { property }");
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert!(matches!(
+            file.expect("parsed uses").uses[0].providers.as_slice(),
+            [Provider::Binding { .. }]
+        ));
+
+        let directory = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures"));
+        let directories = [directory];
+        let scratch = std::env::temp_dir().join(format!("meddle-binding-{}", std::process::id()));
+        std::fs::create_dir_all(&scratch).expect("a scratch directory");
+        let imports_file = scratch.join("imports.if");
+        std::fs::write(&imports_file, "uses mailbox_v1 via binding { property }")
+            .expect("the imports file");
+        let summaries =
+            libmeddle::summarize_imports(&imports_file, &directories).expect("valid imports");
+        std::fs::remove_dir_all(&scratch).ok();
+        assert_eq!(
+            summaries[0].providers,
+            [ProviderSummary::Binding],
+            "the summary keeps it for assembly to bind"
+        );
+
+        for text in [
+            "uses mailbox_v1 via binding or component fb { property }",
+            "uses mailbox_v1 via role firmware or binding { property }",
+        ] {
+            let failure = source("imports.if", text)
+                .imports(&directories)
+                .expect_err(text);
+            assert!(
+                failure.diagnostics.iter().any(|diagnostic| diagnostic
+                    .message
+                    .contains("`binding` is bound by whoever starts the instance")),
+                "{text}: {:?}",
+                failure.diagnostics
+            );
+        }
+
+        // `binding` stays an ordinary identifier elsewhere.
+        let (file, diagnostics) = parse("interface binding_v1 { binding(card32 binding); }");
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         assert!(file.is_some());
     }
@@ -1221,30 +1270,129 @@ mod tests {
 
     #[test]
     fn channels_are_local_and_bounded_and_part_of_the_type_code() {
-        let source = "local interface a_v1 { channel 2; f(); }";
+        let source = "local interface a_v1 { channel 2 { q transmit; } f(); }";
         assert!(check_messages(source).is_empty());
         assert_reports(
-            "interface a_v1 { channel 2; f(); }",
+            "interface a_v1 { channel 2 { q transmit; } f(); }",
             "`channel` needs a `local` interface",
         );
         for pages in [0, 17] {
             assert_reports(
-                &format!("local interface a_v1 {{ channel {pages}; f(); }}"),
-                "a channel has from 1 to 16 data pages",
+                &format!("local interface a_v1 {{ channel {pages} {{ q transmit; }} f(); }}"),
+                "a channel with queues has from 1 to 16 data pages",
             );
         }
-        assert!(check_messages("local interface a_v1 { channel 16; f(); }").is_empty());
+        assert!(
+            check_messages("local interface a_v1 { channel 16 { q receive; } f(); }").is_empty()
+        );
         let plain = "local interface a_v1 { f(); }";
         assert_ne!(type_code(source), type_code(plain));
-        assert_ne!(
+        for other in [
+            "local interface a_v1 { channel 3 { q transmit; } f(); }",
+            "local interface a_v1 { channel 2 { q receive; } f(); }",
+            "local interface a_v1 { channel 2 { q transmit 64; } f(); }",
+            "local interface a_v1 { channel 2 { r transmit; } f(); }",
+        ] {
+            assert_ne!(type_code(source), type_code(other), "{other}");
+        }
+        assert_eq!(
             type_code(source),
-            type_code("local interface a_v1 { channel 3; f(); }")
+            type_code("local interface a_v1 { channel 2 { q transmit 32; } f(); }"),
+            "32 slots is the default"
         );
     }
 
     #[test]
+    fn channel_queues_have_distinct_names_and_room_for_a_packet() {
+        assert_reports(
+            "local interface a_v1 { channel 1 { q transmit; q receive; } f(); }",
+            "queue `q` is declared twice",
+        );
+        for slots in [0, 8] {
+            assert_reports(
+                &format!("local interface a_v1 {{ channel 1 {{ q transmit {slots}; }} f(); }}"),
+                "a queue has more than 8 slots",
+            );
+        }
+        assert!(
+            check_messages("local interface a_v1 { channel 1 { q duplex 9; } f(); }").is_empty()
+        );
+    }
+
+    #[test]
+    fn a_channel_without_queues_has_no_pages() {
+        let source = "local interface a_v1 { channel 0 {} f(); }";
+        assert!(check_messages(source).is_empty());
+        assert_reports(
+            "local interface a_v1 { channel 1 {} f(); }",
+            "a channel without queues has no data pages",
+        );
+        let (has_channel, control_pages, pages, interface_module) =
+            with_checked(source, |checked| {
+                (
+                    checked.has_channel(),
+                    checked.channel_control_pages(),
+                    checked.channel_pages(),
+                    squash(&emit::interface_module(checked, "a_v1.if")),
+                )
+            });
+        assert_eq!((has_channel, control_pages, pages), (true, 0, 0));
+        assert!(!interface_module.contains("ChannelQueues"));
+    }
+
+    #[test]
+    fn channel_queues_take_whole_control_pages() {
+        // A queue of S slots takes 32 + 32 S bytes.
+        for (queues, control_pages) in [
+            ("q transmit;", 1),
+            ("q transmit 64; r receive;", 1),
+            ("q transmit 64; r receive 64;", 2),
+            ("q duplex 127;", 1),
+            ("q duplex 128;", 2),
+        ] {
+            let source = format!("local interface a_v1 {{ channel 1 {{ {queues} }} f(); }}");
+            #[expect(
+                clippy::redundant_closure_for_method_calls,
+                reason = "the method path does not meet with_checked's higher-ranked lifetime"
+            )]
+            let found = with_checked(&source, |checked| checked.channel_control_pages());
+            assert_eq!(found, control_pages, "{queues}");
+        }
+    }
+
+    #[test]
+    fn a_channel_block_generates_its_queues() {
+        let source = "local interface a_v1 { channel 1 {\n\
+            ## Keys in.\n\
+            input receive 64;\n\
+            output transmit;\n\
+            } f(); }";
+        let (interface_module, client_module) = with_checked(source, |checked| {
+            (
+                squash(&emit::interface_module(checked, "a_v1.if")),
+                squash(&emit::client_module(checked, "a_v1.if", "a")),
+            )
+        });
+        let raw_interface =
+            with_checked(source, |checked| emit::interface_module(checked, "a_v1.if"));
+        syn::parse_file(&raw_interface).expect("generated interface code parses");
+        assert!(interface_module.contains("pubconstCHANNEL_CONTROL_PAGES:u64=1;"));
+        assert!(interface_module.contains("pubstructChannelQueues{"));
+        assert!(interface_module.contains("pubconstINPUT_SLOTS:usize=64;"));
+        assert!(interface_module.contains("pubconstOUTPUT_SLOTS:usize=32;"));
+        assert!(interface_module.contains("pubinput:__runtime::IoChannel<INPUT_SLOTS>,"));
+        assert!(interface_module.contains("puboutput:__runtime::IoChannel<OUTPUT_SLOTS>,"));
+        assert!(interface_module.contains("///Keysin.///Mode:`receive`."));
+        assert!(interface_module.contains(
+            "size_of::<ChannelQueues>()asu64<=CHANNEL_CONTROL_PAGES*__runtime::PAGE_BYTES"
+        ));
+        assert!(client_module.contains("ChannelQueues"));
+        assert!(client_module.contains("INPUT_SLOTS"));
+    }
+
+    #[test]
     fn a_channel_reaches_the_generated_constants_and_bindings() {
-        let source = "local interface a_v1 { channel 2; f(); }";
+        let source = "local interface a_v1 { channel 2 { q transmit; } f(); }";
         let (interface_module, client_module) = with_checked(source, |checked| {
             (
                 squash(&emit::interface_module(checked, "a_v1.if")),
@@ -1261,7 +1409,10 @@ mod tests {
         syn::parse_file(&raw_client).expect("generated client code parses");
         assert!(interface_module.contains("pubconstCHANNEL_PAGES:u64=2;"));
         assert!(client_module.contains("pubchannel:Option<__runtime::ChannelArea>"));
-        assert!(client_module.contains("bindings.channel=record.channel(CHANNEL_PAGES);"));
+        assert!(
+            client_module
+                .contains("bindings.channel=record.channel(CHANNEL_CONTROL_PAGES,CHANNEL_PAGES);")
+        );
         assert!(client_module.contains("pubconstfnchannel(&self)"));
     }
 

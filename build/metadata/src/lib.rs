@@ -73,7 +73,12 @@ pub struct Import {
     /// Slots of the exporter's table reserved for each client's lent keys
     /// (zero: none)
     pub placement_slots: u64,
-    /// Data pages of the shared io-channel besides its control page (zero:
+    /// The interface declares an io-channel, which may have no pages
+    pub has_channel: bool,
+    /// Pages of the shared io-channel's queues, before its data pages (zero:
+    /// none)
+    pub channel_control_pages: u64,
+    /// Data pages of the shared io-channel after its control pages (zero:
     /// none)
     pub channel_pages: u64,
     /// The interface says `badged by node;`
@@ -107,6 +112,10 @@ pub enum Provider {
     /// The role of this name: the image list binds it to providers, which
     /// assembly puts in its place
     Role(String),
+    /// The providers whoever starts the instance binds: for a program the
+    /// image list starts, its entry's `binding`, which assembly puts in its
+    /// place
+    Binding,
 }
 
 /// One step of a device tree chain.
@@ -217,6 +226,8 @@ mod tests {
             ],
             data_bytes: 4096,
             placement_slots: 2,
+            has_channel: false,
+            channel_control_pages: 0,
             channel_pages: 0,
             node_badged: true,
             functions: alloc::vec![ImportedFunction {

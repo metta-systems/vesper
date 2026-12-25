@@ -23,7 +23,7 @@
 //! | [`OUTCOME_MALFORMED`] | zero: the arguments did not decode |
 
 pub use {
-    libio_channel::IoRec,
+    libio_channel::{Channel as IoChannel, IoRec},
     libobject::{
         CapError, FrameKey, KeyTableKey, RawKey,
         export::{PpcResult, init_return_key},
@@ -337,17 +337,18 @@ impl DataArea {
     }
 }
 
-/// Bytes of a page: the channel's control page, and the unit of its data area.
+/// Bytes of a page: the unit of a channel's control pages and data area.
 pub const PAGE_BYTES: u64 = 4096;
 
-/// The io-channel one client shares with one exporter: a control page, then
-/// the data area its packets name, at the same addresses in both (see
-/// `libio-channel`).
+/// The io-channel one client shares with one exporter: its control pages,
+/// which hold the queues (an interface's generated `ChannelQueues`), then the
+/// data area its packets name, at the same addresses in both (see
+/// `libio-channel`, COMPONENTS-55).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChannelArea {
-    /// Base of the control page, which holds the channel's FIFOs
+    /// Base of the control pages
     pub control: u64,
-    /// The data area that follows the control page
+    /// The data area that follows the control pages
     pub data: DataArea,
     /// Wire key, in this participant's table, of the `EventCount` the
     /// exporter advances after completing packets (the client waits on it, the
@@ -356,13 +357,13 @@ pub struct ChannelArea {
 }
 
 impl ChannelArea {
-    /// The channel whose control page is at `control`, with `pages` data pages
-    /// after it and no `EventCount`.
-    pub const fn at(control: u64, pages: u64) -> Self {
+    /// The channel whose `control_pages` control pages are at `control`, with
+    /// `pages` data pages after them and no `EventCount`.
+    pub const fn at(control: u64, control_pages: u64, pages: u64) -> Self {
         Self {
             control,
             data: DataArea {
-                base: control + PAGE_BYTES,
+                base: control + control_pages * PAGE_BYTES,
                 len: pages * PAGE_BYTES,
             },
             event: 0,
@@ -406,15 +407,16 @@ impl ImportRecord {
         }
     }
 
-    /// The io-channel this record grants, if the interface has one; `pages` is
-    /// the interface's `CHANNEL_PAGES`.
-    pub const fn channel(&self, pages: u64) -> Option<ChannelArea> {
+    /// The io-channel this record grants, if the interface has one;
+    /// `control_pages` and `pages` are the interface's `CHANNEL_CONTROL_PAGES`
+    /// and `CHANNEL_PAGES`.
+    pub const fn channel(&self, control_pages: u64, pages: u64) -> Option<ChannelArea> {
         if self.channel_base == 0 {
             None
         } else {
             Some(ChannelArea {
                 event: self.channel_event,
-                ..ChannelArea::at(self.channel_base, pages)
+                ..ChannelArea::at(self.channel_base, control_pages, pages)
             })
         }
     }

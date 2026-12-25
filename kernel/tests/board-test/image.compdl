@@ -11,7 +11,6 @@ driver "uart" {
 
 program "log_server" {
     binary "log-server"
-    serial #true
 }
 
 // The mailbox component, through which the SD controller may learn its base

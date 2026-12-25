@@ -1,7 +1,7 @@
 #![no_std]
 
-//! Register logic of the Arm PL011 UART, serving a serial channel
-//! (`libserial-channel`).
+//! Register logic of the Arm PL011 UART, and the PL011's front: the
+//! `console_v1` and `serial_output_v1` clients sharing it (LOGGING-16).
 //!
 //! The UART runs with its FIFOs on and three interrupt sources: receive
 //! (the receive FIFO reached its trigger level), receive timeout (bytes wait
@@ -9,9 +9,12 @@
 //! through its level). The driver serves it from two Threads:
 //!
 //! - the interrupt Thread takes the pending sources
-//!   ([`Pl011::take_interrupts`]) and moves received bytes into the
-//!   client's receive buffers ([`Pl011::receive`] through a [`Receiver`]);
-//! - the transmit Thread writes the client's transmit packets to the FIFO
+//!   ([`Pl011::take_interrupts`]), takes the received bytes
+//!   ([`Pl011::receive`]), decodes them into console records
+//!   (`libinput_event::console`) and gives every console client each
+//!   [`Frame`] ([`ConsoleInput`], LOGGING-17, LOGGING-20);
+//! - the transmit Thread takes the clients' output packets in the order it
+//!   finds them ([`Arrivals`], LOGGING-18) and writes each whole to the FIFO,
 //!   one burst at a time ([`Pl011::transmit`]), waiting for the transmit
 //!   interrupt between bursts.
 //!
@@ -29,14 +32,30 @@
 
 use {
     bitbybit::{bitenum, bitfield},
-    core::sync::atomic::{AtomicU64, Ordering},
+    console::{console_v1, serial_output_v1},
     derive_mmio::Mmio,
     libio_channel::{
-        Consumer, Corrupt, Cursor, DataArea, Event, MAX_PACKET_RECS, NoEvent, Packet, Producer,
+        Channel, Consumer, Corrupt, Cursor, DataArea, Event as Signal, MAX_PACKET_RECS, NoEvent,
+        Packet, Producer,
     },
     libmmio::assert_register_offsets,
-    libserial_channel::{SLOTS, SerialChannel},
+    vesper_input_event::{
+        console::{FRAME_BYTES, FRAME_RECORDS},
+        record::{EVENT_SIZE, Event, Kind},
+    },
 };
+
+/// Slots of a console client's input queue.
+pub const INPUT_SLOTS: usize = console_v1::INPUT_SLOTS;
+
+/// Slots of every client's output queue: `console_v1` and `serial_output_v1`
+/// declare one length, so one transmit side serves both.
+pub const OUTPUT_SLOTS: usize = console_v1::OUTPUT_SLOTS;
+
+const _: () = assert!(serial_output_v1::OUTPUT_SLOTS == OUTPUT_SLOTS);
+
+/// The `subject` of the console's records: the front has one device.
+pub const CONSOLE_SUBJECT: u32 = 0;
 
 /// Data Register: reading pops the receive FIFO, writing pushes the
 /// transmit FIFO.
@@ -287,25 +306,28 @@ pub const RECEIVE_BURST: usize = 32;
 /// overflows before the receive side drains it.
 pub const TRANSMIT_BURST: usize = 8;
 
-/// How many bytes the transmit side may send in loopback, at most
-/// [`TRANSMIT_BURST`]: none while sent bytes are still on their way back
-/// (`in_flight`), else one per receive buffer certain to be there. A byte
-/// sent in loopback must come back, so the driver sends none it could not
-/// store, and a client that recycles its receive buffers slower than the
-/// driver's Threads run loses nothing.
+/// How many bytes the transmit side may send in loopback (COMPONENTS-58), at
+/// most [`TRANSMIT_BURST`]: none while sent bytes are still on their way back
+/// (`in_flight`), else one per input buffer certain to be posted by every
+/// console client. A byte sent in loopback must come back, so the driver
+/// sends none whose frame a client could miss, and a client that recycles its
+/// buffers slower than the driver's Threads run loses nothing.
 ///
-/// Each byte needs at most one buffer: the interrupt Thread completes the
-/// buffer it is filling at the end of every pass, so the bytes of one burst
-/// can land in as many buffers as passes. The buffers certain to be there
-/// are the one being filled, if it has room (`filling_room`), and those
-/// queued, at least `queued_slots / (MAX_PACKET_RECS + 1)`.
+/// Each byte needs at most one buffer: a receive pass makes a frame only from
+/// bytes it took, at most one per [`FRAME_RECORDS`] records, and a byte makes
+/// at most four records. The buffers certain to be posted are at least
+/// `fewest_posted_slots / (MAX_PACKET_RECS + 1)`, the fewest slots any console
+/// client's input queue holds; with no console client, `None`, every byte may
+/// go.
 #[must_use]
-pub fn loopback_burst(in_flight: u64, filling_room: u64, queued_slots: u64) -> usize {
+pub fn loopback_burst(in_flight: u64, fewest_posted_slots: Option<u64>) -> usize {
     if in_flight > 0 {
         return 0;
     }
-    let buffers = queued_slots / (MAX_PACKET_RECS as u64 + 1) + u64::from(filling_room > 0);
-    usize::try_from(buffers).map_or(TRANSMIT_BURST, |buffers| buffers.min(TRANSMIT_BURST))
+    fewest_posted_slots.map_or(TRANSMIT_BURST, |slots| {
+        usize::try_from(slots / (MAX_PACKET_RECS as u64 + 1))
+            .map_or(TRANSMIT_BURST, |buffers| buffers.min(TRANSMIT_BURST))
+    })
 }
 
 /// The interrupt sources [`Pl011::take_interrupts`] found pending.
@@ -317,113 +339,257 @@ pub struct Interrupts {
     pub transmit: bool,
 }
 
-/// What one [`Pl011::receive`] pass did.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct Received {
-    /// Bytes stored in the client's receive buffers
-    pub stored: usize,
-    /// Bytes dropped for want of a receive buffer
-    pub dropped: usize,
+/// The records of one console frame, before the `Sync` that closes it: at
+/// most [`FRAME_RECORDS`], so a buffer of [`FRAME_BYTES`] holds the frame.
+#[derive(Clone, Copy, Debug)]
+pub struct Frame {
+    records: [Event; FRAME_RECORDS],
+    len: usize,
 }
 
-/// The driver's side of a serial channel's `receive` IO channel: it takes
-/// the empty buffers the client submits, fills them byte by byte, and
-/// completes them back.
-pub struct Receiver<'channel, Completed: Event> {
-    requests: Consumer<'channel, SLOTS, NoEvent>,
-    completions: Producer<'channel, SLOTS, Completed>,
-    dropped: &'channel AtomicU64,
+impl Frame {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            records: [Event::sync(0, CONSOLE_SUBJECT); FRAME_RECORDS],
+            len: 0,
+        }
+    }
+
+    /// Add `record`; `false` if the frame is full.
+    pub fn push(&mut self, record: Event) -> bool {
+        let Some(slot) = self.records.get_mut(self.len) else {
+            return false;
+        };
+        *slot = record;
+        self.len += 1;
+        true
+    }
+
+    #[must_use]
+    pub fn records(&self) -> &[Event] {
+        &self.records[..self.len]
+    }
+
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    pub fn clear(&mut self) {
+        self.len = 0;
+    }
+}
+
+impl Default for Frame {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// One console client's input queue, the front's side: each empty buffer
+/// the client posts comes back holding one frame (LOGGING-20).
+pub struct ConsoleInput<'channel, Completed: Signal> {
+    queue: &'channel Channel<INPUT_SLOTS>,
+    requests: Consumer<'channel, INPUT_SLOTS, NoEvent>,
+    completions: Producer<'channel, INPUT_SLOTS, Completed>,
     area: DataArea,
-    /// The buffer being filled and how far
-    filling: Option<(Packet, Cursor)>,
+    /// A frame was lost since the last one delivered, so the next starts with
+    /// `Dropped` (INPUT-12)
+    missed: bool,
 }
 
-impl<'channel, Completed: Event> Receiver<'channel, Completed> {
-    /// Serve `channel`'s receive side, advancing `completed` after
-    /// completing buffers, which must lie in `area`.
+impl<'channel, Completed: Signal> ConsoleInput<'channel, Completed> {
+    /// Serve the client's input `queue`, advancing `completed` after
+    /// returning buffers, which must lie in `area`.
     ///
     /// # Safety
     ///
-    /// `area` is mapped read/write for as long as the receiver is used.
+    /// `area` is mapped read/write for as long as the input is used.
     pub unsafe fn new(
-        channel: &'channel SerialChannel,
+        queue: &'channel Channel<INPUT_SLOTS>,
         completed: Completed,
         area: DataArea,
     ) -> Self {
-        let (requests, completions) = channel.receive.server(NoEvent, completed);
+        let (requests, completions) = queue.server(NoEvent, completed);
+        Self {
+            queue,
+            requests,
+            completions,
+            area,
+            missed: false,
+        }
+    }
+
+    /// Slots the client's posted buffers take: at least `slots /
+    /// (MAX_PACKET_RECS + 1)` buffers wait.
+    #[must_use]
+    pub fn posted_slots(&self) -> u64 {
+        self.queue.submit.queued_slots()
+    }
+
+    /// Put `frame`, closed by a `Sync` at `timestamp`, in the first buffer the
+    /// client posted, after a `Dropped` if it missed frames. A frame is never
+    /// split: a buffer outside the data area or too short for it comes back
+    /// empty and the frame is lost, as it is when no buffer waits. Whether the
+    /// frame was delivered.
+    pub fn deliver(&mut self, frame: &Frame, timestamp: u64) -> bool {
+        let mut bytes = [0_u8; FRAME_BYTES];
+        let mut length = 0;
+        let dropped = Event::new(timestamp, CONSOLE_SUBJECT, Kind::Dropped, 0, 0);
+        let sync = Event::sync(timestamp, CONSOLE_SUBJECT);
+        let records = self.missed.then_some(dropped).into_iter();
+        for record in records.chain(frame.records().iter().copied()).chain([sync]) {
+            bytes[length..length + EVENT_SIZE].copy_from_slice(&record.to_bytes());
+            length += EVENT_SIZE;
+        }
+        let delivered = match self.requests.get() {
+            Ok(Some(mut packet)) => {
+                let fits = self.area.holds(&packet) && packet.bytes() >= length as u64;
+                let mut cursor = Cursor::START;
+                if fits {
+                    for &byte in &bytes[..length] {
+                        let Some(address) = cursor.next_address(&packet) else {
+                            break;
+                        };
+                        // SAFETY: `area` holds the packet and is mapped
+                        // read/write (`Self::new`); the client gave the buffer
+                        // to the front until it comes back.
+                        unsafe {
+                            (address as *mut u8).write_volatile(byte);
+                        }
+                    }
+                }
+                cursor.cut(&mut packet);
+                // A client with more buffers out than the FIFO holds loses the
+                // extra ones.
+                let _lost = self.completions.put(&packet);
+                fits
+            }
+            Ok(None) | Err(Corrupt) => false,
+        };
+        self.missed = !delivered;
+        delivered
+    }
+
+    /// Tell the client about the buffers returned since the last signal.
+    pub fn signal(&mut self) -> Result<(), Completed::Error> {
+        self.completions.signal()
+    }
+}
+
+/// One client's output queue, the front's side: `console_v1`'s or
+/// `serial_output_v1`'s, which share a layout.
+pub struct Output<'channel, Completed: Signal> {
+    requests: Consumer<'channel, OUTPUT_SLOTS, NoEvent>,
+    completions: Producer<'channel, OUTPUT_SLOTS, Completed>,
+    area: DataArea,
+}
+
+impl<'channel, Completed: Signal> Output<'channel, Completed> {
+    /// Serve the client's output `queue`, advancing `completed` after
+    /// completing packets, which must lie in `area`.
+    ///
+    /// # Safety
+    ///
+    /// `area` is mapped readable for as long as the output is used.
+    pub unsafe fn new(
+        queue: &'channel Channel<OUTPUT_SLOTS>,
+        completed: Completed,
+        area: DataArea,
+    ) -> Self {
+        let (requests, completions) = queue.server(NoEvent, completed);
         Self {
             requests,
             completions,
-            dropped: &channel.dropped,
             area,
-            filling: None,
         }
     }
 
-    /// Give `packet` back to the client, cut to the bytes stored. A client
-    /// with more buffers out than the FIFO holds loses the extra ones.
-    fn complete(&mut self, mut packet: Packet, cursor: Cursor) {
-        cursor.cut(&mut packet);
-        let _lost = self.completions.put(&packet);
+    /// Whether `packet` lies in the client's data area.
+    #[must_use]
+    pub fn holds(&self, packet: &Packet) -> bool {
+        self.area.holds(packet)
     }
 
-    /// Store `byte` in the client's buffers; `false` if none is submitted.
-    fn store(&mut self, byte: u8) -> bool {
-        loop {
-            let (packet, mut cursor) = match self.filling.take() {
-                Some(filling) => filling,
-                None => match self.requests.get() {
-                    Ok(Some(packet)) if self.area.holds(&packet) => (packet, Cursor::START),
-                    // A buffer outside the data area comes back empty.
-                    Ok(Some(packet)) => {
-                        self.complete(packet, Cursor::START);
-                        continue;
-                    }
-                    Ok(None) | Err(Corrupt) => return false,
-                },
-            };
-            let Some(address) = cursor.next_address(&packet) else {
-                // A buffer without room comes back as it was.
-                self.complete(packet, cursor);
+    /// Give `packet` back, cut to the bytes `sent` passed, and tell the
+    /// client. A client with more packets out than the FIFO holds loses the
+    /// extra ones.
+    pub fn complete(&mut self, mut packet: Packet, sent: Cursor) -> Result<(), Completed::Error> {
+        sent.cut(&mut packet);
+        let _lost = self.completions.put(&packet);
+        self.completions.signal()
+    }
+}
+
+/// Output packets taken from the clients' queues in the order the front
+/// found them, waiting to be written (LOGGING-18): a packet that reached its
+/// queue before another was found first, and is written first.
+pub struct Arrivals<const CAPACITY: usize> {
+    entries: [Option<(usize, Packet)>; CAPACITY],
+    oldest: usize,
+    len: usize,
+    /// The client looked at first in the next [`Self::gather`]
+    first_client: usize,
+}
+
+impl<const CAPACITY: usize> Arrivals<CAPACITY> {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            entries: [const { None }; CAPACITY],
+            oldest: 0,
+            len: 0,
+            first_client: 0,
+        }
+    }
+
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Take the packets the clients submitted since the last look, each
+    /// client's in its order, while there is room. The client looked at first
+    /// moves on each time, so packets found in one look are fair between
+    /// clients. A client that garbled its queue loses what it published. A
+    /// client's index is its position in `outputs`, where `None` is no client.
+    pub fn gather<Completed: Signal>(&mut self, outputs: &mut [Option<Output<'_, Completed>>]) {
+        let count = outputs.len();
+        for offset in 0..count {
+            let client = (self.first_client + offset) % count;
+            let Some(output) = &mut outputs[client] else {
                 continue;
             };
-            // SAFETY: `area` holds the packet and is mapped read/write
-            // (`Self::new`); the client gave the buffer to the driver until
-            // it comes back.
-            unsafe {
-                (address as *mut u8).write_volatile(byte);
+            while self.len < CAPACITY {
+                let Ok(Some(packet)) = output.requests.get() else {
+                    break;
+                };
+                self.entries[(self.oldest + self.len) % CAPACITY] = Some((client, packet));
+                self.len += 1;
             }
-            if cursor.is_at_end(&packet) {
-                self.complete(packet, cursor);
-            } else {
-                self.filling = Some((packet, cursor));
-            }
-            return true;
+        }
+        if count > 0 {
+            self.first_client = (self.first_client + 1) % count;
         }
     }
 
-    /// Complete the buffer being filled, if anything was stored in it.
-    fn flush(&mut self) {
-        if let Some((packet, cursor)) = self.filling.take() {
-            if cursor.passed(&packet) > 0 {
-                self.complete(packet, cursor);
-            } else {
-                self.filling = Some((packet, cursor));
-            }
+    /// The oldest packet waiting, with the index of its client in the slice
+    /// [`Self::gather`] took it from.
+    pub fn take(&mut self) -> Option<(usize, Packet)> {
+        if self.len == 0 {
+            return None;
         }
+        let entry = self.entries[self.oldest].take();
+        self.oldest = (self.oldest + 1) % CAPACITY;
+        self.len -= 1;
+        entry
     }
+}
 
-    /// Bytes left in the buffer being filled; zero without one.
-    #[must_use]
-    pub fn filling_room(&self) -> u64 {
-        self.filling.as_ref().map_or(0, |(packet, cursor)| {
-            packet.bytes().saturating_sub(cursor.passed(packet))
-        })
-    }
-
-    /// Tell the client about the buffers completed since the last signal.
-    pub fn signal(&mut self) -> Result<(), Completed::Error> {
-        self.completions.signal()
+impl<const CAPACITY: usize> Default for Arrivals<CAPACITY> {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -516,32 +682,33 @@ impl<'registers> Pl011<'registers> {
         }
     }
 
-    /// Move up to [`RECEIVE_BURST`] bytes from the receive FIFO into the
-    /// client's buffers through `receiver`, counting the ones without a
-    /// buffer as dropped, then complete the buffer being filled: the device
-    /// has nothing more for now, so the client gets what arrived.
-    pub fn receive<Completed: Event>(
-        &mut self,
-        receiver: &mut Receiver<'_, Completed>,
-    ) -> Received {
-        let mut pass = Received::default();
-        while pass.stored + pass.dropped < RECEIVE_BURST
-            && !self.registers.read_flag().receive_fifo_empty()
-        {
-            let byte = self.registers.read_data().byte();
-            if receiver.store(byte) {
-                pass.stored += 1;
-            } else {
-                pass.dropped += 1;
-            }
+    /// Turn loopback on or off ([`Control::loopback_enable`]) as the TRM's
+    /// note on reprogramming the control register says (Arm DDI 0183
+    /// §3.3.8): let what the transmit FIFO holds leave, disable the UART,
+    /// flush the transmit FIFO through `FEN`, reprogram the control register,
+    /// enable the UART. The other settings stay.
+    pub fn set_loopback(&mut self, on: bool) {
+        let registers = &mut self.registers;
+        // A UART switched off never empties its FIFO: wait while it sends.
+        while registers.read_flag().busy() {
+            core::hint::spin_loop();
         }
-        if pass.dropped > 0 {
-            receiver
-                .dropped
-                .fetch_add(pass.dropped as u64, Ordering::Relaxed);
+        let control = registers.read_control();
+        registers.write_control(control.with_uart_enable(false));
+        registers.modify_line_control(|line| line.with_fifo_enable(false));
+        registers.modify_line_control(|line| line.with_fifo_enable(true));
+        registers.write_control(control.with_loopback_enable(on).with_uart_enable(true));
+    }
+
+    /// Take up to [`RECEIVE_BURST`] bytes from the receive FIFO into `into`;
+    /// how many.
+    pub fn receive(&mut self, into: &mut [u8; RECEIVE_BURST]) -> usize {
+        let mut count = 0;
+        while count < RECEIVE_BURST && !self.registers.read_flag().receive_fifo_empty() {
+            into[count] = self.registers.read_data().byte();
+            count += 1;
         }
-        receiver.flush();
-        pass
+        count
     }
 
     /// Write the bytes `next` yields to the transmit FIFO until

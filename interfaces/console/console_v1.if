@@ -1,0 +1,43 @@
+## A console: typed input as input-event records, and text output
+## (COMPONENTS-53). The PL011's front provides it (COMPONENTS-54), to every
+## console client an image list binds to the UART (LOGGING-20).
+local interface console_v1
+{
+    ## The area the client reads the snapshot of keys held from.
+    data 4096;
+
+    ## Every function receives the badge of the key it was called through: the
+    ## console finds the caller's areas from the key.
+    badged;
+
+    ## The io-channel of the console: four data pages, shared by both queues.
+    channel 4 {
+        ## The client posts empty buffers; the console returns each holding
+        ## the records of one frame (`libinput_event::record`): `Text` and
+        ## `Key` records closed by a `Sync`, after a `Dropped` when frames were
+        ## lost for want of a buffer (INPUT-12). A buffer of
+        ## `libinput_event::console::FRAME_BYTES` holds any frame.
+        input receive;
+        ## UTF-8 text to show, CR, LF and BS included; each packet comes back
+        ## once shown, and is never split by another client's (LOGGING-18).
+        output transmit;
+    }
+
+    ## The stage is not inside the data area or too small.
+    exception not_permitted {}
+
+    ## Tell the console output packets were put: it looks at them only after
+    ## a `flush`. Never waits once the console is up.
+    flush();
+
+    ## Write the keys held now at the start of `stage` (INPUT-13): a `Key`
+    ## down for each, then a `Sync`. Returns the bytes written, a multiple of
+    ## 24. A client reads it after a `Dropped`.
+    snapshot(octet& stage)
+        returns (card32 length)
+        raises (not_permitted);
+
+    ## Bring the console's output back as its input while `on`
+    ## (COMPONENTS-58), for tests.
+    set_loopback(boolean on);
+}

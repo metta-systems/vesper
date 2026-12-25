@@ -69,12 +69,10 @@ mod component {
     driver_compatible!("brcm,bcm2835-dma");
 
     /// Where the page of control block slots is mapped, in the device
-    /// window: above the room of the device pages and of a serial channel's
-    /// pages (`libserial_channel::CONTROL_VA`, five pages from `0x3802_0000`),
-    /// should the component ever trace on one.
+    /// window: above the room of the device pages.
     const SLOTS_VA: u64 = DEVICE_WINDOW_VA + 0x4_0000;
 
-    const _: () = assert!(SLOTS_VA >= DEVICE_WINDOW_VA + (MAX_DEVICE_PAGES as u64 + 5) * 4096);
+    const _: () = assert!(SLOTS_VA >= DEVICE_WINDOW_VA + MAX_DEVICE_PAGES as u64 * 4096);
     #[expect(
         clippy::cast_possible_truncation,
         reason = "a virtual address of this AArch64 component fits usize"

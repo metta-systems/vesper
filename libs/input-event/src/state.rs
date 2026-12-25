@@ -89,7 +89,8 @@ impl State {
             | Kind::Enter
             | Kind::Leave
             | Kind::ResizeOffer
-            | Kind::CloseRequest => Ok(()),
+            | Kind::CloseRequest
+            | Kind::Text => Ok(()),
         }
     }
 

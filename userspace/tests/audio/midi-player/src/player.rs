@@ -171,7 +171,7 @@ impl Synthesiser {
         // SAFETY: Kickstart mapped the channel's control page read/write for
         // good, shared with the synthesiser only.
         let channel = unsafe { synth_channel_at(area.control) };
-        let (submit, completions) = channel.client(
+        let (submit, completions) = channel.packets.client(
             NoEvent,
             EventCountKey::from_key(RawKey::from_wire(area.event)),
         );
@@ -344,7 +344,7 @@ impl Output {
         // SAFETY: Kickstart mapped the channel's control page read/write for
         // good, shared with the driver only.
         let channel = unsafe { audio_channel_at(area.control) };
-        let (submit, completions) = channel.client(
+        let (submit, completions) = channel.samples.client(
             NoEvent,
             EventCountKey::from_key(RawKey::from_wire(area.event)),
         );

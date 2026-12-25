@@ -23,9 +23,11 @@
 ## Prototype: edited in place.
 local interface audio_v1
 {
-    ## The io-channel the samples travel on: a control page and four data
-    ## pages (4096 frames).
-    channel 4;
+    ## The io-channel the samples travel on: four data pages (4096 frames).
+    channel 4 {
+        ## Full buffers of frames, handed back once played.
+        samples transmit 64;
+    }
 
     ## Every function receives the badge of the key it was called through: the
     ## driver tells clients, and their io-channels, apart by it.

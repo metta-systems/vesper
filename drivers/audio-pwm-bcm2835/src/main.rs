@@ -27,7 +27,7 @@
 //! out what the client queued, then a period ramping down from the last
 //! frame, and stops the DMA and the channels. The `audio_v1` calls run on
 //! their callers' Threads and only hand requests to the refill Thread. It
-//! traces each stream on its serial channel when it closes.
+//! traces each stream through the log server when it closes.
 //!
 //! QEMU does not emulate the PWM block (an access faults), and its DMA model
 //! runs a whole chain inside the write that starts it (a ring would never

@@ -532,6 +532,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "console"
+version = "0.0.1"
+dependencies = [
+ "metta-meddle",
+ "metta-meddle-runtime",
+]
+
+[[package]]
+name = "console-client"
+version = "0.0.1"
+dependencies = [
+ "console",
+ "metta-meddle",
+ "metta-meddle-runtime",
+]
+
+[[package]]
 name = "const-default"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1107,12 +1124,10 @@ dependencies = [
 
 [[package]]
 name = "fatfs"
-version = "0.3.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "05669f8e7e2d7badc545c513710f0eba09c2fbef683eb859fd79c46c355048e0"
+version = "0.4.0"
+source = "git+https://github.com/rafalh/rust-fatfs.git?branch=master#38b3a7950bf0e765e34286d1dfe76c519ee347e2"
 dependencies = [
- "bitflags 1.3.2",
- "byteorder",
+ "bitflags 2.13.2",
  "log",
 ]
 
@@ -1722,7 +1737,6 @@ dependencies = [
  "vesper-mapping",
  "vesper-objects",
  "vesper-qemu",
- "vesper-serial-channel",
  "vesper-stacktrace",
  "vesper-time",
 ]
@@ -1828,12 +1842,14 @@ dependencies = [
 name = "log-server"
 version = "0.0.1"
 dependencies = [
+ "console-client",
  "log-interface",
+ "metta-meddle",
+ "metta-meddle-runtime",
  "vesper-device-driver",
  "vesper-io-channel",
  "vesper-log-protocol",
  "vesper-objects",
- "vesper-serial-channel",
  "vesper-user-runtime",
 ]
 
@@ -2041,6 +2057,7 @@ dependencies = [
 name = "metta-compositor-core"
 version = "0.0.1"
 dependencies = [
+ "compositor-server",
  "vesper-input-event",
  "vesper-io-channel",
 ]
@@ -2139,7 +2156,7 @@ dependencies = [
 name = "midi-synth-protocol"
 version = "0.0.1"
 dependencies = [
- "vesper-io-channel",
+ "midi-synth-server",
 ]
 
 [[package]]
@@ -3032,6 +3049,7 @@ name = "shell"
 version = "0.0.1"
 dependencies = [
  "compositor-client",
+ "console-client",
  "fs-client",
  "mailbox-client",
  "metta-meddle",
@@ -3039,9 +3057,9 @@ dependencies = [
  "power-client",
  "vesper-device-driver",
  "vesper-fs-channel",
+ "vesper-input-event",
  "vesper-io-channel",
  "vesper-objects",
- "vesper-serial-channel",
  "vesper-user-runtime",
 ]
 
@@ -3436,12 +3454,14 @@ version = "0.0.1"
 dependencies = [
  "arbitrary-int",
  "bitbybit",
+ "console",
  "derive-mmio",
+ "metta-meddle-runtime",
  "vesper-device-driver",
+ "vesper-input-event",
  "vesper-io-channel",
  "vesper-mmio",
  "vesper-objects",
- "vesper-serial-channel",
  "vesper-user-runtime",
 ]
 
@@ -3449,24 +3469,31 @@ dependencies = [
 name = "uart-test"
 version = "0.0.1"
 dependencies = [
- "aarch64-cpu",
  "cfg-if",
  "kickstart",
  "nucleus",
- "vesper-address",
  "vesper-boot",
  "vesper-cpu",
- "vesper-device-driver",
  "vesper-exceptions",
  "vesper-image",
  "vesper-image-build",
- "vesper-io-channel",
- "vesper-kickstart-loader",
  "vesper-kicktest",
  "vesper-machine",
  "vesper-objects",
  "vesper-qemu",
- "vesper-serial-channel",
+]
+
+[[package]]
+name = "uart-test-writer"
+version = "0.0.1"
+dependencies = [
+ "console-client",
+ "metta-meddle",
+ "vesper-device-driver",
+ "vesper-input-event",
+ "vesper-io-channel",
+ "vesper-objects",
+ "vesper-user-runtime",
 ]
 
 [[package]]
@@ -3736,13 +3763,14 @@ dependencies = [
 name = "vesper-audio-channel"
 version = "0.0.1"
 dependencies = [
- "vesper-io-channel",
+ "audio",
 ]
 
 [[package]]
 name = "vesper-block-channel"
 version = "0.0.1"
 dependencies = [
+ "block",
  "vesper-io-channel",
 ]
 
@@ -3864,6 +3892,7 @@ dependencies = [
 name = "vesper-fs-channel"
 version = "0.0.1"
 dependencies = [
+ "fs",
  "vesper-io-channel",
 ]
 
@@ -3901,6 +3930,7 @@ dependencies = [
 name = "vesper-input-event"
 version = "0.0.1"
 dependencies = [
+ "input",
  "vesper-io-channel",
 ]
 
@@ -4073,13 +4103,6 @@ name = "vesper-sd-card"
 version = "0.0.1"
 
 [[package]]
-name = "vesper-serial-channel"
-version = "0.0.1"
-dependencies = [
- "vesper-io-channel",
-]
-
-[[package]]
 name = "vesper-stacktrace"
 version = "0.0.1"
 
@@ -4136,6 +4159,7 @@ dependencies = [
 name = "vesper-usb-protocol"
 version = "0.0.1"
 dependencies = [
+ "usb-hcd",
  "vesper-io-channel",
 ]
 

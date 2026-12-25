@@ -5,27 +5,23 @@
 //! page and the layout of its data pages; and the service summary clients
 //! log.
 
-use libio_channel::Channel;
+/// Slots of each FIFO of the `packets` queue, as `midi_synth_v1` declares
+/// them.
+pub const CHANNEL_SLOTS: usize = midi_synth_server::midi_synth_v1::PACKETS_SLOTS;
 
-/// Slots of each of the channel's FIFOs.
-pub const CHANNEL_SLOTS: usize = 64;
+/// The control pages of a `midi_synth_v1` io-channel, as `midi_synth_v1`
+/// generates them: its `packets` queue.
+pub type SynthChannel = midi_synth_server::midi_synth_v1::ChannelQueues;
 
-/// The control page of a `midi_synth_v1` io-channel.
-pub type SynthChannel = Channel<CHANNEL_SLOTS>;
-
-const _: () = assert!(size_of::<SynthChannel>() <= 4096, "one control page");
-
-/// The channel whose control page is at `address`.
+/// The channel whose control pages start at `address`.
 ///
 /// # Safety
 ///
-/// `address` must be the start of a channel control page mapped read/write
-/// for `'page`.
+/// `address` must be the start of a channel's control pages mapped
+/// read/write for `'page`.
 pub unsafe fn channel_at<'page>(address: u64) -> &'page SynthChannel {
-    let address = usize::try_from(address).unwrap_or(usize::MAX);
-    // SAFETY: forwarded caller contract; every field is atomic, so the peer's
-    // concurrent access is sound.
-    unsafe { &*core::ptr::with_exposed_provenance::<SynthChannel>(address) }
+    // SAFETY: forwarded caller contract.
+    unsafe { SynthChannel::at(address) }
 }
 
 /// The rates a client may open the synthesiser at, in Hz.

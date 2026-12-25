@@ -68,6 +68,8 @@ members = [
   "interfaces/clock/server",
   "interfaces/compositor/client",
   "interfaces/compositor/server",
+  "interfaces/console/client",
+  "interfaces/console/server",
   "interfaces/display/client",
   "interfaces/display/server",
   "interfaces/dma/client",
@@ -160,7 +162,6 @@ members = [
   "libs/print",
   "libs/qemu",
   "libs/sd-card",
-  "libs/serial-channel",
   "libs/stacktrace",
   "libs/syscall",
   "libs/test",
@@ -199,6 +200,7 @@ members = [
   "userspace/tests/irq/protocol",
   "userspace/tests/mailbox/client",
   "userspace/tests/mailbox/protocol",
+  "userspace/tests/uart/writer",
   "userspace/tests/usb/client",
   "userspace/tests/sd/client",
   "userspace/tests/fs/client",
@@ -265,7 +267,7 @@ derive-mmio = { version = "0.8" }
 # The ILI9341 panel driver: mipidsi drives the panel through embedded-hal's
 # SpiDevice, OutputPin and DelayNs, which Vesper implements over spi_v1,
 # gpio_v1 and the clock; no batching (heapless).
-embedded-graphics-core = { version = "0.4" }
+embedded-graphics-core = { version = "0.4", default-features = false }
 embedded-hal = { version = "1.0" }
 mipidsi = { version = "0.10", default-features = false }
 libaddress = { path = "libs/address", package = "vesper-address" }
@@ -326,6 +328,8 @@ gpio = { path = "interfaces/gpio/server" }
 gpio-client = { path = "interfaces/gpio/client" }
 clock = { path = "interfaces/clock/server" }
 clock-client = { path = "interfaces/clock/client" }
+console = { path = "interfaces/console/server" }
+console-client = { path = "interfaces/console/client" }
 spi = { path = "interfaces/spi/server" }
 spi-client = { path = "interfaces/spi/client" }
 display = { path = "interfaces/display/server" }
@@ -364,7 +368,6 @@ libqemu = { path = "libs/qemu", package = "vesper-qemu" }
 libframebuffer = { path = "userspace/libs/framebuffer", package = "vesper-framebuffer" }
 libgraphics = { path = "libs/graphics", package = "vesper-graphics" }
 libsd-card = { path = "libs/sd-card", package = "vesper-sd-card" }
-libserial-channel = { path = "libs/serial-channel", package = "vesper-serial-channel" }
 libstacktrace = { path = "libs/stacktrace", package = "vesper-stacktrace" }
 libsyscall = { path = "libs/syscall", package = "vesper-syscalls" }
 libtest = { path = "libs/test", package = "vesper-tests" }
@@ -400,7 +403,9 @@ argh = { version = "0.1" }
 bytes = { version = "1.12" }
 crossterm = { version = "0.29", features = ["event-stream"] }
 # Without chrono: every file is dated 1980-01-01, so images are reproducible.
-fatfs = { version = "0.3", default-features = false, features = ["std", "alloc"] }
+# `lfn` writes long names (0.3 always did). From git: crates.io's 0.3 is years
+# behind master, and releases are rare.
+fatfs = { version = "0.4", default-features = false, features = ["std", "alloc", "lfn"], git = "https://github.com/rafalh/rust-fatfs.git", branch = "master" }
 kdl = { version = "6.7", default-features = false }
 # alruna reads the components' build settings from `cargo metadata`
 serde_json = { version = "1" }

@@ -1,6 +1,6 @@
 # Logging design (several components, one PL011)
 
-The numbered sections are the maintainer's decisions (LOGGING-1 to LOGGING-18);
+The numbered sections are the maintainer's decisions (LOGGING-1 to LOGGING-21);
 the sections after them describe the log server as built. The log server in
 wood-test, with the compositor, Wood, the MIDI synthesiser, the audio driver and
 the three USB components as clients, and Wood's music summary, is built and
@@ -70,8 +70,7 @@ question to the maintainer.
   (LOGGING-9). The import is recorded in the
   component's ELF when it is built (`doc/split.md`, decision 9), so an image that
   does not bundle the log server needs nothing for it. Not chosen: a Kickstart default
-  log channel for every component; a manifest flag (`log #true`) replacing
-  `serial #true`.
+  log channel for every component; a manifest flag (`log #true`).
 ### LOGGING-5: clients identify themselves by a prefix in the text
 
 2026-10-28. The client's own prefix in the text, as every line
@@ -136,7 +135,7 @@ question to the maintainer.
 2026-10-29: "it should go to the input-event". Received bytes are not dropped but
   become input events ([input-design.md](input-design.md)), the records the shell
   reads whether it types on the UART or in a terminal window. Since 2026-12-25 they
-  go from the PL011's front straight to its console client (LOGGING-17), not
+  go from the PL011's front straight to its console clients (LOGGING-17), not
   through the log server. Not chosen: two UARTs (b); an output-only serial port (c);
   the log server owning both directions and producing `input_v1` events for the
   compositor (the first form of this decision).
@@ -199,37 +198,47 @@ Temporary debug-only leeway is not a safety or isolation guarantee. The existing
 
 ### LOGGING-16: the PL011 driver's front serializes its clients
 
-2026-12-25. The serial driver has a second facade, its front (`uart_front`), through which several clients share the one UART: the front serializes their output (LOGGING-18). It is an interface the driver exports, part of the driver and not a component of its own: `uart-pl011` ↔ front ↔ `log_server`, and front ↔ `shell`. The log server is in Kickstart's archive ([COMPONENTS-51](components-design.md#components-51-the-log-server-is-in-kickstarts-archive)) and takes the UART through the front once early boot is done (Kickstart's early console ends at EL1, LOGGING-12). This replaces the one `serial #true` holder per image. The shell's side of the front is `console_v1` ([COMPONENTS-54](components-design.md#components-54-the-pl011s-front-and-the-terminal-provide-console_v1)).
+2026-12-25. The serial driver has a second facade, its front (`uart_front`), through which several clients share the one UART: the front serializes their output (LOGGING-18). It is an interface the driver exports, part of the driver and not a component of its own: `uart-pl011` ↔ front ↔ `log_server`, and front ↔ `shell`. The log server is in Kickstart's archive ([COMPONENTS-51](components-design.md#components-51-the-log-server-is-in-kickstarts-archive)) and takes the UART through the front once early boot is done (Kickstart's early console ends at EL1, LOGGING-12). This replaces the one `serial #true` holder per image. The shell's side of the front is `console_v1` ([COMPONENTS-54](components-design.md#components-54-the-pl011s-front-and-the-terminal-provide-console_v1)), the log server's is `serial_output_v1` (LOGGING-19).
 
-### LOGGING-17: received bytes go to the front's console client
+### LOGGING-17: received bytes go to the front's console clients
 
-2026-12-25. The front gives received bytes to its `console_v1` client, the shell an image list starts on the UART, as input-event records ([INPUT-8](input-design.md#input-8-the-console-is-an-adapter), [INPUT-10](input-design.md#input-10-text-carries-only-text)): UTF-8 becomes `Text` records, control bytes and ANSI escape sequences become `Key` downs and ups. The decoding is a library `uart-pl011` links, so a received byte crosses one address space boundary, from the driver to the shell, and no adapter component sits between them. The log server only transmits. Not chosen: received bytes to the log server, which puts them into the input events (LOGGING-11's first form).
+2026-12-25. The front gives received bytes to its `console_v1` clients (each of them, LOGGING-20), the shells an image list binds to the UART, as input-event records ([INPUT-8](input-design.md#input-8-the-console-is-an-adapter), [INPUT-10](input-design.md#input-10-text-carries-only-text)): UTF-8 becomes `Text` records, control bytes and ANSI escape sequences become `Key` downs and ups. The decoding is a library `uart-pl011` links, so a received byte crosses one address space boundary, from the driver to the shell, and no adapter component sits between them. The log server only transmits. Not chosen: received bytes to the log server, which puts them into the input events (LOGGING-11's first form).
 
 ### LOGGING-18: the front writes whole packets in the order they came
 
 2026-12-25. The front never splits a packet: it writes one client's packet whole, then the oldest packet any client submitted since. Clients have no priorities. A log line that comes while the shell's line is open (its prompt, or keys it echoed) is written in the middle of it. Not chosen: a priority per client, set in the image list, with the shell above the log server; holding lower priority packets while the shell's line is open, for at most a timeout, so a log line starts at the start of a line.
 
-## Current state before the log server
+### LOGGING-19: the log server's side of the front is `serial_output_v1`
+
+2026-12-26. The log server reaches the front through `serial_output_v1`, a transmit-only interface the PL011 driver exports beside `console_v1`: a channel block with one transmit queue per client ([COMPONENTS-55](components-design.md#components-55-a-channel-block-of-named-queues-an-area-per-interface)), and a `flush` that advances the driver's `EventCount`, as `log_v1` does (LOGGING-2). The interface has no receive queue, so received bytes reach only `console_v1` clients (LOGGING-17) and no setting decides who gets them. The log server imports it as any import, not `via binding` (LOGGING-21); under `qemu` it writes to semihosting instead (LOGGING-9). Not chosen: the log server as a `console_v1` client that posts no receive buffers, with the image list naming which console client receives.
+
+### LOGGING-20: the front multiplexes its console clients
+
+2026-12-26. The front exists to let several clients share the UART, so it takes any number of `console_v1` clients, as it takes any number of `serial_output_v1` clients. Their output goes out with every other client's, whole packets in the order they came (LOGGING-18), and every input record the front decodes goes to every console client bound to it, each through its own receive queue (a client with no buffer posted drops it and sees `Dropped`, [INPUT-12](input-design.md#input-12-overflow-drops-the-newest-marks-it-and-the-consumer-resynchronises)). With no console client bound, nothing receives the bytes. Not chosen: at most one console client per front, Kickstart refusing a second; several clients with only the first one linked receiving.
+
+### LOGGING-21: the log server's output goes to the console UART
+
+2026-12-26. The log server imports `serial_output_v1 via role console` ([COMPONENTS-56](components-design.md#components-56-the-image-list-binds-a-programs-via-binding-imports)): its lines go to the UART the board set's `console` role names, the one the shell is bound to, so one place picks the console UART for both. Not chosen: `via device compatible "arm,pl011"`, the first enabled PL011 whatever the role names.
+
+## Current state
 
 ### Who can write to the UART
 
-- **One serial channel per image.** A component with `serial #true` in `image.compdl`
-  (`libs/image-build/src/lib.rs`, field `serial`) is attached to the first PL011
-  instance's channel by Kickstart (`kernel/kickstart/src/drivers.rs`, section
-  "Serial channel"; `kernel/kickstart/src/serial.rs`, `SerialChannelParts`): "the
-  first such program gets the first PL011 instance". A second `serial #true` component
-  is ignored.
-- **The channel** (`libs/serial-channel`) is a control page with two `libio-channel`
-  channels (`transmit`, `receive`, 32 slots each), a 4-page data area at fixed
-  addresses (`CONTROL_VA` 0x3802_0000, `DATA_AREA_VA` after it), and three
-  `EventCount`s: the client advances `transmit_submitted`, the driver advances
-  `transmit_completed` and `receive_completed` (keys in `DriverInit::serial`).
-- **The PL011 driver** (`drivers/uart-pl011`) has the two Threads of the IO channel
-  design (interrupt and transmit), writing `TRANSMIT_BURST` (8) bytes per transmit
-  interrupt, at the baud rate chainboot left. Without a client the UART stays quiet.
-- **Holders:** the shell in the production image (the only component reading serial
-  input), the log server in every test image that has one, and the PL011 tests'
-  own clients.
+- **The PL011's front** (`drivers/uart-pl011`, LOGGING-16) exports `console_v1`
+  (`interfaces/console/console_v1.if`) and `serial_output_v1`
+  (`interfaces/console/serial_output_v1.if`) to any number of clients each, which
+  Kickstart links like any other import: each gets a channel block of its own
+  (COMPONENTS-55), which the driver tells apart by `ExportedArea::type_code`.
+- **The PL011 driver** has the two Threads of the IO channel design. The interrupt
+  Thread decodes received bytes (LOGGING-17) into frames of at most `FRAME_RECORDS`
+  records and gives each to every console client (LOGGING-20). The transmit Thread
+  writes the clients' output packets whole, in the order it finds them (LOGGING-18),
+  `TRANSMIT_BURST` (8) bytes per transmit interrupt, at the baud rate chainboot left.
+  Without a client the UART stays quiet.
+- **Clients:** the shell in the production image (`console_v1 via binding`, bound to
+  the `console` role), the log server in every image that has one
+  (`serial_output_v1 via role console`, LOGGING-21), and uart-test's two writers,
+  which turn the loopback on (`console_v1.set_loopback`, COMPONENTS-58).
 - **Baud rate:** chainboot starts at 115 200 (`libs/chainboot-protocol`,
   `BOOT_BAUD_RATE`); chainofcommand can switch it for the load and the console stays at
   that rate (`chainboot_load_baud` in the `Justfile`).
@@ -286,7 +295,7 @@ No new kernel kind or operation is needed for any option here.
  | log_server: one Thread, round robin, one line per client     |
  | per pass, formats into 1 KiB serial buffers                  |
  +--------------------------------------------------------------+
-                 | libserial-channel transmit (serial #true)
+                 | serial_output_v1 output queue (via role console)
                  v
              uart-pl011 -> PL011
 ```
@@ -304,22 +313,23 @@ character boundary, drops trailing line ends) and `format_line`.
 
 One active Thread (`src/component.rs`):
 
-1. Finds its clients in `DriverInit::areas` and the serial channel in
-   `DriverInit::serial`; writes `log-server: N clients, serial output attached`.
-   Under `qemu` it leaves the serial channel alone, writes each line to the
+1. Finds its clients in `DriverInit::areas` and the serial output in its
+   `serial_output_v1` import; writes `log-server: N clients, serial output attached`.
+   Under `qemu` it leaves the serial output alone, writes each line to the
    semihosting console at once (`log-server: N clients, semihosting output`) and its
    Thread runs at `Priority::HIGH` (LOGGING-9).
 2. Each pass takes back finished serial buffers, then takes at most one line from each
    client in turn, checks the packet (one record, at most 256 bytes, inside that
    client's data pages), formats it into the serial buffer being filled (1 KiB each,
-   16 buffers, so the 32-slot transmit FIFO holds all of them) and hands the client's
+   16 buffers, so the 32-slot output queue holds all of them) and hands the client's
    packet back. A last line (`Header::last`, a panic or a fault) is the exception: its
    buffer comes back (length zeroed) only once the driver gave that serial buffer
    back, so the client knows the line left for the UART. Holding every line that long
    made clients drop lines in a burst, with the UART's backlog in front of them. A
    malformed packet comes back at once with its length zeroed.
-3. Puts the filled buffer and advances `transmit_submitted` once per pass.
-4. With every serial buffer in flight it waits on `transmit_completed` (20 ms timeout);
+3. Puts the filled buffer and calls the serial output's `flush` once per pass.
+4. With every serial buffer in flight it waits on the serial output's completion
+   `EventCount` (20 ms timeout);
    with nothing to do it waits on its own `EventCount` (advanced by `flush`) with the
    same timeout.
 
@@ -340,8 +350,7 @@ below it goes back to its client unwritten.
 
 ### Clients in wood-test
 
-- **Compositor:** `uses log_v1` added to `userspace/gui/compositor/interfaces/imports.if`;
-  `serial #true` moved from it to `log_server` in `kernel/tests/wood-test/image.compdl`.
+- **Compositor:** `uses log_v1` added to `userspace/gui/compositor/interfaces/imports.if`.
 - **Wood:** `userspace/wood/vesper/src/logger.rs` is a `liblog_client::Logger`; both
   Threads log through it (`enabled()` is now true on the board).
 - **MIDI synthesiser:** `userspace/midi-synth/interfaces/imports.if` imports

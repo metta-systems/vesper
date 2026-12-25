@@ -22,7 +22,7 @@ use {
         ptr, slice,
         sync::atomic::{AtomicBool, Ordering},
     },
-    fs::fs_v1::{CHANNEL_PAGES, FsV1},
+    fs::fs_v1::{CHANNEL_CONTROL_PAGES, CHANNEL_PAGES, FsV1},
     libblock_channel::{self as block, BLOCK_BYTES, BlockChannel},
     libdevice_driver::{DriverInit, INIT_VA, driver_init},
     libfat::{Error, Node, Sectors, Volume},
@@ -300,7 +300,7 @@ fn serve(badge: u64) {
         EventCountKey::from_key(RawKey::from_wire(area.channel_event)),
     );
     let data = DataArea {
-        base: area.channel_base + PAGE_BYTES,
+        base: area.channel_base + CHANNEL_CONTROL_PAGES * PAGE_BYTES,
         len: CHANNEL_PAGES * PAGE_BYTES,
     };
     SHARED.with(|volume| {

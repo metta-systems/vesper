@@ -2,13 +2,13 @@
 // Vesper.
 #![cfg_attr(target_os = "vesper", no_std, no_main)]
 
-//! The shell: a command prompt on the serial console.
+//! The shell: a command prompt on a console.
 //!
-//! Kickstart loads it as a program (a `program` manifest entry) and
-//! attaches it to the PL011 driver's serial channel (`serial #true`): the
-//! channel's control page and data area are mapped at the addresses
-//! `libserial-channel` fixes, and its `EventCount`s are in `DriverInit::serial`.
-//! The shell echoes what it receives, collects lines (`shell::LineEditor`),
+//! Kickstart loads it as a program (a `program` manifest entry) and links
+//! its `console_v1` import where the entry's binding says (COMPONENTS-56):
+//! the PL011's front in the images today. The shell reads the console's
+//! `Text` and `Key` records, echoes what it is typed, collects lines
+//! (`shell::LineEditor`),
 //! and runs the commands of `shell::parse` against the mailbox (the LED), the
 //! power component (resetting the board), the compositor (the layout of its
 //! displays) and the filesystem server (the card's files, through `fs_v1`).
@@ -23,14 +23,17 @@ mod program {
                 Exception as LayoutException, Rotation,
             },
         },
+        console_client::console_v1::{
+            Bindings as ConsoleBindings, CHANNEL_PAGES, ChannelQueues as ConsoleQueues,
+            Client as ConsoleClient, INPUT_SLOTS, OUTPUT_SLOTS,
+        },
         core::{ptr, slice},
         fs_client::fs_v1::{Bindings as FsBindings, Client as FsClient, Error as FsError},
         libdevice_driver::{DriverInit, driver_init},
         libfs_channel::{FsChannel, Header, Op, Status, entries, request},
         libio_channel::{Consumer, IoRec, NoEvent, Packet, Producer},
-        libmeddle_runtime::ChannelArea,
+        libmeddle_runtime::{ChannelArea, IoRec as StageRec},
         libobject::{EventCountKey, KeyTableKey, RawKey},
-        libserial_channel::{CONTROL_VA, DATA_AREA_VA, DATA_PAGES, SLOTS, SerialChannel},
         mailbox_client::mailbox_v1::{
             Bindings as MailboxBindings, Client as MailboxClient, Error as MailboxError,
             Exception as MailboxException,
@@ -39,6 +42,10 @@ mod program {
         shell::{
             Board, Console, Edit, Failure, FileError, Found, LineEditor, Listed, MAX_OUTPUTS,
             Outcome, Output, PROMPT, execute, parse,
+        },
+        vesper_input_event::{
+            console::FRAME_BYTES,
+            record::{EVENT_SIZE, Event, Kind},
         },
     };
 
@@ -60,19 +67,21 @@ mod program {
     // The imports this component records in its ELF (`interfaces/imports.if`).
     include!(concat!(env!("OUT_DIR"), "/imports.rs"));
 
-    /// Bytes one transmit packet carries: the transmit buffer is the start of
-    /// the data area.
+    /// Bytes one output packet carries: the output buffer is the start of the
+    /// console's data pages.
     const TRANSMIT_BYTES: usize = 256;
 
-    /// Receive buffers kept submitted, of [`RECEIVE_BYTES`] each, from the
-    /// middle of the data area.
+    /// Input buffers kept posted, each holding any frame, from the middle of
+    /// the data pages.
     const RECEIVE_BUFFERS: usize = 8;
-    const RECEIVE_BYTES: u64 = 64;
-    const RECEIVE_AREA_VA: u64 = DATA_AREA_VA + DATA_PAGES as u64 * 4096 / 2;
+    const RECEIVE_BYTES: u64 = FRAME_BYTES as u64;
+    const RECEIVE_OFFSET: u64 = CHANNEL_PAGES * 4096 / 2;
 
-    const _: () = assert!(TRANSMIT_BYTES as u64 <= RECEIVE_AREA_VA - DATA_AREA_VA);
-    // Every receive buffer can be out at once.
-    const _: () = assert!(RECEIVE_BUFFERS * 2 <= SLOTS);
+    const _: () = assert!(TRANSMIT_BYTES as u64 <= RECEIVE_OFFSET);
+    const _: () =
+        assert!(RECEIVE_OFFSET + RECEIVE_BUFFERS as u64 * RECEIVE_BYTES <= CHANNEL_PAGES * 4096);
+    // Every input buffer can be out at once.
+    const _: () = assert!(RECEIVE_BUFFERS * 2 <= INPUT_SLOTS);
 
     /// `Failure::status` of a call the kernel refused, or an answer it could
     /// not decode.
@@ -92,130 +101,148 @@ mod program {
     /// Bytes of the listing buffer of an `ls` request: a few dozen entries.
     const LIST_BYTES: usize = 1024;
 
-    /// The console: the serial channel's two directions.
-    struct SerialConsole {
-        submit: Producer<'static, SLOTS, EventCountKey>,
-        sent: Consumer<'static, SLOTS, EventCountKey>,
-        give_buffer: Producer<'static, SLOTS, NoEvent>,
-        filled: Consumer<'static, SLOTS, EventCountKey>,
-        /// Bytes of the last received packet not read yet: the buffer's index
-        /// in the receive area, the next byte and the end.
+    /// The console: `console_v1`'s two queues (COMPONENTS-53), which share
+    /// the console's completion `EventCount`.
+    struct ConsoleChannel {
+        client: ConsoleClient,
+        /// Where the channel's data pages start
+        data: u64,
+        submit: Producer<'static, OUTPUT_SLOTS, NoEvent>,
+        sent: Consumer<'static, OUTPUT_SLOTS, EventCountKey>,
+        give_buffer: Producer<'static, INPUT_SLOTS, NoEvent>,
+        filled: Consumer<'static, INPUT_SLOTS, EventCountKey>,
+        /// Records of the last returned buffer not read yet: the buffer's
+        /// index, the next record's offset and the end.
         pending: Option<(usize, u64, u64)>,
     }
 
-    /// An empty receive buffer, tagged with its index.
-    fn receive_buffer(index: usize) -> Packet {
-        Packet::new(
-            index as u64,
-            &[IoRec {
-                base: RECEIVE_AREA_VA + index as u64 * RECEIVE_BYTES,
-                len: RECEIVE_BYTES,
-            }],
-        )
-        .expect("one record")
-    }
-
-    impl SerialConsole {
-        /// The console on the channel in the control page, with every receive
-        /// buffer submitted.
-        fn new(init: &libdevice_driver::DriverInit) -> Self {
-            let keys = init.serial;
-            assert_ne!(
-                keys.transmit_submitted, 0,
-                "the shell has no serial channel: its manifest entry needs `serial #true`"
-            );
-            // SAFETY: Kickstart mapped the control page read/write at
-            // `CONTROL_VA` for this component's lifetime.
-            let channel = unsafe { SerialChannel::at(CONTROL_VA) };
-            let event = |wire: u64| EventCountKey::from_key(RawKey::from_wire(wire));
-            let (submit, sent) = channel.transmit.client(
-                event(keys.transmit_submitted),
-                event(keys.transmit_completed),
-            );
-            let (mut give_buffer, filled) = channel
-                .receive
-                .client(NoEvent, event(keys.receive_completed));
-            for index in 0..RECEIVE_BUFFERS {
-                give_buffer
-                    .put(&receive_buffer(index))
-                    .expect("room for every receive buffer");
-            }
-            Self {
+    impl ConsoleChannel {
+        /// The console the image bound, with every input buffer posted.
+        fn new(init: &DriverInit) -> Self {
+            let client = ConsoleClient::new(ConsoleBindings::from_imports(init.imports()));
+            let area = client.channel().unwrap_or_else(|| {
+                panic!(
+                    "the shell has no console: its image list entry needs `binding \"console_v1\"`"
+                )
+            });
+            // SAFETY: Kickstart mapped the channel's control pages read/write
+            // at `area.control` for this component's lifetime.
+            let queues = unsafe { ConsoleQueues::at(area.control) };
+            let event = || EventCountKey::from_key(RawKey::from_wire(area.event));
+            let (submit, sent) = queues.output.client(NoEvent, event());
+            let (give_buffer, filled) = queues.input.client(NoEvent, event());
+            let mut console = Self {
+                client,
+                data: area.data.base,
                 submit,
                 sent,
                 give_buffer,
                 filled,
                 pending: None,
+            };
+            for index in 0..RECEIVE_BUFFERS {
+                console.post(index);
             }
+            console
+        }
+
+        /// Post input buffer `index`, empty.
+        fn post(&mut self, index: usize) {
+            let buffer = Packet::new(
+                index as u64,
+                &[IoRec {
+                    base: self.data + RECEIVE_OFFSET + index as u64 * RECEIVE_BYTES,
+                    len: RECEIVE_BYTES,
+                }],
+            )
+            .expect("one record");
+            self.give_buffer
+                .put(&buffer)
+                .expect("room for every input buffer");
         }
 
         /// Send `bytes`, a packet at a time, each handed back before the next.
         fn send(&mut self, bytes: &[u8]) {
             for chunk in bytes.chunks(TRANSMIT_BYTES) {
                 for (offset, &byte) in chunk.iter().enumerate() {
-                    // SAFETY: the data area is mapped read/write for this
-                    // component's lifetime, and the driver holds no packet
-                    // in the transmit buffer: each packet is waited for.
+                    // SAFETY: the data pages are mapped read/write for this
+                    // component's lifetime, and the console holds no packet
+                    // in the output buffer: each packet is waited for.
                     unsafe {
-                        ((DATA_AREA_VA + offset as u64) as *mut u8).write_volatile(byte);
+                        ((self.data + offset as u64) as *mut u8).write_volatile(byte);
                     }
                 }
                 let packet = Packet::new(
                     0,
                     &[IoRec {
-                        base: DATA_AREA_VA,
+                        base: self.data,
                         len: chunk.len() as u64,
                     }],
                 )
                 .expect("one record");
                 self.submit
                     .put(&packet)
-                    .expect("room for the one transmit packet");
-                self.submit
-                    .signal()
-                    .unwrap_or_else(|error| panic!("transmit Advance failed: {:?}", error.code()));
+                    .expect("room for the one output packet");
+                self.client
+                    .flush()
+                    .unwrap_or_else(|error| panic!("the console's flush failed: {error:?}"));
                 self.sent
                     .wait()
-                    .unwrap_or_else(|_| panic!("the transmit channel failed"));
+                    .unwrap_or_else(|_| panic!("the console's output failed"));
             }
         }
 
-        /// The next received byte, waiting for the driver to bring some.
-        fn read_byte(&mut self) -> u8 {
+        /// The next record the console sent, waiting for one.
+        fn next_record(&mut self) -> Event {
             loop {
                 if let Some((index, next, end)) = self.pending {
-                    if next < end {
-                        // SAFETY: the driver returned this buffer, which lies in
-                        // the data area mapped read/write for this
-                        // component's lifetime.
-                        let byte = unsafe {
-                            ((RECEIVE_AREA_VA + index as u64 * RECEIVE_BYTES + next) as *const u8)
-                                .read_volatile()
-                        };
-                        self.pending = Some((index, next + 1, end));
-                        return byte;
+                    if next + EVENT_SIZE as u64 <= end {
+                        let mut bytes = [0; EVENT_SIZE];
+                        let start = self.data + RECEIVE_OFFSET + index as u64 * RECEIVE_BYTES;
+                        for (offset, byte) in (start + next..).zip(&mut bytes) {
+                            // SAFETY: the console returned this buffer, which
+                            // lies in the data pages mapped read/write for this
+                            // component's lifetime.
+                            *byte = unsafe { (offset as *const u8).read_volatile() };
+                        }
+                        self.pending = Some((index, next + EVENT_SIZE as u64, end));
+                        // A malformed record is skipped.
+                        if let Ok(record) = Event::from_bytes(&bytes) {
+                            return record;
+                        }
+                        continue;
                     }
-                    self.give_buffer
-                        .put(&receive_buffer(index))
-                        .expect("room for every receive buffer");
+                    self.post(index);
                     self.pending = None;
                 }
                 let packet = self
                     .filled
                     .wait()
-                    .unwrap_or_else(|_| panic!("the receive channel failed"));
+                    .unwrap_or_else(|_| panic!("the console's input failed"));
                 let index = usize::try_from(packet.value()).unwrap_or(usize::MAX);
                 let len = packet.recs().first().map_or(0, |rec| rec.len);
                 assert!(
                     index < RECEIVE_BUFFERS,
-                    "a receive buffer the shell never submitted"
+                    "an input buffer the shell never posted"
                 );
                 self.pending = Some((index, 0, len.min(RECEIVE_BYTES)));
             }
         }
+
+        /// After a `Dropped`, read the keys the console holds (INPUT-13). The
+        /// line editor tracks no held keys, so the snapshot only says the
+        /// console is in step again.
+        fn resynchronise(&self) {
+            if let Some(area) = self.client.data_area() {
+                let _held = self.client.snapshot(StageRec {
+                    base: area.base,
+                    len: area.len,
+                });
+            }
+        }
     }
 
-    impl Console for SerialConsole {
+    impl Console for ConsoleChannel {
         fn print(&mut self, text: &str) {
             self.send(text.as_bytes());
         }
@@ -539,7 +566,7 @@ mod program {
     fn main(init_va: u64) -> ! {
         // SAFETY: Kickstart passes the init page's address in x0.
         let init = unsafe { driver_init(init_va) };
-        let mut console = SerialConsole::new(init);
+        let mut console = ConsoleChannel::new(init);
         let mut services = Services {
             compositor: CompositorClient::new(CompositorBindings::from_imports(init.imports())),
             layout: None,
@@ -559,10 +586,16 @@ mod program {
         console.print(PROMPT);
         let mut editor = LineEditor::new();
         loop {
-            let byte = console.read_byte();
-            match editor.push(byte) {
+            let record = console.next_record();
+            if record.kind == Kind::Dropped {
+                console.resynchronise();
+            }
+            match editor.push(&record) {
                 Edit::Nothing => {}
-                Edit::Echo(byte) => console.send(&[byte]),
+                Edit::Echo(character) => {
+                    let mut utf8 = [0; 4];
+                    console.print(character.encode_utf8(&mut utf8));
+                }
                 Edit::Erase => console.print(LineEditor::ERASE),
                 Edit::Line => {
                     console.print("\r\n");

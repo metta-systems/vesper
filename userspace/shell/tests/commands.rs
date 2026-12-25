@@ -2,9 +2,15 @@
 
 #[cfg(test)]
 mod tests {
-    use shell::{
-        Board, Command, Console, Edit, Failure, FileError, Found, HELP, LINE_BYTES, LineEditor,
-        Listed, MAX_OUTPUTS, Outcome, Output, execute, parse, print_number,
+    use {
+        shell::{
+            Board, Command, Console, Edit, Failure, FileError, Found, HELP, LINE_BYTES, LineEditor,
+            Listed, MAX_OUTPUTS, Outcome, Output, execute, parse, print_number,
+        },
+        vesper_input_event::{
+            record::{Event, KEY_DOWN, KEY_REPEAT, KEY_UP, Kind},
+            usage::{code, keyboard, page},
+        },
     };
 
     #[derive(Default)]
@@ -304,59 +310,99 @@ mod tests {
         assert_eq!(parse(b" led\x01 on"), Command::Unknown(b"led\x01 on"));
     }
 
+    fn text(character: char) -> Event {
+        Event::new(0, 0, Kind::Text, 0, character as i32)
+    }
+
+    fn key(usage: u16, value: i32) -> Event {
+        Event::new(0, 0, Kind::Key, code(page::KEYBOARD, usage), value)
+    }
+
+    /// Feed `records`; what the editor did with each.
+    fn feed(editor: &mut LineEditor, records: &[Event]) -> Vec<Edit> {
+        records.iter().map(|record| editor.push(record)).collect()
+    }
+
     #[test]
-    fn the_line_editor_collects_printable_bytes() {
+    fn the_line_editor_collects_text_until_enter() {
         let mut editor = LineEditor::new();
-        for &byte in b"led on" {
-            assert_eq!(editor.push(byte), Edit::Echo(byte));
+        for character in "led on".chars() {
+            assert_eq!(editor.push(&text(character)), Edit::Echo(character));
         }
         assert_eq!(editor.line(), b"led on");
-        assert_eq!(editor.push(b'\n'), Edit::Line);
+        assert_eq!(
+            feed(
+                &mut editor,
+                &[key(keyboard::ENTER, KEY_DOWN), key(keyboard::ENTER, KEY_UP)]
+            ),
+            [Edit::Line, Edit::Nothing],
+            "the down ends the line, the up does nothing"
+        );
         assert_eq!(editor.line(), b"led on", "the line stays until cleared");
         editor.clear();
         assert_eq!(editor.line(), b"");
     }
 
     #[test]
-    fn backspace_erases_and_stops_at_the_start() {
+    fn backspace_erases_a_whole_character_and_stops_at_the_start() {
         let mut editor = LineEditor::new();
-        assert_eq!(editor.push(0x08), Edit::Nothing);
-        editor.push(b'h');
-        editor.push(b'x');
-        assert_eq!(editor.push(0x7f), Edit::Erase);
-        editor.push(b'i');
+        assert_eq!(
+            editor.push(&key(keyboard::BACKSPACE, KEY_DOWN)),
+            Edit::Nothing
+        );
+        feed(&mut editor, &[text('h'), text('é'), text('x')]);
+        assert_eq!(
+            editor.push(&key(keyboard::BACKSPACE, KEY_DOWN)),
+            Edit::Erase
+        );
+        assert_eq!(
+            editor.push(&key(keyboard::BACKSPACE, KEY_UP)),
+            Edit::Nothing
+        );
+        assert_eq!(
+            editor.push(&key(keyboard::BACKSPACE, KEY_REPEAT)),
+            Edit::Erase,
+            "a repeat erases too: é goes, both of its bytes"
+        );
+        editor.push(&text('i'));
         assert_eq!(editor.line(), b"hi");
         assert_eq!(LineEditor::ERASE, "\x08 \x08");
     }
 
     #[test]
-    fn a_carriage_return_line_feed_pair_is_one_line_ending() {
+    fn the_line_editor_ignores_other_records_and_stops_at_its_limit() {
         let mut editor = LineEditor::new();
-        editor.push(b'e');
-        assert_eq!(editor.push(b'\r'), Edit::Line);
-        assert_eq!(editor.push(b'\n'), Edit::Nothing);
-        editor.clear();
-        // A lone line feed ends a line, and so does a lone carriage return.
-        assert_eq!(editor.push(b'\n'), Edit::Line);
-        assert_eq!(editor.push(b'\r'), Edit::Line);
-        assert_eq!(editor.push(b'\r'), Edit::Line);
-        assert_eq!(editor.push(b'x'), Edit::Echo(b'x'));
-    }
-
-    #[test]
-    fn the_line_editor_drops_control_bytes_and_stops_at_its_limit() {
-        let mut editor = LineEditor::new();
-        for byte in [0x00, 0x01, 0x1b, 0x80, 0xff] {
-            assert_eq!(editor.push(byte), Edit::Nothing, "{byte:#x}");
-        }
+        let others = [
+            key(keyboard::LEFT_CTRL, KEY_DOWN),
+            key(keyboard::A + 2, KEY_DOWN),
+            key(keyboard::ESCAPE, KEY_DOWN),
+            Event::sync(0, 0),
+            Event::new(0, 0, Kind::Dropped, 0, 0),
+            // Not a character, as a malformed record could say.
+            Event::new(0, 0, Kind::Text, 0, 0x0d),
+        ];
+        assert!(
+            feed(&mut editor, &others)
+                .iter()
+                .all(|edit| *edit == Edit::Nothing)
+        );
         assert_eq!(editor.line(), b"");
-        for _ in 0..LINE_BYTES {
-            assert_eq!(editor.push(b'a'), Edit::Echo(b'a'));
+        for _ in 0..LINE_BYTES - 1 {
+            assert_eq!(editor.push(&text('a')), Edit::Echo('a'));
         }
-        assert_eq!(editor.push(b'b'), Edit::Nothing, "the line is full");
+        assert_eq!(
+            editor.push(&text('é')),
+            Edit::Nothing,
+            "two bytes, one left"
+        );
+        assert_eq!(editor.push(&text('b')), Edit::Echo('b'));
+        assert_eq!(editor.push(&text('c')), Edit::Nothing, "the line is full");
         assert_eq!(editor.line().len(), LINE_BYTES);
-        assert_eq!(editor.push(0x08), Edit::Erase);
-        assert_eq!(editor.push(b'c'), Edit::Echo(b'c'));
+        assert_eq!(
+            editor.push(&key(keyboard::BACKSPACE, KEY_DOWN)),
+            Edit::Erase
+        );
+        assert_eq!(editor.push(&text('c')), Edit::Echo('c'));
         assert_eq!(editor.line().last(), Some(&b'c'));
     }
 

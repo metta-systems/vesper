@@ -35,6 +35,92 @@ fn word_literal(index: usize) -> Literal {
     Literal::u64_unsuffixed(u64::try_from(index).unwrap_or(u64::MAX))
 }
 
+/// The channel block's control pages as a struct (COMPONENTS-55): a
+/// `libio-channel` `Channel` per queue, in declaration order, which both the
+/// client and the exporter place at the channel's base. Nothing for an
+/// interface without queues.
+fn channel_queues(checked: &Checked<'_>) -> TokenStream {
+    let Some(declaration) = &checked.interface().channel else {
+        return TokenStream::new();
+    };
+    if declaration.queues.is_empty() {
+        return TokenStream::new();
+    }
+    let fields = declaration.queues.iter().map(|queue| {
+        let doc = docs(&queue.doc);
+        let mode = format!(" Mode: `{}`.", queue.mode.keyword());
+        let name = ident(&queue.name.text);
+        let slots = ident(&format!("{}_SLOTS", queue.name.text.to_uppercase()));
+        quote! {
+            #doc
+            #[doc = #mode]
+            pub #name: __runtime::IoChannel<#slots>
+        }
+    });
+    let names = declaration
+        .queues
+        .iter()
+        .map(|queue| ident(&queue.name.text));
+    let slot_constants = declaration.queues.iter().map(|queue| {
+        let constant = ident(&format!("{}_SLOTS", queue.name.text.to_uppercase()));
+        let doc = format!(" Slots of the `{}` queue.", queue.name.text);
+        let slots = Literal::usize_unsuffixed(
+            usize::try_from(crate::check::queue_slots(queue)).unwrap_or(usize::MAX),
+        );
+        quote! {
+            #[doc = #doc]
+            pub const #constant: usize = #slots;
+        }
+    });
+    quote! {
+        #( #slot_constants )*
+
+        /// The channel's queues, in its control pages
+        /// ([`CHANNEL_CONTROL_PAGES`]) at the channel's base.
+        #[repr(C)]
+        pub struct ChannelQueues {
+            #( #fields, )*
+        }
+
+        const _: () = assert!(
+            ::core::mem::size_of::<ChannelQueues>() as u64
+                <= CHANNEL_CONTROL_PAGES * __runtime::PAGE_BYTES,
+            "the queues fit their control pages"
+        );
+
+        impl ChannelQueues {
+            #[must_use]
+            pub const fn new() -> Self {
+                Self {
+                    #( #names: __runtime::IoChannel::new(), )*
+                }
+            }
+
+            /// The queues in the control pages at `control`.
+            ///
+            /// # Safety
+            ///
+            /// `control` is the base of this interface's channel, mapped
+            /// read/write for as long as the queues are used, which holds
+            /// queues or zeroes.
+            #[must_use]
+            #[allow(
+                clippy::undocumented_unsafe_blocks,
+                reason = "SAFETY: forwarded caller contract; every field is atomic, so the peer's concurrent access is sound"
+            )]
+            pub unsafe fn at<'pages>(control: u64) -> &'pages Self {
+                unsafe { &*(control as *const Self) }
+            }
+        }
+
+        impl Default for ChannelQueues {
+            fn default() -> Self {
+                Self::new()
+            }
+        }
+    }
+}
+
 /// `#[doc = "..."]` for each documentation line.
 fn docs(lines: &[String]) -> TokenStream {
     let lines = lines.iter().map(|line| format!(" {line}"));
@@ -578,8 +664,20 @@ impl Emitter<'_, '_> {
             ident("DATA_BYTES"),
             ident("PLACEMENT_SLOTS"),
             ident("CHANNEL_PAGES"),
+            ident("CHANNEL_CONTROL_PAGES"),
             ident("FUNCTION_COUNT"),
         ];
+        if let Some(declaration) = &interface.channel
+            && !declaration.queues.is_empty()
+        {
+            reexports.push(ident("ChannelQueues"));
+            reexports.extend(
+                declaration
+                    .queues
+                    .iter()
+                    .map(|queue| ident(&format!("{}_SLOTS", queue.name.text.to_uppercase()))),
+            );
+        }
         reexports.extend(
             interface
                 .types
@@ -662,7 +760,8 @@ impl Emitter<'_, '_> {
                                 bindings.data_area = record.data_area();
                             }
                             if record.channel_base != 0 {
-                                bindings.channel = record.channel(CHANNEL_PAGES);
+                                bindings.channel =
+                                    record.channel(CHANNEL_CONTROL_PAGES, CHANNEL_PAGES);
                             }
                             match record.function {
                                 #( #assignments )*
@@ -863,6 +962,8 @@ pub fn interface_module(checked: &Checked<'_>, source_name: &str) -> String {
     let data_bytes = Literal::u64_unsuffixed(checked.data_bytes());
     let placement_slots = Literal::u64_unsuffixed(checked.placement_slots());
     let channel_pages = Literal::u64_unsuffixed(checked.channel_pages());
+    let channel_control_pages = Literal::u64_unsuffixed(checked.channel_control_pages());
+    let channel_queues = channel_queues(checked);
     let function_count = Literal::usize_unsuffixed(interface.methods.len());
     let types = emitter.type_definitions();
     let exceptions = emitter.exceptions();
@@ -885,8 +986,12 @@ pub fn interface_module(checked: &Checked<'_>, source_name: &str) -> String {
                 pub const DATA_BYTES: u64 = #data_bytes;
 
                 /// Data pages of the io-channel each client shares with the exporter,
-                /// besides its control page (zero: no channel).
+                /// after its control pages (zero: no channel, or one without queues).
                 pub const CHANNEL_PAGES: u64 = #channel_pages;
+
+                /// Pages of the io-channel's queues, before its data pages (zero: no
+                /// channel, or one without queues).
+                pub const CHANNEL_CONTROL_PAGES: u64 = #channel_control_pages;
 
                 /// Slots of the exporter's table each client gets for the keys
                 /// its functions lend (zero: no function lends a key).
@@ -896,6 +1001,7 @@ pub fn interface_module(checked: &Checked<'_>, source_name: &str) -> String {
                 /// for it.
                 pub const FUNCTION_COUNT: usize = #function_count;
 
+                #channel_queues
                 #types
                 #exceptions
                 #component_trait

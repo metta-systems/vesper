@@ -33,51 +33,18 @@
 
 use {
     core::ptr,
-    libio_channel::{Channel, DataArea, IoRec, Packet},
+    libio_channel::{DataArea, IoRec, Packet},
 };
 
-/// Slots of each FIFO.
-pub const SLOTS: usize = 32;
+/// Slots of each FIFO, as `fs_v1` declares them.
+pub const SLOTS: usize = fs::fs_v1::REQUESTS_SLOTS;
 
 /// The node of the root directory.
 pub const ROOT: u64 = 0;
 
-/// The channel in its control page.
-#[repr(C)]
-pub struct FsChannel {
-    /// Requests from the client; the same packets back from the server.
-    pub requests: Channel<SLOTS>,
-}
-
-const _: () = assert!(size_of::<FsChannel>() <= 4096);
-
-impl FsChannel {
-    #[must_use]
-    pub const fn new() -> Self {
-        Self {
-            requests: Channel::new(),
-        }
-    }
-
-    /// The channel in the control page at `address`.
-    ///
-    /// # Safety
-    ///
-    /// `address` is the start of a page mapped read/write for as long as the
-    /// channel is used, which holds a channel or zeroes.
-    #[must_use]
-    pub unsafe fn at<'page>(address: u64) -> &'page Self {
-        // SAFETY: forwarded caller contract; every field is atomic, so the
-        // peer's concurrent access is sound.
-        unsafe { &*(address as *const Self) }
-    }
-}
-
-impl Default for FsChannel {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+/// The channel in its control pages, as `fs_v1` generates it: `requests`,
+/// from the client, and the same packets back from the server.
+pub type FsChannel = fs::fs_v1::ChannelQueues;
 
 /// What a request asks for.
 #[repr(u32)]

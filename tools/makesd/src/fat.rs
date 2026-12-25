@@ -5,13 +5,20 @@
 
 use {
     anyhow::{Context, Result, bail},
-    fatfs::{Dir, FatType, FileSystem, FormatVolumeOptions, FsOptions, ReadWriteSeek},
+    fatfs::{
+        DefaultTimeProvider, Dir, FatType, FileSystem, FormatVolumeOptions, FsOptions,
+        LossyOemCpConverter, StdIoWrapper,
+    },
     std::{
         fs,
-        io::{self, SeekFrom},
+        io::{self, Read, Seek, SeekFrom, Write},
         path::Path,
     },
 };
+
+/// A directory of a volume `fatfs` reads through `T`'s `std::io` traits.
+type VolumeDir<'volume, T> =
+    Dir<'volume, StdIoWrapper<T>, DefaultTimeProvider, LossyOemCpConverter>;
 
 /// The 11 bytes of a volume label: `label` in upper case, padded with spaces.
 #[must_use]
@@ -31,7 +38,7 @@ pub fn volume_label(label: &str) -> [u8; 11] {
 ///
 /// A volume too small for its FAT type, or a file that cannot be read or does
 /// not fit.
-pub fn build<T: ReadWriteSeek>(
+pub fn build<T: Read + Write + Seek>(
     mut disk: T,
     label: &str,
     fat_type: Option<u8>,
@@ -48,10 +55,12 @@ pub fn build<T: ReadWriteSeek>(
     if let Some(wanted) = wanted {
         options = options.fat_type(wanted);
     }
-    fatfs::format_volume(&mut disk, options).context("formatting the FAT volume")?;
+    fatfs::format_volume(&mut StdIoWrapper::new(&mut disk), options)
+        .context("formatting the FAT volume")?;
     // The file system is read from the start of the volume.
     disk.seek(SeekFrom::Start(0))?;
-    let filesystem = FileSystem::new(disk, FsOptions::new()).context("opening the new volume")?;
+    let filesystem: FileSystem<StdIoWrapper<T>> =
+        FileSystem::new(disk, FsOptions::new()).context("opening the new volume")?;
     // A reader tells the FAT type by the count of clusters, so a volume of
     // the wrong size for its type reads as another one.
     if let Some(wanted) = wanted
@@ -69,7 +78,7 @@ pub fn build<T: ReadWriteSeek>(
 
 /// Copy the entries of the host directory `from` into `into`, in name order.
 /// Names starting with a dot (`.gitignore`) are left out.
-fn copy_tree<T: ReadWriteSeek>(into: &Dir<'_, T>, from: &Path) -> Result<()> {
+fn copy_tree<T: Read + Write + Seek>(into: &VolumeDir<'_, T>, from: &Path) -> Result<()> {
     let mut entries = fs::read_dir(from)
         .with_context(|| format!("reading {}", from.display()))?
         .collect::<io::Result<Vec<_>>>()
@@ -133,7 +142,8 @@ mod tests {
         build(&mut disk, "boot", None, &root).expect("a volume");
 
         disk.set_position(0);
-        let filesystem = FileSystem::new(&mut disk, FsOptions::new()).unwrap();
+        let filesystem: FileSystem<StdIoWrapper<_>> =
+            FileSystem::new(&mut disk, FsOptions::new()).unwrap();
         assert_eq!(filesystem.volume_label(), "BOOT");
         let read = |path: &str| {
             let mut bytes = Vec::new();
@@ -189,7 +199,8 @@ mod tests {
         let mut disk = Cursor::new(vec![0_u8; 128 << 20]);
         build(&mut disk, "BOOT", Some(32), &root).unwrap();
         disk.set_position(0);
-        let filesystem = FileSystem::new(&mut disk, FsOptions::new()).unwrap();
+        let filesystem: FileSystem<StdIoWrapper<_>> =
+            FileSystem::new(&mut disk, FsOptions::new()).unwrap();
         assert_eq!(filesystem.fat_type(), FatType::Fat32);
         drop(filesystem);
         build(Cursor::new(vec![0_u8; 1 << 20]), "BOOT", Some(32), &root).unwrap_err();

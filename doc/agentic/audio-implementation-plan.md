@@ -29,13 +29,13 @@ effects) and P-AUDIO-5 (music), each checked in QEMU; their board checks are bel
 
 ## P-AUDIO-8: the board checks of P-AUDIO-1 to P-AUDIO-4
 
-- [ ] `just _boot-audio-test` on the Pi 3 B with the overlay line: the `audio_v1` test
+- [ ] `just _boot-audio-test` on the Pi 3 B+ with the overlay line: the `audio_v1` test
   client's tone is heard left, then right, then both (pins, clock, range and the
   swap), then both for a minute with no gaps or clicks (open and close included), and
   every close traces 0 underruns, 0 late, no `STA` errors (no `WERR1`, `GAPO1`,
   `GAPO2` or `BERR`), DMA errors 0 and a measured rate "within 0.1 %" of 44 091.710 Hz
   (this also checks the assumed 500 MHz PLLD).
-- [ ] `just boot-wood-test` on the Pi 3 B with the overlay line in `config.txt` and
+- [ ] `just boot-wood-test` on the Pi 3 B+ with the overlay line in `config.txt` and
   headphones in the jack: Doom's effects heard during the demos, in the right places
   left and right, without clicks. The underrun count reaches the UART through the log
   server ([logging-implementation-plan.md](logging-implementation-plan.md),
@@ -60,7 +60,7 @@ effects) and P-AUDIO-5 (music), each checked in QEMU; their board checks are bel
 
 ## P-AUDIO-10: music on the board
 
-- [ ] Hardware exit (`just boot-wood-test` on the Pi 3 B with the overlay line and
+- [ ] Hardware exit (`just boot-wood-test` on the Pi 3 B+ with the overlay line and
   headphones): the title music, then the demos' level music with the effects on top, no
   clicks or dropouts, the music looping; the render share per buffer as measured in
   P-AUDIO-9 and no underruns.
@@ -106,7 +106,7 @@ Not needed for any exit.
 - `just _clippy-audio`: the audio crates (with the `dma` driver, the interface crates and
   the audio test client) with and without `qemu`, and their host tests (`pwm`,
   `stream`).
-- Hardware checks on the Pi 3 B; QEMU cannot check pacing, rate, pops, levels or
+- Hardware checks on the Pi 3 B+; QEMU cannot check pacing, rate, pops, levels or
   channel order.
 - `just fmt-check` and focused clippy on the touched crates.
 

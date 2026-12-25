@@ -7,7 +7,10 @@
 # roles. Its `layout` commands read, turn and move the displays of the
 # compositor, a program in the same image, through the keys `display_layout`
 # installs. Its `ls` and `cat` commands find, list and read the card's files
-# through the filesystem server, another program of the image.
+# through the filesystem server, another program of the image. Its prompt is
+# on the console whoever starts it binds (COMPONENTS-53): the image list binds
+# it to the `console` role's UART.
+uses console_v1 via binding { flush, snapshot }
 uses mailbox_v1 via role firmware { set_led }
 uses power_v1 via role power { reset }
 uses compositor_v1 via component compositor { display_layout }

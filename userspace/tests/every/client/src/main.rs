@@ -17,7 +17,10 @@
 
 use {
     echo::echo_v1::Exception,
-    echo_client::echo_v1::{Bindings, Client, Error},
+    echo_client::{
+        echo_v1::{Bindings, Client, Error},
+        tally_v1::{Bindings as TallyBindings, Client as TallyClient},
+    },
     libdevice_driver::{CoreSet, driver_init, entry_cores, report},
     libobject::{NotificationKey, RawKey},
     libuser::semihosting as semi,
@@ -64,6 +67,28 @@ fn main(init_va: u64) -> ! {
         "instance 0's area is not instance 1's"
     );
     // Beyond the linked instances there are no bindings.
+    // COMPONENTS-55: echo_a's second interface has an area of its own, and
+    // its key a badge of its own.
+    let tally = TallyClient::new(TallyBindings::from_imports(imports));
+    let tally_area = tally.data_area().expect("tally_v1 shares an area");
+    assert_ne!(
+        tally_area.base, first_area.base,
+        "each interface of one exporter has an area of its own"
+    );
+    assert_eq!(
+        tally.area(note(&tally_area)),
+        Ok(tally_area.base),
+        "the tally key's badge names the tally area"
+    );
+    assert!(
+        tally.area(note(&first_area)).is_err(),
+        "echo_v1's area is not tally_v1's"
+    );
+    assert_eq!(
+        first.count(note(&tally_area)),
+        Err(Error::Exception(Exception::NotPermitted)),
+        "the tally area is not echo_v1's"
+    );
     let third = Client::new(Bindings::from_imports_nth(imports, 2));
     assert_eq!(
         third.count(note(&first_area)),
@@ -71,9 +96,10 @@ fn main(init_va: u64) -> ! {
         "no third instance"
     );
     semi::println!(
-        "every-client: 2 instances, areas {:#x} and {:#x}; counts 1, 2 and 1",
+        "every-client: 2 instances, areas {:#x} and {:#x}; counts 1, 2 and 1; tally_v1 area {:#x}",
         first_area.base,
-        second_area.base
+        second_area.base,
+        tally_area.base
     );
 
     report(init, 0).unwrap_or_else(|error| panic!("report failed: {:?}", error.code()));

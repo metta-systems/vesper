@@ -34,9 +34,33 @@ pub const MAX_PLACEMENT_SLOTS: u64 = 8;
 pub const MAX_EVERY_INSTANCES: u64 = 4;
 
 /// Most data pages of the io-channel an interface may declare, besides its
-/// control page: both are mapped in the client and the exporter for every pair,
-/// in the same window as the data area.
+/// control pages: both are mapped in the client and the exporter for every
+/// pair, in the same window as the data area.
 pub const MAX_CHANNEL_PAGES: u64 = 16;
+
+/// Slots of a channel block's queue that gives no length (COMPONENTS-55).
+pub const DEFAULT_QUEUE_SLOTS: u64 = 32;
+
+/// Records a packet may hold (`libio_channel::MAX_PACKET_RECS`): a queue has
+/// more slots than that, so a packet of as many records fits.
+pub const MAX_PACKET_RECS: u64 = 8;
+
+/// Bytes of a `libio_channel::Fifo` besides its slots: its two counters.
+const FIFO_HEADER_BYTES: u64 = 16;
+
+/// Bytes of one FIFO slot (`libio_channel::Slot`).
+const SLOT_BYTES: u64 = 16;
+
+/// The length of `queue` in slots.
+pub fn queue_slots(queue: &ast::QueueDeclaration) -> u64 {
+    queue.slots.unwrap_or(DEFAULT_QUEUE_SLOTS)
+}
+
+/// Bytes of `queue` in the control pages: a `libio_channel::Channel`, a
+/// submit and a complete FIFO.
+fn queue_bytes(queue: &ast::QueueDeclaration) -> u64 {
+    2 * (FIFO_HEADER_BYTES + SLOT_BYTES * queue_slots(queue))
+}
 
 /// Bytes of a page: data areas are whole pages.
 pub const PAGE_BYTES: u64 = 4096;
@@ -171,12 +195,31 @@ impl<'interface> Checked<'interface> {
     }
 
     /// Data pages of the io-channel each client shares with the exporter
-    /// besides its control page; zero when the interface has no channel.
+    /// besides its control pages; zero when the interface has no channel.
     pub fn channel_pages(&self) -> u64 {
         self.interface
             .channel
             .as_ref()
             .map_or(0, |declaration| declaration.pages)
+    }
+
+    /// Whether the interface declares a channel, which may have no queues
+    /// and no pages (COMPONENTS-57).
+    pub const fn has_channel(&self) -> bool {
+        self.interface.channel.is_some()
+    }
+
+    /// Whole pages the channel's queues take before its data pages; zero
+    /// when the interface has no channel or the channel no queues.
+    pub fn channel_control_pages(&self) -> u64 {
+        self.interface.channel.as_ref().map_or(0, |declaration| {
+            declaration
+                .queues
+                .iter()
+                .map(queue_bytes)
+                .sum::<u64>()
+                .div_ceil(PAGE_BYTES)
+        })
     }
 
     /// Slots of the exporter's table each client gets for lent keys; zero
@@ -366,6 +409,15 @@ pub fn check_uses(uses: &[Uses], interfaces: &[&Interface]) -> Vec<Diagnostic> {
         };
         duplicates(&declaration.functions, "function", &mut diagnostics);
         for provider in &declaration.providers {
+            if let ast::Provider::Binding { span } = provider
+                && declaration.providers.len() > 1
+            {
+                // Whoever starts the instance chooses the providers.
+                diagnostics.push(Diagnostic::error(
+                    span.clone(),
+                    "`binding` is bound by whoever starts the instance: it cannot be combined with other providers",
+                ));
+            }
             let ast::Provider::Every { max, span } = provider else {
                 continue;
             };
@@ -391,7 +443,8 @@ pub fn check_uses(uses: &[Uses], interfaces: &[&Interface]) -> Vec<Diagnostic> {
                 ast::Provider::Device(links) => Some(links),
                 ast::Provider::Component(_)
                 | ast::Provider::Role(_)
-                | ast::Provider::Every { .. } => None,
+                | ast::Provider::Every { .. }
+                | ast::Provider::Binding { .. } => None,
             })
         {
             for link in links.iter().skip(1) {
@@ -1002,9 +1055,10 @@ impl<'interface> Checker<'interface> {
         Some(seahash::hash(fingerprint_text(other, &[]).as_bytes()) & !0xffff)
     }
 
-    /// A `channel` declaration: an io-channel is between machine-local
-    /// components, so only `local` interfaces have one, and it has a bounded
-    /// number of data pages.
+    /// A `channel` block: an io-channel is between machine-local components,
+    /// so only `local` interfaces have one. Its queues have distinct names and
+    /// room for a whole packet, and share a bounded number of data pages; a
+    /// channel without queues has no data pages (COMPONENTS-57).
     fn channel(&mut self) {
         let interface = self.interface;
         let Some(declaration) = &interface.channel else {
@@ -1016,11 +1070,38 @@ impl<'interface> Checker<'interface> {
                 "`channel` needs a `local` interface: memory is shared on this machine only",
             ));
         }
-        if declaration.pages == 0 || declaration.pages > MAX_CHANNEL_PAGES {
+        if declaration.queues.is_empty() {
+            if declaration.pages != 0 {
+                self.diagnostics.push(Diagnostic::error(
+                    declaration.span.clone(),
+                    "a channel without queues has no data pages: `channel 0 {}`",
+                ));
+            }
+        } else if declaration.pages == 0 || declaration.pages > MAX_CHANNEL_PAGES {
             self.diagnostics.push(Diagnostic::error(
                 declaration.span.clone(),
-                format!("a channel has from 1 to {MAX_CHANNEL_PAGES} data pages"),
+                format!("a channel with queues has from 1 to {MAX_CHANNEL_PAGES} data pages"),
             ));
+        }
+        let mut seen = HashMap::new();
+        for queue in &declaration.queues {
+            if let Some(first) = seen.insert(queue.name.text.as_str(), queue.name.span.clone()) {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        queue.name.span.clone(),
+                        format!("queue `{}` is declared twice", queue.name.text),
+                    )
+                    .with_related(first, "first declared here"),
+                );
+            }
+            if queue_slots(queue) <= MAX_PACKET_RECS {
+                self.diagnostics.push(Diagnostic::error(
+                    queue.span.clone(),
+                    format!(
+                        "a queue has more than {MAX_PACKET_RECS} slots, so that a packet of {MAX_PACKET_RECS} records fits"
+                    ),
+                ));
+            }
         }
     }
 
@@ -1138,7 +1219,17 @@ fn write_fingerprint(
         write!(text, "placement {};", declaration.slots)?;
     }
     if let Some(declaration) = &interface.channel {
-        write!(text, "channel {};", declaration.pages)?;
+        write!(text, "channel {}{{", declaration.pages)?;
+        for queue in &declaration.queues {
+            write!(
+                text,
+                "{} {} {};",
+                queue.name.text,
+                queue.mode.keyword(),
+                queue_slots(queue)
+            )?;
+        }
+        write!(text, "}}")?;
     }
     if interface.node_badged {
         write!(text, "badged by node;")?;

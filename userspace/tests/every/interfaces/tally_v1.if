@@ -1,0 +1,26 @@
+#
+# SPDX-License-Identifier: BlueOak-1.0.0
+# Copyright (c) Berkus Decker <berkus+vesper@metta.systems>
+#
+## every-test's second interface: the echo programs export it beside `echo_v1`,
+## and the client imports both from one of them, so Kickstart gives the
+## client an area for each interface (COMPONENTS-55). Prototype: edited in
+## place.
+local interface tally_v1
+{
+    ## Each client shares one page with each instance, apart from `echo_v1`'s.
+    data 4096;
+
+    ## Every function receives the badge of the key it was called through: the
+    ## instance knows its caller's data area from the key.
+    badged;
+
+    ## `note` is not inside the caller's data area with this instance.
+    exception not_permitted {}
+
+    ## The base of the caller's data area for this interface, as the instance
+    ## finds it from the key's badge. `note` must lie in that area.
+    area(octet& note)
+        returns (card64 base)
+        raises (not_permitted);
+}

@@ -75,7 +75,6 @@ use {
             kernel_owned_device_ranges, video_untypeds,
         },
         device_tree,
-        serial::SerialChannelParts,
     },
     libaddress::PhysAddr,
     libcpu::smp::MAX_CPUS,
@@ -141,10 +140,6 @@ const SURFACE_INTERFACE: &str = "compositor_v1";
 
 /// The interface a PCI host bridge driver serves its children through.
 const PCI_INTERFACE: &str = "pci_v1";
-
-/// The `compatible` string of the serial driver a program with `serial #true`
-/// is attached to.
-const SERIAL_COMPATIBLE: &str = "arm,pl011";
 
 /// Most driver instances one boot loads: the platform's drivers and programs
 /// (kernel/kickstart/platform.compdl) and an image's own, with room to grow.
@@ -1006,8 +1001,8 @@ fn record_pci_child(
     });
 }
 
-/// What one (client, exporter) pair shares: a data area, and the io-channel
-/// that follows it, at one address in both.
+/// What a client shares with an exporter for one interface (COMPONENTS-55): a
+/// data area, and the io-channel that follows it, at one address in both.
 #[derive(Clone, Copy, Debug, Default)]
 struct PairArea {
     base: u64,
@@ -2030,14 +2025,16 @@ pub fn load_drivers(
 
     // ── Imports ─────────────────────────────────────────────────────────
     let tree = device_tree::at_el1().index();
-    // The data area of each pair whose interface has one, as `(base, len)`,
-    // the next free address of the window they share, and which instances
-    // already have its page table installed.
+    // For each pair, the area of the interface it last wired, by the
+    // interface's type code: the functions of one interface are consecutive
+    // imports and share it, and the next interface gets an area of its own
+    // (COMPONENTS-55). Then the next free address of the window the areas
+    // share, and which instances already have its page table installed.
     #[expect(
         clippy::large_stack_arrays,
-        reason = "40 KiB, once at boot, on the 512 KiB EL1 boot stack"
+        reason = "48 KiB, once at boot, on the 512 KiB EL1 boot stack"
     )]
-    let mut call_areas = [[None::<PairArea>; MAX_DRIVER_INSTANCES]; MAX_DRIVER_INSTANCES];
+    let mut call_areas = [[None::<(u64, PairArea)>; MAX_DRIVER_INSTANCES]; MAX_DRIVER_INSTANCES];
     // A slot of Kickstart's own table to make an import key in before it is
     // badged into the client's table.
     let scratch_slot = slots.take(1);
@@ -2130,31 +2127,36 @@ pub fn load_drivers(
                         }
                     }
                 };
-                let area = if import.data_bytes() == 0 && import.channel_pages() == 0 {
+                let area = if import.data_bytes() == 0 && !import.has_channel() {
                     None
-                } else if let Some(area) = call_areas[client][exporter] {
+                } else if let Some((_, area)) = call_areas[client][exporter]
+                    .filter(|&(type_code, _)| type_code == import.type_code())
+                {
                     Some(area)
                 } else {
-                    // The data area first, then the io-channel: its control page and
-                    // data pages.
-                    let channel_bytes = if import.channel_pages() == 0 {
-                        0
-                    } else {
-                        (1 + import.channel_pages()) * PAGE
-                    };
+                    // The data area first, then the io-channel: its control pages
+                    // (the queues) and data pages (COMPONENTS-55).
+                    let channel_bytes =
+                        (import.channel_control_pages() + import.channel_pages()) * PAGE;
                     let bytes = import.data_bytes() + channel_bytes;
                     let base = data_cursor;
-                    data_cursor += bytes;
+                    // An area with no memory (a channel without queues and no data
+                    // area, COMPONENTS-57) still takes a page of addresses, left
+                    // unmapped, so its base stays unique as its key's badge.
+                    data_cursor += bytes.max(PAGE);
                     assert!(
                         data_cursor <= DATA_WINDOW_VA + DATA_WINDOW_BYTES,
                         "🥾 the data window is full"
                     );
+                    let channel_base = if import.has_channel() {
+                        base + import.data_bytes()
+                    } else {
+                        0
+                    };
                     // A channel gets an EventCount the exporter advances after
                     // completing packets and the client waits on: one key for
                     // each, narrowed to what it does.
-                    let (exporter_event, client_event) = if import.channel_pages() == 0 {
-                        (0, 0)
-                    } else {
+                    let (exporter_event, client_event) = if import.has_channel() {
                         let event = builder
                             .untyped
                             .retype(
@@ -2181,6 +2183,8 @@ pub fn load_drivers(
                             .to_wire()
                         };
                         (place(exporter, Rights::SEND), place(client, Rights::RECV))
+                    } else {
+                        (0, 0)
                     };
                     let calling = prepared[client].as_ref().expect("a loaded client");
                     let exporting = prepared[exporter].as_ref().expect("a loaded exporter");
@@ -2197,14 +2201,16 @@ pub fn load_drivers(
                             window_installed[index] = true;
                         }
                     }
-                    share_data_area(
-                        builder,
-                        &self_table,
-                        slots,
-                        base,
-                        bytes,
-                        [&exporting.component, &calling.component],
-                    );
+                    if bytes > 0 {
+                        share_data_area(
+                            builder,
+                            &self_table,
+                            slots,
+                            base,
+                            bytes,
+                            [&exporting.component, &calling.component],
+                        );
+                    }
                     update_init(exporting.init_page, |init: &mut DriverInit| {
                         let index = usize::try_from(init.area_count).unwrap_or(MAX_AREAS);
                         let record = init.areas.get_mut(index).unwrap_or_else(|| {
@@ -2216,26 +2222,19 @@ pub fn load_drivers(
                         *record = ExportedArea {
                             base,
                             len: import.data_bytes(),
-                            channel_base: if import.channel_pages() == 0 {
-                                0
-                            } else {
-                                base + import.data_bytes()
-                            },
+                            channel_base,
                             channel_event: exporter_event,
+                            type_code: import.type_code(),
                         };
                         init.area_count += 1;
                     });
                     let pair = PairArea {
                         base,
                         data_bytes: import.data_bytes(),
-                        channel_base: if import.channel_pages() == 0 {
-                            0
-                        } else {
-                            base + import.data_bytes()
-                        },
+                        channel_base,
                         channel_event: client_event,
                     };
-                    call_areas[client][exporter] = Some(pair);
+                    call_areas[client][exporter] = Some((import.type_code(), pair));
                     Some(pair)
                 };
                 // A function that lends a key gets its pair's window: reserved once,
@@ -2283,7 +2282,8 @@ pub fn load_drivers(
                         )
                     });
                 // The key the client holds carries the identity of its pair as its
-                // badge (the base of the pair's shared memory, which is nonzero), so
+                // badge (the base of the memory it shares with the exporter for
+                // this interface, which is nonzero, COMPONENTS-55), so
                 // the exporter knows its caller from the key and not from where the
                 // call runs. An interface that says `badged by node;` (gpio_v1)
                 // badges the key with the client's node instead (`NodeBadge`):
@@ -2379,44 +2379,6 @@ pub fn load_drivers(
                     pci_children[client][exporter] = true;
                     record_pci_child(prepared, client, exporter, area_base);
                 }
-            }
-        }
-    }
-
-    // ── Serial channel ──────────────────────────────────────────────────
-    // The program that asks for it (`serial #true`) is attached to the PL011
-    // driver's channel, before the driver's Threads start. There is no general
-    // way to connect a client to a serial driver yet: the first such program
-    // gets the first PL011 instance.
-    let client = prepared.iter().position(|loaded| {
-        loaded
-            .as_ref()
-            .is_some_and(|loaded| loaded.instance.driver.serial())
-    });
-    if let Some(client) = client {
-        let uart = prepared.iter().position(|loaded| {
-            loaded
-                .as_ref()
-                .is_some_and(|loaded| loaded.instance.driver.serves(SERIAL_COMPATIBLE))
-        });
-        match uart {
-            Some(uart) => {
-                let parts = SerialChannelParts::create(builder, slots);
-                let driver = prepared[uart].as_ref().expect("a loaded PL011 driver");
-                parts.attach_driver(builder, &driver.component);
-                let program = prepared[client].as_mut().expect("a loaded client");
-                let keys = parts.attach_client(builder, &program.component, &mut program.next_slot);
-                update_init(program.init_page, |init: &mut DriverInit| {
-                    init.serial = keys;
-                });
-            }
-            None => {
-                crate::early_println!(
-                    "🥾 Program {} asks for a serial channel and no PL011 driver is loaded",
-                    prepared[client]
-                        .as_ref()
-                        .map_or("?", |loaded| loaded.instance.driver.name())
-                );
             }
         }
     }

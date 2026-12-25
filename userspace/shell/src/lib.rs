@@ -9,7 +9,12 @@
 //! files) and `end`. They act through a [`Board`], which the EL0 program
 //! implements with calls into the mailbox and power components, the
 //! compositor and the filesystem server, and print through a [`Console`],
-//! which it implements on the serial channel.
+//! which it implements on its `console_v1`.
+
+use vesper_input_event::{
+    record::{Event, KEY_UP, Kind, text_of},
+    usage::{code, keyboard, page},
+};
 
 /// Longest command line, in bytes; more are ignored until the line ends.
 pub const LINE_BYTES: usize = 64;
@@ -166,28 +171,26 @@ fn trim(line: &[u8]) -> &[u8] {
     &line[start..end]
 }
 
-/// What a line editor did with a byte.
+/// What a line editor did with a record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edit {
     /// Nothing to show
     Nothing,
-    /// Show the byte just added to the line
-    Echo(u8),
-    /// A byte was erased: show the terminal sequence that erases it
+    /// Show the character just added to the line
+    Echo(char),
+    /// A character was erased: show the terminal sequence that erases it
     Erase,
     /// The line is complete: [`LineEditor::line`]
     Line,
 }
 
-/// Collects typed bytes into a line: printable bytes are added, backspace
-/// erases, carriage return or line feed ends the line.
+/// Collects a console's records (`console_v1`, INPUT-10) into a line: `Text`
+/// is added as UTF-8, a Backspace down erases the last character, an Enter
+/// down ends the line. Every other record is ignored.
 #[derive(Clone, Debug)]
 pub struct LineEditor {
     buffer: [u8; LINE_BYTES],
     len: usize,
-    /// The last byte was a carriage return, so a line feed right after it is
-    /// part of the same line ending.
-    after_return: bool,
 }
 
 impl LineEditor {
@@ -195,36 +198,41 @@ impl LineEditor {
         Self {
             buffer: [0; LINE_BYTES],
             len: 0,
-            after_return: false,
         }
     }
 
     /// The terminal sequence that erases the character before the cursor.
     pub const ERASE: &'static str = "\x08 \x08";
 
-    /// Feed one received byte.
-    pub fn push(&mut self, byte: u8) -> Edit {
-        let after_return = core::mem::take(&mut self.after_return);
-        match byte {
-            b'\r' => {
-                self.after_return = true;
-                Edit::Line
+    /// Feed one received record.
+    pub fn push(&mut self, record: &Event) -> Edit {
+        const ENTER: u32 = code(page::KEYBOARD, keyboard::ENTER);
+        const BACKSPACE: u32 = code(page::KEYBOARD, keyboard::BACKSPACE);
+        match record.kind {
+            Kind::Text => {
+                let Some(character) = text_of(record.value) else {
+                    return Edit::Nothing;
+                };
+                let length = character.len_utf8();
+                if self.len + length > LINE_BYTES {
+                    return Edit::Nothing;
+                }
+                character.encode_utf8(&mut self.buffer[self.len..self.len + length]);
+                self.len += length;
+                Edit::Echo(character)
             }
-            b'\n' if after_return => Edit::Nothing,
-            b'\n' => Edit::Line,
-            0x08 | 0x7f => {
-                if self.len == 0 {
-                    Edit::Nothing
-                } else {
+            Kind::Key if record.value != KEY_UP => match record.code {
+                ENTER => Edit::Line,
+                BACKSPACE if self.len > 0 => {
+                    // Back over the character's continuation bytes too.
                     self.len -= 1;
+                    while self.len > 0 && self.buffer[self.len] & 0xc0 == 0x80 {
+                        self.len -= 1;
+                    }
                     Edit::Erase
                 }
-            }
-            0x20..=0x7e if self.len < LINE_BYTES => {
-                self.buffer[self.len] = byte;
-                self.len += 1;
-                Edit::Echo(byte)
-            }
+                _ => Edit::Nothing,
+            },
             _ => Edit::Nothing,
         }
     }

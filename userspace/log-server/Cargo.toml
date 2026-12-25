@@ -1,7 +1,7 @@
 [package]
 name = "log-server"
 
-description = "The log server component: the one holder of the PL011's serial channel, writing the lines its clients put on their log_v1 io-channels."
+description = "The log server component: writes the lines its clients put on their log_v1 io-channels to the console UART's serial_output_v1."
 
 authors = { workspace = true }
 categories = { workspace = true }
@@ -19,14 +19,19 @@ default = []
 
 # The component only builds for Vesper.
 [target.'cfg(target_os = "vesper")'.dependencies]
+console-client = { workspace = true }
 libdevice-driver = { workspace = true }
 libio-channel = { workspace = true }
 # The channel's layout and the line header.
 liblog-protocol = { workspace = true }
+libmeddle-runtime = { workspace = true }
 libobject = { workspace = true }
-libserial-channel = { workspace = true }
 libuser = { workspace = true }
 log-interface = { workspace = true }
+
+[build-dependencies]
+# Records the imports in the ELF (build.rs).
+libmeddle = { workspace = true }
 
 [[bin]]
 name = "log-server"

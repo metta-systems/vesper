@@ -206,6 +206,8 @@ mod write {
         pub providers: Vec<crate::Provider>,
         pub data_bytes: u64,
         pub placement_slots: u64,
+        pub has_channel: bool,
+        pub channel_control_pages: u32,
         pub channel_pages: u64,
         pub node_badged: bool,
         pub lends: bool,
@@ -231,7 +233,6 @@ mod write {
         pub budget_ns: u64,
         pub memory_bits: u8,
         pub extra: Extra,
-        pub serial: bool,
         pub layout: bool,
         pub device_tree: bool,
         pub dispatcher: bool,
@@ -521,12 +522,11 @@ mod write {
         }
         record.extend_from_slice(&component.entry.unwrap_or(0).to_le_bytes());
         let (budget_ns, cores, kind_extra) = settings.map_or((0, 0, [0; 4]), |settings| {
-            flags |= u32::from(settings.serial) << 2
-                | u32::from(settings.layout) << 3
-                | u32::from(settings.device_tree) << 4
-                | u32::from(settings.dispatcher) << 5
-                | u32::from(settings.leaf_nodes_only) << 6
-                | u32::from(settings.shares_kernel_page) << 7;
+            flags |= u32::from(settings.layout) << 2
+                | u32::from(settings.device_tree) << 3
+                | u32::from(settings.dispatcher) << 4
+                | u32::from(settings.leaf_nodes_only) << 5
+                | u32::from(settings.shares_kernel_page) << 6;
             let extra = match settings.extra {
                 Extra::Nothing => 0,
                 Extra::VideoMemory => 1,
@@ -589,6 +589,9 @@ mod write {
                 crate::Provider::Role(name) => {
                     panic!("role `{name}` reached the archive: assembly binds roles before writing")
                 }
+                crate::Provider::Binding => {
+                    panic!("`via binding` reached the archive: assembly binds it before writing")
+                }
             }
             writer.push(Table::Providers, &record);
         }
@@ -601,9 +604,11 @@ mod write {
         record.extend_from_slice(&import.placement_slots.to_le_bytes());
         record.extend_from_slice(&import.channel_pages.to_le_bytes());
         record.extend_from_slice(&export);
-        let flags = u32::from(import.node_badged) | u32::from(import.lends) << 1;
+        let flags = u32::from(import.node_badged)
+            | u32::from(import.lends) << 1
+            | u32::from(import.has_channel) << 2;
         record.extend_from_slice(&flags.to_le_bytes());
-        record.extend_from_slice(&[0; 4]);
+        record.extend_from_slice(&import.channel_control_pages.to_le_bytes());
         writer.push(Table::Imports, &record);
     }
 }
@@ -1043,9 +1048,18 @@ impl<'a> Import<'a> {
         u64_at(self.record, 40)
     }
     /// Data pages of the io-channel the interface shares between a client
-    /// and its exporter, besides its control page (zero: none).
+    /// and its exporter, after its control pages (zero: none).
     pub fn channel_pages(&self) -> u64 {
         u64_at(self.record, 48)
+    }
+    /// Pages of the io-channel's queues, before its data pages (zero: none).
+    pub fn channel_control_pages(&self) -> u64 {
+        u64::from(u32_at(self.record, 68))
+    }
+    /// The interface declares an io-channel, which may have no pages
+    /// (COMPONENTS-57): it still has its completion `EventCount`.
+    pub fn has_channel(&self) -> bool {
+        u32_at(self.record, 64) & 4 != 0
     }
     /// The exporter's export name for the function.
     pub fn export(&self) -> &'a str {
@@ -1211,38 +1225,33 @@ impl<'a> Component<'a> {
     pub fn cores(&self) -> u64 {
         u64_at(self.record, 88)
     }
-    /// Whether the instance is attached to the PL011 driver's serial channel
-    /// (`serial #true`; see `libserial-channel`).
-    pub fn serial(&self) -> bool {
-        self.flag(2)
-    }
     /// Whether the instance may arrange the compositor's outputs
     /// (`layout #true`): its `compositor_v1` keys carry
     /// `libdevice_driver::LAYOUT_BADGE`.
     pub fn layout(&self) -> bool {
-        self.flag(3)
+        self.flag(2)
     }
     /// Whether the instance gets a read-only copy of the device tree at
     /// `libdevice_driver::DEVICE_TREE_VA` and the path of its node
     /// (`device-tree #true`).
     pub fn device_tree(&self) -> bool {
-        self.flag(4)
+        self.flag(3)
     }
     /// Whether the program is the root dispatcher (`dispatcher #true`): the
     /// Scheduler binds its Thread rather than the loader starting it.
     pub fn dispatcher(&self) -> bool {
-        self.flag(5)
+        self.flag(4)
     }
     /// Whether the driver serves only nodes without children
     /// (`driver_leaf_nodes_only!`): Kickstart leaves a matching node with a
     /// device on it undriven.
     pub fn leaf_nodes_only(&self) -> bool {
-        self.flag(6)
+        self.flag(5)
     }
     /// Whether the driver receives a device Frame for a kernel-owned page
     /// its node's registers share (`shares-kernel-page #true`).
     pub fn shares_kernel_page(&self) -> bool {
-        self.flag(7)
+        self.flag(6)
     }
     pub fn extra(&self) -> Extra {
         match self.record[101] {
@@ -1316,6 +1325,8 @@ mod tests {
                 ],
                 data_bytes: 4096,
                 placement_slots: 2,
+                has_channel: true,
+                channel_control_pages: 2,
                 channel_pages: 1,
                 node_badged: false,
                 lends: true,
@@ -1329,7 +1340,6 @@ mod tests {
                 budget_ns: 1_000_000,
                 memory_bits: 17,
                 extra: Extra::PciHost,
-                serial: true,
                 layout: false,
                 device_tree: true,
                 dispatcher: false,
@@ -1401,7 +1411,7 @@ mod tests {
         let sd = archive.component("sd").unwrap();
         assert_eq!(sd.kind(), Kind::Driver);
         assert_eq!(sd.entry(), Some(0x40_0010));
-        assert!(sd.fp_simd() && sd.serial() && sd.device_tree() && sd.leaf_nodes_only());
+        assert!(sd.fp_simd() && sd.device_tree() && sd.leaf_nodes_only());
         assert!(!sd.layout() && !sd.dispatcher() && !sd.shares_kernel_page());
         assert_eq!(sd.extra(), Extra::PciHost);
         assert_eq!((sd.priority(), sd.memory_bits()), (2, 17));
@@ -1455,11 +1465,12 @@ mod tests {
             (
                 import.data_bytes(),
                 import.placement_slots(),
+                import.channel_control_pages(),
                 import.channel_pages()
             ),
-            (4096, 2, 1)
+            (4096, 2, 2, 1)
         );
-        assert!(import.lends() && !import.node_badged());
+        assert!(import.lends() && import.has_channel() && !import.node_badged());
         let providers: Vec<_> = import.providers().collect();
         let Provider::Device(links) = providers[0] else {
             panic!("a device chain first");

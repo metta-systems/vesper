@@ -9,7 +9,9 @@
 //!
 //! program "shell" {
 //!     binary "shell"
-//!     serial #true
+//!     binding "console_v1" {
+//!         role "console"
+//!     }
 //! }
 //!
 //! // Several programs of one binary.
@@ -149,7 +151,6 @@ impl Manifest {
         }
         manifest.merge(path, include, &mut Vec::new(), &mut merged);
         manifest.check_unique_names(path);
-        manifest.check_one_serial_holder(path);
         manifest
     }
 
@@ -191,34 +192,6 @@ impl Manifest {
         reading.pop();
         self.append(list, &document);
         merged.push(canonical);
-    }
-
-    /// Panic if more than one driver or program of the merged list at `path`
-    /// asks for the serial channel: Kickstart attaches only the first.
-    fn check_one_serial_holder(&self, path: &Path) {
-        let holders: Vec<&str> = self
-            .components
-            .iter()
-            .filter(|entry| {
-                entry
-                    .program
-                    .as_ref()
-                    .is_some_and(|settings| settings.serial)
-            })
-            .chain(
-                self.drivers
-                    .iter()
-                    .filter(|driver| driver.settings.serial)
-                    .map(|driver| &driver.component),
-            )
-            .map(|entry| entry.name.as_str())
-            .collect();
-        if let [first, second, ..] = holders[..] {
-            panic!(
-                "{}: `{first}` and `{second}` both say `serial #true`; one serial channel per image",
-                path.display()
-            );
-        }
     }
 
     /// Append what `document`, the `list`, declares itself.
@@ -371,22 +344,26 @@ fn identifier(list: List<'_>, node: &KdlNode) -> String {
     name
 }
 
-/// The providers of the `role` entry `node` of `list`, in order: each
-/// `device` child a chain spelled as in `imports.if` (`compatible "string"`,
-/// `parent` or a property name per step), each `component` child a component.
+/// The providers of the `role` or `binding` entry `node` of `list`, in order:
+/// each `device` child a chain spelled as in `imports.if` (`compatible
+/// "string"`, `parent` or a property name per step), each `component` child a
+/// component, each `role` child (of a `binding`) a role the list binds.
 fn providers(list: List<'_>, node: &KdlNode) -> Vec<Provider> {
     let role = argument(node);
+    let kind = node.name().value();
     let children = node.children().map_or(&[][..], KdlDocument::nodes);
     assert!(
         !children.is_empty(),
-        "{}: role `{role}` binds no provider",
+        "{}: {kind} `{role}` binds no provider",
         list.path.display()
     );
     children
         .iter()
         .map(|child| {
-            if child.name().value() == "component" {
-                return Provider::Component(argument(child));
+            match child.name().value() {
+                "component" => return Provider::Component(argument(child)),
+                "role" => return Provider::Role(argument(child)),
+                _ => {}
             }
             let mut steps = strings(child).into_iter();
             let mut links = Vec::new();
@@ -395,12 +372,12 @@ fn providers(list: List<'_>, node: &KdlNode) -> Vec<Provider> {
                     "compatible" => {
                         assert!(
                             links.is_empty(),
-                            "{}: role `{role}`: a `compatible` link can only start a chain",
+                            "{}: {kind} `{role}`: a `compatible` link can only start a chain",
                             list.path.display()
                         );
                         Link::Compatible(steps.next().unwrap_or_else(|| {
                             panic!(
-                                "{}: role `{role}`: `compatible` needs a string",
+                                "{}: {kind} `{role}`: `compatible` needs a string",
                                 list.path.display()
                             )
                         }))
@@ -444,15 +421,33 @@ fn component_entry(list: List<'_>, node: &KdlNode, binary: String) -> ManifestEn
         program: None,
         resources: setting(node, "resources").map_or_default(strings),
         expects_fp_trap: switch(node, "expects-fp-trap"),
+        bindings: Vec::new(),
     }
 }
 
-/// [`component_entry`] for a program.
+/// [`component_entry`] for a program, with its `binding` children.
 fn program_entry(list: List<'_>, node: &KdlNode, binary: String) -> ManifestEntry {
     let entry = component_entry(list, node, binary);
+    let mut bindings: Vec<(String, Vec<Provider>)> = Vec::new();
+    for binding in node
+        .children()
+        .map_or(&[][..], KdlDocument::nodes)
+        .iter()
+        .filter(|child| child.name().value() == "binding")
+    {
+        let interface = argument(binding);
+        assert!(
+            !bindings.iter().any(|(bound, _)| *bound == interface),
+            "{}: program `{}` binds {interface} twice",
+            list.path.display(),
+            entry.name
+        );
+        bindings.push((interface, providers(list, binding)));
+    }
     ManifestEntry {
         active: true,
         program: Some(settings_of(list, "program", &entry.name, node)),
+        bindings,
         ..entry
     }
 }
@@ -499,7 +494,6 @@ fn settings_of(list: List<'_>, kind: &str, name: &str, node: &KdlNode) -> Settin
         budget_ns: number("budget-ns", DEFAULT_DRIVER_BUDGET_NS),
         memory_bits: u8::try_from(memory.trailing_zeros()).unwrap_or(u8::MAX),
         extra,
-        serial: switch(node, "serial"),
         layout: switch(node, "layout"),
         device_tree: switch(node, "device-tree"),
         dispatcher: switch(node, "dispatcher"),
@@ -669,7 +663,7 @@ mod tests {
             program "before" { binary "first" }
             binary "echo" {
                 program "echo_a"
-                program "echo_b" { cores 1 3; serial #true }
+                program "echo_b" { cores 1 3; layout #true }
             }
             program "after" { binary "last" }
             "#,
@@ -684,7 +678,7 @@ mod tests {
             program "echo_b" {
                 binary "echo"
                 cores 1 3
-                serial #true
+                layout #true
             }
             program "after" { binary "last" }
             "#,
@@ -699,7 +693,7 @@ mod tests {
         );
         let settings = grouped.components[2].program.as_ref().unwrap();
         assert_eq!(settings.cores, Some(0b1010));
-        assert!(settings.serial && grouped.components[2].active);
+        assert!(settings.layout && grouped.components[2].active);
     }
 
     #[test]
@@ -707,15 +701,16 @@ mod tests {
         let schema = Schema::parse(SCHEMA).unwrap();
         for text in [
             // Misspelt, misplaced, repeated or missing settings.
-            r#"program "a" { binary "a"; seriall #true }"#,
+            r#"program "a" { binary "a"; layoutt #true }"#,
             r#"program "a" { binary "a"; nodes "/soc" }"#,
             r#"driver "a" { binary "a"; dispatcher #true }"#,
-            r#"component "a" { binary "a"; serial #true }"#,
+            r#"component "a" { binary "a"; layout #true }"#,
+            r#"program "a" { binary "a"; serial #true }"#,
             r#"program "a" { binary "a"; binary "b" }"#,
             r#"program "a""#,
             r#"program { binary "a" }"#,
             // Wrong values.
-            r#"program "a" { binary "a"; serial "yes" }"#,
+            r#"program "a" { binary "a"; layout "yes" }"#,
             r#"program "a" { binary "a"; cores 64 }"#,
             r#"program "a" { binary "a"; memory 1024 }"#,
             r#"resource "a""#,
@@ -733,21 +728,9 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "`seriall` is not allowed here")]
+    #[should_panic(expected = "`layoutt` is not allowed here")]
     fn reading_a_list_checks_the_schema() {
-        manifest("unknown", r#"program "a" { binary "a"; seriall #true }"#);
-    }
-
-    #[test]
-    #[should_panic(expected = "`a` and `b` both say `serial #true`")]
-    fn one_serial_holder_per_image() {
-        manifest(
-            "serial",
-            r#"
-            program "a" { binary "a"; serial #true }
-            driver "b" { binary "b"; serial #true }
-            "#,
-        );
+        manifest("unknown", r#"program "a" { binary "a"; layoutt #true }"#);
     }
 
     #[test]
@@ -944,6 +927,65 @@ mod tests {
     #[should_panic(expected = "binds no provider")]
     fn a_role_binds_something() {
         manifest("role-empty", r#"role "firmware""#);
+    }
+
+    /// A program's `binding` children, in either form of program entry, give
+    /// the providers of its `via binding` imports: roles, chains or
+    /// components.
+    #[test]
+    fn a_program_binds_its_via_binding_imports() {
+        let manifest = manifest(
+            "binding",
+            r#"
+                program "shell" {
+                    binary "shell"
+                    binding "console_v1" { role "console"; }
+                }
+                binary "every" {
+                    program "echo_a" {
+                        binding "fs_v1" {
+                            device compatible "arm,pl011"
+                            component "fat"
+                        }
+                    }
+                }
+            "#,
+        );
+        assert_eq!(
+            manifest.components[0].bindings,
+            [(
+                "console_v1".to_owned(),
+                vec![Provider::Role("console".to_owned())]
+            )]
+        );
+        assert_eq!(
+            manifest.components[1].bindings,
+            [(
+                "fs_v1".to_owned(),
+                vec![
+                    Provider::Device(vec![Link::Compatible("arm,pl011".to_owned())]),
+                    Provider::Component("fat".to_owned()),
+                ]
+            )]
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "program `shell` binds console_v1 twice")]
+    fn a_program_binds_an_interface_once() {
+        manifest(
+            "binding-twice",
+            r#"program "shell" { binary "shell"; binding "console_v1" { role "a" }; binding "console_v1" { role "b" } }"#,
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "`binding` is not allowed here")]
+    fn only_programs_have_bindings() {
+        manifest(
+            "binding-driver",
+            r#"driver "uart" { binary "uart"; binding "console_v1" { role "console" } }"#,
+        );
     }
 
     /// Kickstart's boot set comes from a fragment every image includes.

@@ -23,6 +23,7 @@ host-tests = []
 
 [dependencies]
 libio-channel = { workspace = true }
+usb-hcd = { workspace = true }
 
 # Host tests bring their own harness; the embedded test workflow skips them.
 [lib]

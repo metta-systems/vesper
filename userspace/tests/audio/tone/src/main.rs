@@ -61,7 +61,7 @@ impl<'channel> Output<'channel> {
             .channel()
             .expect("the program shares an io-channel with the driver");
         assert_ne!(area.event, 0, "the channel has an EventCount");
-        let (submit, completions) = channel.client(
+        let (submit, completions) = channel.samples.client(
             NoEvent,
             EventCountKey::from_key(RawKey::from_wire(area.event)),
         );

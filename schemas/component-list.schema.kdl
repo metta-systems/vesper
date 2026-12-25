@@ -8,8 +8,9 @@
 // What the language cannot say is checked when the list is read: names are
 // unique identifiers, `memory` is a power of two, paths are relative without
 // `..` (they are looked for in the list's directory, then in the include
-// directories), includes form no cycle, a role is bound once, and the list with
-// those it includes has at most one nucleus.
+// directories), includes form no cycle, a role is bound once, a program binds
+// each interface once, and the list with those it includes has at most one
+// nucleus.
 
 document {
     info {
@@ -58,7 +59,6 @@ document {
             node ref="[id=\"nodes\"]"
             node ref="[id=\"video-memory\"]"
             node ref="[id=\"pci-host\"]"
-            node ref="[id=\"serial\"]"
             node ref="[id=\"layout\"]"
             node ref="[id=\"device-tree\"]"
             node shares-kernel-page description="It receives a device Frame for a kernel-owned page its node's registers share" {
@@ -79,10 +79,10 @@ document {
             node ref="[id=\"cores\"]"
             node ref="[id=\"video-memory\"]"
             node ref="[id=\"pci-host\"]"
-            node ref="[id=\"serial\"]"
             node ref="[id=\"layout\"]"
             node ref="[id=\"device-tree\"]"
             node ref="[id=\"dispatcher\"]"
+            node ref="[id=\"binding\"]"
         }
     }
     node binary description="A binary several programs run" {
@@ -100,10 +100,10 @@ document {
                     node ref="[id=\"cores\"]"
                     node ref="[id=\"video-memory\"]"
                     node ref="[id=\"pci-host\"]"
-                    node ref="[id=\"serial\"]"
                     node ref="[id=\"layout\"]"
                     node ref="[id=\"device-tree\"]"
                     node ref="[id=\"dispatcher\"]"
+                    node ref="[id=\"binding\"]"
                 }
             }
         }
@@ -216,10 +216,6 @@ document {
             max 1
             value ref="[id=\"flag\"]"
         }
-        node serial id=serial description="It holds the PL011 driver's serial channel" {
-            max 1
-            value ref="[id=\"flag\"]"
-        }
         node layout id=layout description="It may arrange the compositor's outputs" {
             max 1
             value ref="[id=\"flag\"]"
@@ -231,6 +227,23 @@ document {
         node dispatcher id=dispatcher description="It is the root dispatcher" {
             max 1
             value ref="[id=\"flag\"]"
+        }
+        node binding id=binding description="The providers its `via binding` import of this interface tries, in order" {
+            value ref="[id=\"text\"]"
+            children {
+                node device description="A device tree chain, as `via device` spells it" {
+                    value {
+                        type string
+                        min 1
+                    }
+                }
+                node component description="The image list component of this name" {
+                    value ref="[id=\"text\"]"
+                }
+                node role description="The providers the image list binds this role to" {
+                    value ref="[id=\"text\"]"
+                }
+            }
         }
     }
 }

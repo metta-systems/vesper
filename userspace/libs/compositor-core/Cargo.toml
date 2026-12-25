@@ -22,6 +22,7 @@ maintenance = { status = "experimental" }
 host-tests = []
 
 [dependencies]
+compositor-server = { workspace = true }
 libio-channel = { workspace = true }
 vesper-input-event = { workspace = true }
 

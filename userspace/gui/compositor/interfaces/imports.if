@@ -12,8 +12,7 @@
 # granted and the compositor runs without input.
 uses display_v1 via every max 2 { describe, get_mode, frames, flush, rotate }
 uses input_v1 via role input { descriptor, snapshot }
-# In an image with the log server, the compositor's trace goes to it
-# on the interface's io-channel instead of the serial channel, which the log
-# server holds; elsewhere the import stays unlinked and the compositor holds the
-# serial channel itself (`serial #true`).
+# In an image with the log server, the compositor's trace goes to it on the
+# interface's io-channel; elsewhere the import stays unlinked and the trace
+# goes nowhere.
 uses log_v1 via component log_server { flush }

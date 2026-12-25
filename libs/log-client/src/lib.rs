@@ -91,7 +91,7 @@ impl Channel {
         // SAFETY: Kickstart mapped the channel's control page read/write for
         // good, shared with the log server only.
         let channel = unsafe { channel_at(area.control) };
-        let (submit, returns) = channel.client(NoEvent, NoEvent);
+        let (submit, returns) = channel.lines.client(NoEvent, NoEvent);
         PAUSE_EVENT.store(area.event, Ordering::Relaxed);
         libuser::set_panic_reporter(report_panic);
         Some(Self {

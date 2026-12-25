@@ -22,6 +22,8 @@ maintenance = { status = "experimental" }
 host-tests = []
 
 [dependencies]
+# The interface whose channel the events travel on.
+input = { workspace = true }
 # The io-channel the events travel on.
 libio-channel = { workspace = true }
 

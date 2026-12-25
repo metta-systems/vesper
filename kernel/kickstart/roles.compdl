@@ -69,3 +69,10 @@ role "midi_synth" {
 role "input" {
     component "usb_hid"
 }
+
+// The console UART (console_v1 for a shell, serial_output_v1 for the log
+// server): the PL011's driver, the first enabled PL011 in device tree order
+// where the board has several (the Raspberry Pi 4 and 5).
+role "console" {
+    device compatible "arm,pl011"
+}

@@ -1,0 +1,16 @@
+## Output on a serial line, beside the console's clients (LOGGING-19): the
+## PL011's front provides it to the log server, which reaches the UART the
+## board set's `console` role names (LOGGING-21). It has no input.
+local interface serial_output_v1
+{
+    ## The io-channel of the output: four data pages.
+    channel 4 {
+        ## Bytes to send; each packet comes back once sent, and is never split
+        ## by another client's (LOGGING-18).
+        output transmit;
+    }
+
+    ## Tell the driver output packets were put: it looks at them only after a
+    ## `flush`. Never waits once the driver is up.
+    flush();
+}

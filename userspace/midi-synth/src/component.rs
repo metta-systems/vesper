@@ -15,7 +15,9 @@ use {
     libobject::{EventCountKey, RawKey, export::init_return_key, thread::ThreadReturnKey},
     midi_synth::{Handled, Memory, Session, supported_rate},
     midi_synth_protocol::channel_at,
-    midi_synth_server::midi_synth_v1::{CHANNEL_PAGES, Exception, MidiSynthV1},
+    midi_synth_server::midi_synth_v1::{
+        CHANNEL_CONTROL_PAGES, CHANNEL_PAGES, Exception, MidiSynthV1,
+    },
     vesper_synth::{Bank, Rate},
 };
 
@@ -202,12 +204,12 @@ fn service_channel(badge: u64) -> Result<u32, Exception> {
     // SAFETY: Kickstart mapped the client's control page read/write for good,
     // shared with that client only.
     let channel = unsafe { channel_at(area.channel_base) };
-    let (mut submitted, mut completed) = channel.server::<NoEvent, EventCountKey>(
+    let (mut submitted, mut completed) = channel.packets.server::<NoEvent, EventCountKey>(
         NoEvent,
         EventCountKey::from_key(RawKey::from_wire(area.channel_event)),
     );
     let data = DataArea {
-        base: area.channel_base + PAGE_BYTES,
+        base: area.channel_base + CHANNEL_CONTROL_PAGES * PAGE_BYTES,
         len: CHANNEL_PAGES * PAGE_BYTES,
     };
     let mut pages = DataPages { area: data };

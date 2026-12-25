@@ -95,7 +95,7 @@ pub fn run() -> ! {
             assert!(area.base >= DATA_WINDOW_VA);
             controller_area = area.base;
         } else if name == "uart" {
-            // The serial driver: its registers, and a client attached.
+            // The serial driver: its registers, and the log server as a client.
             assert!(!init.pages().is_empty());
             assert!(imports.is_empty());
         } else if name == "mailbox" {
@@ -104,15 +104,14 @@ pub fn run() -> ! {
             assert!(!init.pages().is_empty());
             assert_eq!(imports.len(), 1, "flush of log_v1");
         } else if name == "log_server" {
-            // The log server: the serial channel, and the controller, the
-            // mailbox and usb-core as its clients.
-            assert_ne!(init.serial.transmit_submitted, 0, "a serial channel");
+            // The log server: `flush` of the console UART's serial output,
+            // and the controller, the mailbox and usb-core as its clients.
+            assert_eq!(imports.len(), 1, "flush of serial_output_v1");
             assert_eq!(init.areas().len(), 3, "usb, mailbox and usb-core");
         } else {
             // usb-core: the six functions of `usb_hcd_v1` it uses, sharing one
-            // data area with the controller, `flush` of log_v1, and no serial
-            // channel. It has no registers.
-            assert_eq!(init.serial.transmit_submitted, 0, "no serial channel");
+            // data area with the controller, and `flush` of log_v1. It has no
+            // registers.
             assert!(init.pages().is_empty());
             assert_eq!(imports.len(), 7, "the six functions of usb_hcd_v1, flush");
             let hcd = || {

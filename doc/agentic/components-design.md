@@ -58,7 +58,7 @@ A component that is not built for one SoC names no board compatible string in it
 
 #### COMPONENTS-8: xbuf data areas
 
-2026-10-12. For an interface whose functions pass references (`T&`, an IoRec into a data area), Kickstart's import wiring also creates the data area for each (client instance, exporter instance) pair, mapped at the same virtual address in both. The interface declares its size.
+2026-10-12. For an interface whose functions pass references (`T&`, an IoRec into a data area), Kickstart's import wiring also creates the data area for each (client instance, exporter instance) pair, mapped at the same virtual address in both (one for each interface of the pair, COMPONENTS-55). The interface declares its size.
 
 **Declaration and layout (implementation choice):** the interface file says `data <bytes>;` (whole pages, at most 64 KiB; required exactly when a function takes a reference). Kickstart carves the pages from the boot Untyped and maps them read/write in both components at consecutive addresses of one 2 MiB window (`DATA_WINDOW_VA`), each pair at the next free address, so an address means the same to both; it keeps the Frame capabilities, so neither side can unmap the area. The client finds its area in its import records (`ImportRecord::area_base/area_len`, `Client::data_area`), the exporter in `DriverInit::areas` with the stack reserved for that client. A reference is one IoRec per call. A call runs to completion on the caller's Thread, so the exporter touches the area only during the call and no completion EventCount is needed; asynchronous submit and complete is future work.
 
@@ -82,7 +82,30 @@ A component that is not built for one SoC names no board compatible string in it
 
 #### COMPONENTS-13: channels through an interface
 
-2026-10-19. A `local` interface can declare `channel <pages>;` (1 to 16 data pages). Kickstart provisions one io-channel (`libio-channel`: a control page and that many data pages) for each (client, exporter) pair, right after the pair's data area and at the same address in both, and records its control page in the client's `ImportRecord::channel_base` and the exporter's `ExportedArea::channel_base` (zero: none); the page count is the interface's `CHANNEL_PAGES`. The channel is per client, not per pipe or function: what travels on it says which resource it belongs to in the packet's value word. How channels are provisioned for components in general is future work (N-COMPONENTS-4).
+2026-10-19. A `local` interface can declare `channel <pages>;` (1 to 16 data pages). Kickstart provisions one io-channel (`libio-channel`: a control page and that many data pages) for each (client, exporter) pair, right after the pair's data area and at the same address in both, and records its control page in the client's `ImportRecord::channel_base` and the exporter's `ExportedArea::channel_base` (zero: none); the page count is the interface's `CHANNEL_PAGES`. The channel is per client, not per pipe or function: what travels on it says which resource it belongs to in the packet's value word. How channels are provisioned for components in general is future work (N-COMPONENTS-4). COMPONENTS-55 replaces the one channel with named queues and gives each interface of a pair an area of its own.
+
+#### COMPONENTS-55: a channel block of named queues, an area per interface
+
+2026-12-26. An interface's `channel` block names its queues, each with its mode and an optional length in slots (32 when not given), over data pages they share:
+
+```
+channel 1 {             # 1 data page, shared by both queues
+    input receive 64;   # Channel<64>
+    output transmit;    # Channel<32>
+}
+```
+
+- **The control area.** Meddle generates its struct, a `libio-channel` `Channel<S>` field per queue in the order declared. A slot is 16 bytes and a packet takes one slot plus one per record, so a queue of `S` slots costs `32 + 32 S` bytes and holds fewer than `S / 2` one-record packets; `S` is more than 8 (`MAX_PACKET_RECS`). The area takes as many whole pages as its queues need (`64 + 32` fits one page, `64 + 64` takes two): Meddle records the count beside the data pages, the archive's import record carries it, and Kickstart lays out the control pages, then the data pages, with one completion `EventCount` the client waits on, as today. The client signals submissions with a call (`submitted`, `flush`). `libs/serial-channel`'s hand-made layout becomes a case of this one.
+- **An area per interface.** Every (client, exporter, interface) gets an area of its own, at an address of its own: its data area, then its channel's control and data pages. A client importing two interfaces from one exporter no longer gets the first interface's area again, and each import key's badge (COMPONENTS-9) is the base of its own interface's area.
+
+#### COMPONENTS-57: duplex queues, and a channel with no queues
+
+2026-12-27. Two cases of COMPONENTS-55's blocks:
+
+- **`duplex`** is a third mode, beside `transmit` and `receive`, for a queue whose packets each say their direction in their value word: `block_v1`'s requests (writes carry full buffers, reads empty ones) and `midi_synth_v1`'s (song bytes and render requests).
+- **`channel 0 {}`** declares a channel with no queues and no data pages, only the completion `EventCount`: `dma_v1`, whose clients only wait for their control blocks to finish. An area with no memory still takes a page of the data window's addresses, left unmapped, so its base stays unique as its key's badge.
+
+Not chosen: giving a mixed queue its main direction, or splitting it into a transmit and a receive queue; keeping one unused queue and data page for `dma_v1`.
 
 #### COMPONENTS-14: GPIO pin functions
 
@@ -170,7 +193,7 @@ Kickstart loads the `component` entries of its image (today only test builders l
 
 #### COMPONENTS-29: console wiring
 
-Kickstart ports the uart test builder's attachment of a client to a PL011 driver (see `libserial-channel`) and connects the shell to the PL011 for now, until the shell's `console_v1` import replaces it (COMPONENTS-53).
+The shell reaches its console through its `console_v1` import (COMPONENTS-53), which Kickstart links like any other: the image list binds it to the PL011's front through the `console` role (COMPONENTS-54, COMPONENTS-56). Kickstart attaches no serial channel of its own.
 
 #### COMPONENTS-30: the framebuffer window
 
@@ -202,23 +225,49 @@ Provided by the [MEMORY-4](memory-design.md#memory-4-frame-memory-attributes): `
 
 2026-12-23. The shell has no `draw` command and maps no font. Its window, the static scene with the lava lamp on an extra Thread, is draw-demo (`userspace/tests/compositor/draw-demo`), a test program that compositor-test and wood-test bundle as the window to move the cursor over. So the shell builds on no crate of `metta-gui`, and of the compositor it imports only `compositor_v1.display_layout`, for its `layout` commands.
 
-#### COMPONENTS-53: the shell's console is `console_v1`, bound by its starter
+#### COMPONENTS-53: the shell's console is `console_v1`, a `via binding` import
 
-2026-12-25. The shell reads its input as input events and writes its output as text, through one import: `uses console_v1 via starter`.
+2026-12-25. The shell reads its input as input events and writes its output as text, through one import: `uses console_v1 via binding`.
 
-- **Two channels.** `console_v1`'s input channel, in receive mode, carries input-event records ([`libs/input-event`](input-design.md#event-record)): `Text` for typed text and `Key` for every control key ([INPUT-10](input-design.md#input-10-text-carries-only-text)), each frame closed by `Sync`. Its output channel, in transmit mode, carries UTF-8 text with CR, LF and BS, and ANSI cursor and erase sequences once they are implemented. The shell owns the buffers of both, as every channel client does.
-- **`via starter`** is a new import form. The import stays unbound when the program loads, and the component that starts the instance provides it: for an instance the image list starts, the list names the provider; a component that starts an instance at run time binds the import to its own export. The shell's other imports resolve as before.
+- **Two channels,** queues of one channel block (COMPONENTS-55). `console_v1`'s input channel, in receive mode, carries input-event records ([`libs/input-event`](input-design.md#event-record)): `Text` for typed text and `Key` for every control key ([INPUT-10](input-design.md#input-10-text-carries-only-text)), each frame closed by `Sync`. Its output channel, in transmit mode, carries UTF-8 text with CR, LF and BS, and ANSI cursor and erase sequences once they are implemented. The shell owns the buffers of both, as every channel client does.
+- **`via binding`** is a new import form. The import stays unbound when the program loads, and whoever starts the instance binds it: for an instance the image list starts, the program's entry has a `binding` (COMPONENTS-56); a component that starts an instance at run time binds the import to its own export. The shell's other imports resolve as before.
 - **A console has its own size,** in columns and rows, apart from the size of any window showing it, with a call that reads it and a notification when it changes, so ANSI navigation stays consistent. Both come with ANSI navigation.
+- **A snapshot of the keys held,** which the shell reads after `Dropped` ([INPUT-13](input-design.md#input-13-a-console-has-a-snapshot-of-the-keys-held)).
 
-This replaces the shell's attachment to the PL011's serial channel (`serial #true`, COMPONENTS-29).
+The shell has no other path to the UART (COMPONENTS-29).
 
 #### COMPONENTS-54: the PL011's front and the terminal provide `console_v1`
 
 2026-12-25.
 
-- **The PL011's front** ([LOGGING-16](logging-design.md#logging-16-the-pl011-drivers-front-serializes-its-clients)) exports `console_v1` to the shell an image list starts on the UART. It turns received bytes into the console's records inside the driver, with a library the driver links, so a key crosses one address space boundary on its way to the shell ([LOGGING-17](logging-design.md#logging-17-received-bytes-go-to-the-fronts-console-client)).
+- **The PL011's front** ([LOGGING-16](logging-design.md#logging-16-the-pl011-drivers-front-serializes-its-clients)) exports `console_v1` to the shells an image list binds to the UART, each of which gets every key ([LOGGING-20](logging-design.md#logging-20-the-front-multiplexes-its-console-clients)). It turns received bytes into the console's records inside the driver, with a library the driver links, so a key crosses one address space boundary on its way to the shell ([LOGGING-17](logging-design.md#logging-17-received-bytes-go-to-the-fronts-console-clients)).
 - **The terminal** is a compositor client and exports `console_v1` to a shell it starts for each of its windows. It receives its focused window's `Key` records from the compositor, turns them into the console's records ([INPUT-8](input-design.md#input-8-the-console-is-an-adapter)), and draws the shell's output into its surface. It starts the shell through the component loader, which loads a new instance for each start and binds its `console_v1` import to the terminal; a program started this way runs as several instances, while programs loaded by dependency still load once (COMPONENTS-50). Closing the window stops its shell.
 - **The terminal is a GUI program,** started by a launcher that is defined later ([N-COMPONENTS-11](components-decisions.md#future-work)).
+
+#### COMPONENTS-58: `console_v1.set_loopback`
+
+2026-12-27. `console_v1` has `set_loopback(boolean on)`: while it is on, the console's output comes back as its input, so a test checks the whole console path from a client. How a provider loops back is its own: the PL011's front sets its control register's loopback bit (`UARTCR.LBE`). Not chosen: a `loopback` setting on the driver's entry in the image list, passed in its init page; feeding the UART's input from the QEMU recipe; a test-only interface beside `console_v1`.
+
+#### COMPONENTS-56: the image list binds a program's `via binding` imports
+
+2026-12-26. A program's entry in the image list binds each of its `via binding` imports (COMPONENTS-53) with a `binding` child, whose children are the providers a role lists (`device …`, `component …`, `role …`):
+
+```kdl
+program "shell" {
+    binary "shell"
+    binding "console_v1" {
+        role "console"
+    }
+}
+```
+
+- **The `console` role.** `roles.compdl` names the board set's console UART: `role "console" { device compatible "arm,pl011" }`. With several PL011 nodes enabled (the Raspberry Pi 4 and 5), the first in device tree order, as `device compatible` finds today. A test image can bind another provider in the program's entry.
+- **Resolved as any import.** The image build writes the binding's providers into the program's import record in place of the unbound `via binding`; Kickstart links it as any other import, with no lookup of its own.
+- **Refused by the image build:** a program the list starts whose `via binding` import has no `binding`, a `binding` for an interface the program does not import, and a `binding` for an import that is not `via binding`. A driver's entry has no `binding`, so a driver with a `via binding` import is refused too.
+- **The only provider.** Meddle refuses `via binding` combined with other providers, as it does `every`: whoever starts the instance chooses the providers.
+- **Bindings wire components.** The maintainer's intent is that bindings let an image wire components together as it chooses; which other imports a binding may bind is not decided yet.
+
+Not chosen: an unbound `via binding` import falling back to a role named after its interface, with no entry in the program's block. A device tree link that follows `/chosen` `stdout-path` or the `serial0` alias is future work ([N-COMPONENTS-12](components-decisions.md#future-work)).
 
 ### Image manifests
 

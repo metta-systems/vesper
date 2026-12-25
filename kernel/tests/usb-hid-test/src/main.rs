@@ -80,7 +80,7 @@ pub fn run() -> ! {
             assert_eq!(init.areas().len(), 2, "usb-core and usb-hid");
             assert!(init.areas().iter().all(|area| area.channel_event != 0));
         } else if name == "uart" {
-            // The serial driver: its registers, and a client attached.
+            // The serial driver: its registers, and the log server as a client.
             assert!(!init.pages().is_empty());
             assert!(imports.is_empty());
         } else if name == "mailbox" {
@@ -89,9 +89,9 @@ pub fn run() -> ! {
             assert!(!init.pages().is_empty());
             assert_eq!(imports.len(), 1, "flush of log_v1");
         } else if name == "log_server" {
-            // The log server: the serial channel, and every component that
-            // logs as its client.
-            assert_ne!(init.serial.transmit_submitted, 0, "a serial channel");
+            // The log server: `flush` of the console UART's serial output,
+            // and every component that logs as its client.
+            assert_eq!(imports.len(), 1, "flush of serial_output_v1");
             assert_eq!(
                 init.areas().len(),
                 5,
@@ -116,9 +116,8 @@ pub fn run() -> ! {
             assert_ne!(init.areas()[0].channel_base, 0);
             assert_ne!(init.areas()[0].channel_event, 0);
         } else if name == "input_trace" {
-            // input-trace: two functions of input_v1, `flush` of log_v1 and
-            // no serial channel; the report key goes in its table only.
-            assert_eq!(init.serial.transmit_submitted, 0, "no serial channel");
+            // input-trace: two functions of input_v1 and `flush` of log_v1;
+            // the report key goes in its table only.
             assert_eq!(imports.len(), 3, "descriptor, snapshot and flush");
             assert_ne!(imports[0].channel_event, 0);
             loaded.grant_report(report_id, 1);

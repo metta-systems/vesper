@@ -5,3 +5,7 @@
 # Every loaded instance that exports echo_v1, at most two: every-test loads
 # three, so the third is left out.
 uses echo_v1 via every max 2 { count }
+
+# The first echo program's second interface: with echo_v1 from the same
+# instance, a second area of its own (COMPONENTS-55).
+uses tally_v1 via component echo_a { area }

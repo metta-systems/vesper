@@ -8,31 +8,36 @@
 #[cfg(test)]
 mod tests {
     use {
-        core::{cell::Cell, sync::atomic::Ordering},
+        core::cell::Cell,
         derive_mmio::Mmio,
-        libio_channel::{DataArea, Event, IoRec, NoEvent, Packet},
-        libserial_channel::SerialChannel,
+        libio_channel::{Channel, Cursor, DataArea, Event as Signal, IoRec, NoEvent, Packet},
         uart_pl011::{
-            Interrupts, PART_NUMBER0, Pl011, RECEIVE_BURST, Received, Receiver, RegisterBlock,
-            TRANSMIT_BURST, id_names_pl011, loopback_burst,
+            Arrivals, CONSOLE_SUBJECT, ConsoleInput, Frame, INPUT_SLOTS, Interrupts, OUTPUT_SLOTS,
+            Output, PART_NUMBER0, Pl011, RECEIVE_BURST, RegisterBlock, TRANSMIT_BURST,
+            id_names_pl011, loopback_burst,
+        },
+        vesper_input_event::{
+            console::{ConsoleDecoder, FRAME_BYTES, FRAME_RECORDS},
+            record::{EVENT_SIZE, Event, KEY_DOWN, KEY_UP, Kind},
+            usage::{code, keyboard, page},
         },
     };
 
     #[test]
-    fn loopback_sends_one_byte_per_receive_buffer_certain_to_be_there() {
+    fn loopback_sends_one_byte_per_input_buffer_every_console_client_posted() {
         // A queued packet takes at most 1 + MAX_PACKET_RECS (8) slots, so 9
-        // slots are one buffer for certain; the one being filled counts if
-        // it has room.
-        assert_eq!(loopback_burst(0, 0, 0), 0);
-        assert_eq!(loopback_burst(0, 0, 8), 0);
-        assert_eq!(loopback_burst(0, 0, 9), 1);
-        assert_eq!(loopback_burst(0, 1, 0), 1);
-        assert_eq!(loopback_burst(0, 64, 27), 4);
+        // slots are one buffer for certain.
+        assert_eq!(loopback_burst(0, Some(0)), 0);
+        assert_eq!(loopback_burst(0, Some(8)), 0);
+        assert_eq!(loopback_burst(0, Some(9)), 1);
+        assert_eq!(loopback_burst(0, Some(30)), 3);
         // Never more than a burst.
-        assert_eq!(loopback_burst(0, 64, 31), 4);
-        assert_eq!(loopback_burst(0, 1, 9 * 20), TRANSMIT_BURST);
+        assert_eq!(loopback_burst(0, Some(9 * 20)), TRANSMIT_BURST);
+        // Without a console client nothing needs a buffer.
+        assert_eq!(loopback_burst(0, None), TRANSMIT_BURST);
         // Nothing while sent bytes are still on their way back.
-        assert_eq!(loopback_burst(1, 64, 31), 0);
+        assert_eq!(loopback_burst(1, Some(9 * 20)), 0);
+        assert_eq!(loopback_burst(1, None), 0);
     }
 
     /// The PL011 register block as the hardware sees it, with plain words so
@@ -154,6 +159,18 @@ mod tests {
     }
 
     #[test]
+    fn set_loopback_changes_only_the_loopback_bit_and_keeps_the_fifos_on() {
+        let (device, mut uart) = device();
+        uart.configure(false);
+        uart.set_loopback(true);
+        assert_eq!(device.read_control(), CR_UARTEN | CR_TXE | CR_RXE | CR_LBE);
+        assert_eq!(device.read_line_control(), LCR_H_WLEN_8 | LCR_H_FEN);
+        uart.set_loopback(false);
+        assert_eq!(device.read_control(), CR_UARTEN | CR_TXE | CR_RXE);
+        assert_eq!(device.read_line_control(), LCR_H_WLEN_8 | LCR_H_FEN);
+    }
+
+    #[test]
     fn quiesce_masks_everything_and_switches_off() {
         let (device, mut uart) = device();
         uart.configure(true);
@@ -180,7 +197,7 @@ mod tests {
     #[derive(Default)]
     struct Completions(Cell<u64>);
 
-    impl Event for &Completions {
+    impl Signal for &Completions {
         type Error = ();
 
         fn advance(&self) -> Result<(), ()> {
@@ -233,189 +250,286 @@ mod tests {
     }
 
     #[test]
-    fn received_bytes_without_a_buffer_are_dropped_and_counted() {
+    fn a_receive_pass_takes_the_data_bits_of_at_most_a_burst() {
         let (mut device, mut uart) = device();
-        let channel = SerialChannel::new();
-        let (_memory, area) = data_area(16);
-        let completions = Completions::default();
-        // SAFETY: the area is leaked host memory.
-        let mut receiver = unsafe { Receiver::new(&channel, &completions, area) };
-        device.write_data(0x41);
-        let pass = uart.receive(&mut receiver);
-        assert_eq!(
-            pass,
-            Received {
-                stored: 0,
-                dropped: RECEIVE_BURST
+        let mut bytes = [0; RECEIVE_BURST];
+        // A byte with a framing error flag: only its data bits are taken. The
+        // view's FIFO never empties, so the pass stops at the burst.
+        device.write_data(0x100 | 0x41);
+        assert_eq!(uart.receive(&mut bytes), RECEIVE_BURST);
+        assert!(bytes.iter().all(|&byte| byte == 0x41));
+
+        device.write_flag(FR_RXFE);
+        assert_eq!(uart.receive(&mut bytes), 0, "an empty FIFO gives nothing");
+    }
+
+    /// A console client's input queue and data area, the client's side.
+    struct ConsoleClient {
+        queue: &'static Channel<INPUT_SLOTS>,
+        memory: &'static mut [u8],
+        area: DataArea,
+    }
+
+    impl ConsoleClient {
+        fn new() -> Self {
+            let (memory, area) = data_area(FRAME_BYTES * 4);
+            Self {
+                queue: Box::leak(Box::new(Channel::new())),
+                memory,
+                area,
             }
-        );
+        }
+
+        /// Post buffer `index` of `bytes`, from `index * FRAME_BYTES`.
+        fn post(&self, index: u64, bytes: u64) {
+            let base = self.area.base + index * FRAME_BYTES as u64;
+            let (mut submit, _) = self.queue.client(NoEvent, NoEvent);
+            submit
+                .put(&buffer(index, &[IoRec { base, len: bytes }]))
+                .expect("room");
+        }
+
+        /// The records of the next returned buffer, `None` if none came back.
+        fn returned(&self) -> Option<Vec<Event>> {
+            let packet = self.queue.complete.get().expect("a sound FIFO")?;
+            let index = usize::try_from(packet.value()).unwrap();
+            let len = usize::try_from(packet.recs()[0].len).unwrap();
+            let start = index * FRAME_BYTES;
+            Some(
+                self.memory[start..start + len]
+                    .chunks(EVENT_SIZE)
+                    .map(|record| Event::from_bytes(record).expect("a record"))
+                    .collect(),
+            )
+        }
+    }
+
+    fn kinds(records: &[Event]) -> Vec<Kind> {
+        records.iter().map(|record| record.kind).collect()
+    }
+
+    /// The frames `bytes` decode into, as the interrupt Thread cuts them.
+    fn frames(bytes: &[u8]) -> Vec<Frame> {
+        let mut frames = vec![Frame::new()];
+        ConsoleDecoder::new(CONSOLE_SUBJECT).feed(bytes, 5, |record| {
+            if !frames.last_mut().unwrap().push(record) {
+                let mut next = Frame::new();
+                assert!(next.push(record));
+                frames.push(next);
+            }
+        });
+        frames
+    }
+
+    #[test]
+    fn every_frame_goes_to_every_console_client_and_one_without_a_buffer_sees_dropped() {
+        let posting = ConsoleClient::new();
+        let idle = ConsoleClient::new();
+        let (posting_done, idle_done) = (Completions::default(), Completions::default());
+        // SAFETY: the areas are leaked host memory.
+        let mut inputs = unsafe {
+            [
+                ConsoleInput::new(posting.queue, &posting_done, posting.area),
+                ConsoleInput::new(idle.queue, &idle_done, idle.area),
+            ]
+        };
+        posting.post(0, FRAME_BYTES as u64);
+        posting.post(1, FRAME_BYTES as u64);
+
+        let [first] = frames(b"hi\r")[..] else {
+            panic!("one frame");
+        };
+        let delivered: Vec<bool> = inputs
+            .iter_mut()
+            .map(|input| input.deliver(&first, 9))
+            .collect();
+        assert_eq!(delivered, [true, false]);
+        for input in &mut inputs {
+            input.signal().expect("advance");
+        }
+        let enter = code(page::KEYBOARD, keyboard::ENTER);
+        let records = posting.returned().expect("the first buffer");
         assert_eq!(
-            channel.dropped.load(Ordering::Relaxed),
-            RECEIVE_BURST as u64
+            kinds(&records),
+            [Kind::Text, Kind::Text, Kind::Key, Kind::Key, Kind::Sync]
         );
-        receiver.signal().expect("advance");
+        assert_eq!(records[1].value, 'i' as i32);
         assert_eq!(
-            completions.0.get(),
-            0,
-            "nothing completed, nothing signalled"
+            (records[2].code, records[2].value, records[3].value),
+            (enter, KEY_DOWN, KEY_UP)
+        );
+        assert_eq!(records[4], Event::sync(9, CONSOLE_SUBJECT));
+        assert_eq!(idle.returned(), None, "no buffer, no frame");
+        assert_eq!((posting_done.0.get(), idle_done.0.get()), (1, 0));
+
+        // The idle client posts one now: its next frame says it missed one.
+        idle.post(0, FRAME_BYTES as u64);
+        let [second] = frames(b"x")[..] else {
+            panic!("one frame");
+        };
+        for input in &mut inputs {
+            assert!(input.deliver(&second, 10));
+        }
+        assert_eq!(
+            kinds(&posting.returned().expect("the second buffer")),
+            [Kind::Text, Kind::Sync]
+        );
+        let records = idle.returned().expect("the idle client's buffer");
+        assert_eq!(kinds(&records), [Kind::Dropped, Kind::Text, Kind::Sync]);
+        assert_eq!(records[0].subject, CONSOLE_SUBJECT);
+    }
+
+    #[test]
+    fn a_frame_takes_at_most_frame_records_and_a_longer_input_makes_more() {
+        let mut frame = Frame::new();
+        for index in 0..FRAME_RECORDS {
+            assert!(frame.push(Event::sync(index as u64, 0)), "record {index}");
+        }
+        assert!(!frame.push(Event::sync(0, 0)), "the frame is full");
+        // Control-C is four records: five of them make two frames.
+        let frames = frames(&[0x03; 5]);
+        assert_eq!(
+            frames
+                .iter()
+                .map(|frame| frame.records().len())
+                .collect::<Vec<_>>(),
+            [16, 4]
         );
     }
 
     #[test]
-    fn a_receive_pass_fills_buffers_and_returns_the_last_part_full() {
-        let (mut device, mut uart) = device();
-        let channel = SerialChannel::new();
-        let (memory, area) = data_area(64);
-        let base = area.base;
-        let completions = Completions::default();
-        let (mut submit, _) = channel.receive.client(NoEvent, NoEvent);
-        // Two records of 4 and 8 bytes, then a 40-byte buffer: one pass of
-        // RECEIVE_BURST bytes fills the first and part of the second.
+    fn a_short_or_outside_buffer_comes_back_empty_and_the_next_frame_says_dropped() {
+        let client = ConsoleClient::new();
+        // SAFETY: the area is leaked host memory.
+        let mut input = unsafe { ConsoleInput::new(client.queue, NoEvent, client.area) };
+        let [frame] = frames(b"a")[..] else {
+            panic!("one frame");
+        };
+        // Two records' room: a Text and its Sync fit, a Dropped too does not.
+        client.post(0, 2 * EVENT_SIZE as u64);
+        assert!(input.deliver(&frame, 1));
+        assert_eq!(client.returned().map(|records| records.len()), Some(2));
+
+        // A buffer running past the area's end.
+        let (mut submit, _) = client.queue.client(NoEvent, NoEvent);
+        let past = client.area.base + client.area.len - 8;
         submit
             .put(&buffer(
-                1,
-                &[
-                    IoRec { base, len: 4 },
-                    IoRec {
-                        base: base + 8,
-                        len: 8,
-                    },
-                ],
-            ))
-            .expect("room");
-        submit
-            .put(&buffer(
-                2,
+                3,
                 &[IoRec {
-                    base: base + 16,
-                    len: 40,
+                    base: past,
+                    len: 64,
                 }],
             ))
             .expect("room");
-        // SAFETY: the area is leaked host memory.
-        let mut receiver = unsafe { Receiver::new(&channel, &completions, area) };
-        // A byte with a framing error flag: only its data bits are taken.
-        device.write_data(0x100 | 0x41);
-        let pass = uart.receive(&mut receiver);
+        assert!(!input.deliver(&frame, 2));
         assert_eq!(
-            pass,
-            Received {
-                stored: RECEIVE_BURST,
-                dropped: 0
-            }
+            client.queue.complete.get(),
+            Ok(Some(buffer(3, &[IoRec { base: past, len: 0 }]))),
+            "back empty"
         );
-        receiver.signal().expect("advance");
-        assert_eq!(completions.0.get(), 1, "one signal for the pass");
 
-        assert_eq!(
-            channel.receive.complete.get(),
-            Ok(Some(buffer(
-                1,
-                &[
-                    IoRec { base, len: 4 },
-                    IoRec {
-                        base: base + 8,
-                        len: 8
-                    }
-                ]
-            )))
+        client.post(1, 2 * EVENT_SIZE as u64);
+        assert!(
+            !input.deliver(&frame, 3),
+            "Dropped, Text and Sync are three"
         );
-        let rest = (RECEIVE_BURST - 12) as u64;
+        assert_eq!(client.returned(), Some(Vec::new()));
+        client.post(2, FRAME_BYTES as u64);
+        assert!(input.deliver(&frame, 4));
         assert_eq!(
-            channel.receive.complete.get(),
-            Ok(Some(buffer(
-                2,
-                &[IoRec {
-                    base: base + 16,
-                    len: rest
-                }]
-            ))),
-            "the second buffer comes back cut to what arrived"
-        );
-        assert_eq!(channel.receive.complete.get(), Ok(None));
-        // The first record, the gap between the records, the second record
-        // and the second buffer's part, and the byte after it.
-        let mut expected = vec![0x41; 4];
-        expected.extend([0; 4]);
-        expected.extend(vec![0x41; 8 + RECEIVE_BURST - 12]);
-        expected.push(0);
-        assert_eq!(&memory[..expected.len()], expected);
-    }
-
-    #[test]
-    fn a_pass_that_stores_nothing_keeps_the_buffer() {
-        let (mut device, mut uart) = device();
-        let channel = SerialChannel::new();
-        let (_memory, area) = data_area(16);
-        let base = area.base;
-        let completions = Completions::default();
-        let (mut submit, _) = channel.receive.client(NoEvent, NoEvent);
-        submit
-            .put(&buffer(1, &[IoRec { base, len: 16 }]))
-            .expect("room");
-        // SAFETY: the area is leaked host memory.
-        let mut receiver = unsafe { Receiver::new(&channel, &completions, area) };
-        device.write_flag(FR_RXFE);
-        assert_eq!(uart.receive(&mut receiver), Received::default());
-        assert_eq!(channel.receive.complete.get(), Ok(None));
-
-        // The next byte goes into the same buffer.
-        device.write_flag(0);
-        device.write_data(0x42);
-        uart.receive(&mut receiver);
-        assert_eq!(
-            channel.receive.complete.get(),
-            Ok(Some(buffer(1, &[IoRec { base, len: 16 }])))
+            kinds(&client.returned().expect("a frame")),
+            [Kind::Dropped, Kind::Text, Kind::Sync]
         );
     }
 
-    #[test]
-    fn a_buffer_outside_the_data_area_comes_back_empty() {
-        let (mut device, mut uart) = device();
-        let channel = SerialChannel::new();
-        let (memory, area) = data_area(64);
-        let base = area.base;
-        let completions = Completions::default();
-        let (mut submit, _) = channel.receive.client(NoEvent, NoEvent);
-        let outside = buffer(
-            1,
-            &[IoRec {
-                base: base + 60,
-                len: 8,
-            }],
-        );
-        submit.put(&outside).expect("room");
+    /// An output queue over a data area, the client's side.
+    fn output_queue() -> (&'static Channel<OUTPUT_SLOTS>, DataArea) {
+        let (_memory, area) = data_area(256);
+        (Box::leak(Box::new(Channel::new())), area)
+    }
+
+    fn submit(queue: &Channel<OUTPUT_SLOTS>, area: DataArea, value: u64) {
+        let (mut submit, _) = queue.client(NoEvent, NoEvent);
         submit
-            .put(&buffer(2, &[IoRec { base, len: 64 }]))
+            .put(&buffer(
+                value,
+                &[IoRec {
+                    base: area.base,
+                    len: 4,
+                }],
+            ))
             .expect("room");
+    }
+
+    #[test]
+    fn arrivals_keep_each_clients_order_and_take_turns_on_who_is_looked_at_first() {
+        let (first_queue, first_area) = output_queue();
+        let (second_queue, second_area) = output_queue();
+        // SAFETY: the areas are leaked host memory.
+        let mut outputs = unsafe {
+            [
+                Some(Output::new(first_queue, NoEvent, first_area)),
+                None,
+                Some(Output::new(second_queue, NoEvent, second_area)),
+            ]
+        };
+        let mut arrivals = Arrivals::<3>::new();
+        submit(first_queue, first_area, 10);
+        submit(first_queue, first_area, 11);
+        submit(second_queue, second_area, 20);
+        submit(second_queue, second_area, 21);
+        arrivals.gather(&mut outputs);
+        let mut taken = Vec::new();
+        while let Some((client, packet)) = arrivals.take() {
+            taken.push((client, packet.value()));
+        }
+        // Room for three: the second client's second packet stays queued.
+        assert_eq!(taken, [(0, 10), (0, 11), (2, 20)]);
+
+        submit(first_queue, first_area, 12);
+        arrivals.gather(&mut outputs);
+        // The look starts after the first client now: the second client's
+        // packet comes before the first client's.
+        assert_eq!(
+            arrivals.take().map(|(client, p)| (client, p.value())),
+            Some((2, 21))
+        );
+        assert_eq!(
+            arrivals.take().map(|(client, p)| (client, p.value())),
+            Some((0, 12))
+        );
+        assert!(arrivals.is_empty() && arrivals.take().is_none());
+    }
+
+    #[test]
+    fn a_completed_output_packet_comes_back_cut_to_what_was_sent() {
+        let (queue, area) = output_queue();
+        let done = Completions::default();
         // SAFETY: the area is leaked host memory.
-        let mut receiver = unsafe { Receiver::new(&channel, &completions, area) };
-        device.write_data(0x43);
-        uart.receive(&mut receiver);
+        let mut outputs = [Some(unsafe { Output::new(queue, &done, area) })];
+        submit(queue, area, 7);
+        let mut arrivals = Arrivals::<4>::new();
+        arrivals.gather(&mut outputs);
+        let (client, packet) = arrivals.take().expect("the packet");
+        let output = outputs[client].as_mut().expect("the client");
+        assert!(output.holds(&packet));
+        let mut sent = Cursor::START;
+        for _ in 0..3 {
+            sent.next_address(&packet).expect("a byte");
+        }
+        output.complete(packet, sent).expect("advance");
         assert_eq!(
-            channel.receive.complete.get(),
+            queue.complete.get(),
             Ok(Some(buffer(
-                1,
+                7,
                 &[IoRec {
-                    base: base + 60,
-                    len: 0
+                    base: area.base,
+                    len: 3
                 }]
             )))
         );
-        assert_eq!(
-            channel.receive.complete.get(),
-            Ok(Some(buffer(
-                2,
-                &[IoRec {
-                    base,
-                    len: RECEIVE_BURST as u64
-                }]
-            )))
-        );
-        // Every byte went to the second buffer, from its start.
-        let (stored, untouched) = memory.split_at(RECEIVE_BURST);
-        assert!(stored.iter().all(|&byte| byte == 0x43));
-        assert!(untouched.iter().all(|&byte| byte == 0));
+        assert_eq!(done.0.get(), 1);
     }
 
     #[test]

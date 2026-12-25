@@ -15,11 +15,13 @@ version = { workspace = true }
 publish = false
 
 [features]
+default = []
 # Opt in to standard host integration tests, not the freestanding test-device workflow.
 host-tests = []
 
-[dev-dependencies]
-# Writes the volumes the host tests read, as makesd writes the card.
+# Writes the volumes the host tests read, as makesd writes the card. It needs
+# std, so the device's `cargo test` (`_test-device`) must not build it.
+[target.'cfg(not(target_os = "vesper"))'.dev-dependencies]
 fatfs = { workspace = true }
 
 # Read by the filesystem server; host integration tests opt in above.

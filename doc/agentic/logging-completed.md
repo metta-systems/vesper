@@ -17,6 +17,10 @@ decision and the alternatives weighed, is in [logging-design.md](logging-design.
 
 - [x] The USB components are clients (2026-10-29): `usb-hcd-dwc2`, `usb_core` and `usb_hid` import `log_v1` (`interfaces/imports.if`); usb-core-test, usb-hid-test and usb-test list the log server's interface directory (top-level `interfaces`) so the imports stay unlinked there, as in kernel/kickstart, compositor-test and window-events-test. The volume policy is in the design doc (section USB log volume). Kickstart's driver Thread stacks went from 16 to 32 KiB (`STACK_PAGES`): `usb-core` overflowed 16 KiB under QEMU once its trace went to the log channel; the maintainer approved the 32 KiB stacks on 2026-10-29 ("keep 32k stacks"). Checked: `just _test-wood` (the UART file holds the controller's bring-up and port reset, a device the core enumerated and `usb-hid: serving a Keyboard`; 38 USB lines in a 12.5 s run, 33 of them in the first 0.76 s, 0 dropped); test-usb, test-usb-core, test-usb-hid, test-compositor, test-shell (all run by hand, logs in `target/usbclient-*.log`), test-window-events, test-audio, test-midi, test-dispatch, test-driver, test-mailbox, test-uart; `just _build-wood-test-hw`; clippy of the USB crates, `libserial-trace`, Kickstart and the wood-test kernel with and without `qemu`; `just _clippy-log`, `just _clippy-usb-host`.
 
+## P-LOGGING-3: production image
+
+- [x] Vesper's image (`images/vesper.compdl`) bundles the log server, a client of the front beside the shell; 11 components log through it. It is in Kickstart's archive, the image's only archive until `boot.archive` exists (COMPONENTS-51). Exercised by `just _test-shell` (`log-server: N clients, semihosting output`) and `just build`.
+
 ## P-LOGGING-4: panics, faults and early output
 
 - [x] The EL0 panic handler (`userspace/runtime`) puts `PANICKED: <component>: <message> at <file>:<line>` on the component's log channel through the reporter `liblog_client` registers (`libuser::set_panic_reporter`), best effort and bounded (retries, then up to 100 ms for the server and 50 ms for the UART), with a re-entrancy flag; components without a channel behave as before. Checked by `just _test-log` (log-test: `log_probe`'s first Thread panics; the UART file holds the line with the `E` level).
@@ -29,6 +33,10 @@ decision and the alternatives weighed, is in [logging-design.md](logging-design.
 - [x] Kickstart's early console (`kernel/kickstart/src/early_console.rs`): bring-up, the handoff check, the negotiation, early lines on UART and semihosting, handed over before the MMU goes on.
 - [x] chainofcommand answers the console beacon with `--load-baud`; `--console` sends no kernel (`just console`). What arrives after a protocol exchange's last read is printed (it was dropped, which lost Kickstart's first lines after a load). Host tests: `cargo test -p chainofcommand`.
 - [x] QEMU, by hand (logs in `target/kserial-*.log`): the production image with chainofcommand over TCP negotiates 187 500 baud (QEMU's UART clock is 3 MHz, so 1 500 000 is refused, which checks the refusal); chainboot loading it at 187 500 hands over and Kickstart keeps the rate; with no host Kickstart stays at 115 200. `just _test-wood` passes with the early lines ahead of the log server's.
+
+## P-LOGGING-6: the log server in wood-test, on the board
+
+- [x] Hardware exit (2026-12-27): `just boot-wood-test` on the Pi 3 B+ at 2 000 000 baud, the overlay line in `config.txt`, headphones in: `log-server: 15 clients, serial output attached`, every component's lines with the timestamp prefix and none `(N dropped)`, also under the compositor's per-report pointer trace; the music render at ARM 600 MHz and core 250 MHz takes 284 to 656 µs on average (at most 993 µs) of the 11 612 µs period, refill at most 1.1 ms, underruns `0 (+0)`, 0 failed, both songs load and play; music, effects and keyboard control sound and feel right.
 
 ## LOGGING-15: the log level
 
@@ -46,3 +54,14 @@ decision and the alternatives weighed, is in [logging-design.md](logging-design.
 
 - [x] DebugConsole gated behind `debug_kernel` (handler, grant, boot use); its results are propagated and its wrapper no longer prints.
 - [x] Hardware debugging aid: in a `debug_kernel` kernel every component Kickstart loads gets a `WRITE` console key (`DriverInit::debug_console`, slot 15) its panic handler prints on, and Write reads caller-virtual memory checked by `AT` at the caller's level and prints on the board UART outside QEMU (`kernel/nucleus/src/objects/debug_console.rs`, `kernel/nucleus/src/board_console.rs`, `userspace/runtime`); exercised by the nucleus `debug_console` suite, `capability-test` and `ppc-test`, and on the Raspberry Pi 5 by board-test's log probe (`just boot-board-test debug_kernel`); EL0 bytes are read with `LDTRB` because the Pi 5's Cortex-A76 sets PAN on exception entry.
+
+## LOGGING-16 to LOGGING-21: the PL011's front
+
+- [x] The console decoder (LOGGING-17): `vesper_input_event::console::ConsoleDecoder` turns received bytes into `Text` records (UTF-8, U+FFFD where malformed) and control bytes and ANSI sequences into `Key` downs and ups with their modifiers (INPUT-10), holding a lone ESC until the next byte or its owner's `flush`. Exercised by `just _test-input-host` (`tests/input_event/console.rs`, every stream split at every point).
+- [x] The front (LOGGING-16, LOGGING-18 to LOGGING-20): `uart-pl011` exports `console_v1` and `serial_output_v1` (`interfaces/console`) to any number of clients each, told apart by `ExportedArea::type_code`; it gives every decoded frame to every console client (`Dropped` to one with no buffer posted), answers `snapshot` with a `Sync` (INPUT-13) and writes the clients' output packets whole in the order found. Kickstart's serial channel, `serial #true` and `libs/serial-channel` are gone. Exercised by the `pl011` host tests and `just _test-uart` (two writers, every line back to both, in order).
+- [x] The log server on the front (LOGGING-21): `serial_output_v1 via role console` in place of the serial channel, under QEMU still on semihosting. Exercised by `just _test-log` and the other log server images in `just test`, `_test-midi`, `_test-wood` and `_test-window-events`.
+- [x] Hardware exit of the front (2026-12-27): on the Pi 3 B+ (`just boot`, the production image) the log server (`12 clients, serial output attached`) and the shell share the UART, each packet whole; `help` typed through chainofcommand echoes once and is answered in full, Backspace erases, and Cyrillic text echoes and reaches the shell whole. The nucleus's own lines still cut into packets (P-LOGGING-11), and a log line lands after an open prompt (LOGGING-18).
+
+## P-LOGGING-12: hardware exits of the production and test images
+
+- [x] On the Pi 3 B+ (2026-12-27): the production image (the front's hardware exit above) and wood-test (P-LOGGING-6), the images the P-LOGGING-2 and P-LOGGING-7 checks ran under QEMU: the USB components' lines reach the UART through the log server only, with none dropped.

@@ -2,7 +2,7 @@
 
 Measured 2026-10-29 on the host (x86_64), and in QEMU 11.1.2 (raspi3b, TCG) with
 two small instruction-counting plugins. The board figures quoted are the
-maintainer's (Pi 3 B, at 600 MHz, and at 1200 MHz with `force_turbo=1`). The
+maintainer's (Pi 3 B+, at 600 MHz, and at 1200 MHz with `force_turbo=1`). The
 profile itself added only the `profile_render` benchmark and the
 `just _profile-synth` recipe. Proposal 4, the voice-loop rewrite, has since been
 done; its before and after numbers are in [Proposal 4: done](#proposal-4-done).
@@ -380,7 +380,7 @@ hashes, `midi_test_hash`, `wood_music_hashes`).
 | 5 | **Wood `mix_shared_onto` channel-major.** Loop over active channels outside the frame loop, and skip the mix when none plays | 92 k → about 30 k instructions per period (about 0.1 ms at 600 MHz) | small | low | no; same sums, provided the per-sample clip happens after all channels, as now | no |
 | 6 | **Log off the hot path.** Defer the synthesiser's `note()` lines and Wood's `report()` out of `service` and `refill`, for example to the summary | Removes self-inflicted preemptions while 1 is undecided | small | low | no | no |
 | 7 | **End inaudible tails early.** Finish a released voice when its gain in Q16 falls below about 4 (≈ −84 dB), instead of at 96 dB | Unknown, possibly large on tail-heavy songs (mean voices 24–29 on D_INTRO and D_E1M6). Measure first: add a count of voices under the threshold to `profile_render` | small | low audibly (≤ 1 LSB) | **yes** | yes: an output change |
-| 8 | **Raise the ARM clock** (`force_turbo=1`, or mailbox `set_clock_rate`) | Halves every CPU cost, the synthesiser's included, but **does not fix the stalls** (the board shows it) | trivial (config.txt) or small (mailbox) | thermal and power on the Pi 3 B | no | yes |
+| 8 | **Raise the ARM clock** (`force_turbo=1`, or mailbox `set_clock_rate`) | Halves every CPU cost, the synthesiser's included, but **does not fix the stalls** (the board shows it) | trivial (config.txt) or small (mailbox) | thermal and power on the Pi 3 B+ | no | yes |
 | 9 | **Fold the master volume into the voice gains, or clip faster** | 10 instructions per sample, so about 10 k per period (≈ 1 voice's worth) | small | low | yes: the rounding changes | no, but it costs a hash update |
 | 10 | **Coarser envelope blocks** (64 → 128 frames) | About 2 instructions per voice-frame (3 %) | trivial | slightly coarser ramps | yes | yes |
 | 11 | **Polyphony 32 → 24** | Caps the worst period at about 1.2 ms at 600 MHz | trivial | voices stolen sooner in dense passages | only when more than 24 voices sound | yes |

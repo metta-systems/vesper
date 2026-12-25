@@ -6,8 +6,8 @@
 //! board-test: the drivers being brought up on new boards, with their lines on
 //! the UART.
 //!
-//! Kickstart loads the PL011 driver, the log server (holding the PL011's
-//! serial channel), the mailbox, the SD card controller, the PCIe root
+//! Kickstart loads the PL011 driver, the log server (writing to the PL011's
+//! `serial_output_v1`), the mailbox, the SD card controller, the PCIe root
 //! complex, what lies behind it (the Raspberry Pi 4's VL805 xHCI controller,
 //! the Raspberry Pi 5's RP1 through `pci-probe`), the USB core, HID driver
 //! and `input-trace` on the xHCI controller (the Raspberry Pi 4's VIA hub and

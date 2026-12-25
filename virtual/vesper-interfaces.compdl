@@ -10,6 +10,8 @@ repo "vesper-interfaces" {
     crate "interfaces/clock/client"
     crate "interfaces/compositor/server"
     crate "interfaces/compositor/client"
+    crate "interfaces/console/server"
+    crate "interfaces/console/client"
     crate "interfaces/display/server"
     crate "interfaces/display/client"
     crate "interfaces/dma/server"
@@ -41,7 +43,6 @@ repo "vesper-interfaces" {
     crate "libs/audio-channel"
     crate "libs/block-channel"
     crate "libs/fs-channel"
-    crate "libs/serial-channel"
     crate "libs/input-event"
     crate "libs/log-protocol"
     crate "libs/log-client"
@@ -53,7 +54,6 @@ repo "vesper-interfaces" {
     // The `.if` files of the interfaces, beside their crates
     file "interfaces"
 
-    host-test "vesper-serial-channel" "serial_channel"
     host-test "vesper-block-channel" "block_channel"
     host-test "vesper-fs-channel" "fs_channel"
     host-test "vesper-sd-card" "sd_card"

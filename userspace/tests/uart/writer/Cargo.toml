@@ -1,0 +1,36 @@
+[package]
+name = "uart-test-writer"
+
+description = "uart-test program: turns the PL011's loopback on through console_v1, writes tagged lines and checks that every line of every writer comes back in order."
+
+authors = { workspace = true }
+categories = { workspace = true }
+documentation = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+publish = { workspace = true }
+readme = { workspace = true }
+repository = { workspace = true }
+version = { workspace = true }
+
+[features]
+default = []
+
+[dependencies]
+console-client = { workspace = true }
+libdevice-driver = { workspace = true }
+libio-channel = { workspace = true }
+libobject = { workspace = true }
+libuser = { workspace = true }
+vesper-input-event = { workspace = true }
+
+[[bin]]
+name = "uart-test-writer"
+test = false
+
+[build-dependencies]
+# Records the imports in the ELF (build.rs).
+libmeddle = { workspace = true }
+
+[lints]
+workspace = true

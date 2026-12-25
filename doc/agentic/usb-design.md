@@ -138,8 +138,7 @@ takes the first that finds a loaded exporter.
   dominates); a failed poll adds the counts of that poll and of the pipe's
   failed polls; a restarted periodic complete split names the start split's
   microframe and the distance to its last complete split.
-- Kickstart caps a node at `MAX_DEVICE_PAGES` (32). The serial channel's control
-  page sits at `0x3802_0000`, above the register pages.
+- Kickstart caps a node at `MAX_DEVICE_PAGES` (32).
 - `drivers/usb-hcd-dwc2` resets the root port and serves `usb_hcd_v1` for control
   pipes (generated crates `interfaces/usb_hcd/server` and `client`). It does not
   enumerate: a client resets the port, has the controller address the device

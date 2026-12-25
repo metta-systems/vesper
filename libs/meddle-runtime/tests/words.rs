@@ -202,14 +202,14 @@ mod tests {
     }
 
     #[test]
-    fn import_records_carry_their_channel_after_the_control_page() {
+    fn import_records_carry_their_channel_after_the_control_pages() {
         let record = ImportRecord {
             channel_base: 0x3a00_1000,
             channel_event: 0x1_0000_0200,
             ..ImportRecord::default()
         };
         assert_eq!(
-            record.channel(2),
+            record.channel(1, 2),
             Some(ChannelArea {
                 control: 0x3a00_1000,
                 data: DataArea {
@@ -219,7 +219,20 @@ mod tests {
                 event: 0x1_0000_0200,
             })
         );
-        assert_eq!(ImportRecord::default().channel(2), None);
+        assert_eq!(
+            record.channel(2, 1).map(|channel| channel.data),
+            Some(DataArea {
+                base: 0x3a00_3000,
+                len: 0x1000
+            }),
+            "two control pages"
+        );
+        assert_eq!(
+            record.channel(0, 0).map(|channel| channel.data.len),
+            Some(0),
+            "a channel without queues"
+        );
+        assert_eq!(ImportRecord::default().channel(1, 2), None);
     }
 
     /// A record of `function` of interface `type_code`, its Invocation

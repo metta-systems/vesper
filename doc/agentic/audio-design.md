@@ -671,7 +671,7 @@ repository with throwaway scripts (`/tmp/music-prep/`), not from documentation.
   `f32` operation compiles to a `compiler-builtins` call (tens of cycles each). FP/SIMD
   per AddressSpace is designed but not implemented ([simd-design.md](simd-design.md)).
   Until it is, this holds for every component, and it stays true for the synthesiser.
-- **CPU.** The Pi 3 B's Cortex-A53 runs at 600 to 1 200 MHz (`arm_freq` 1 200,
+- **CPU.** The Pi 3 B+'s Cortex-A53 runs at 600 to 1 200 MHz (`arm_freq` 1 200,
   `arm_freq_min` 600 in the `config.txt` defaults [RPI-CONFIG-TXT]; Vesper does not set the ARM clock
   through the mailbox, so which of the two the board runs at under Vesper is unmeasured
   and must be checked before any budget is trusted). The kernel is single-core: the
@@ -1096,7 +1096,7 @@ Checked against QEMU 11.1.2 (`info mtree` on `-M raspi3b`) and its sources ([QEM
 
 ## Hardware testing
 
-The board is a Pi 3 B (memory: chainboot on hardware). The device tree on hardware is
+The board is a Pi 3 B+. The device tree on hardware is
 the firmware's, edited by `config.txt`, and chainboot passes it on to the kernel
 unchanged; the PWM node is `status = "disabled"` by default and is enabled (AUDIO-3) with
 

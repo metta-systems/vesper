@@ -5,7 +5,7 @@ include "kernel/kickstart/boot.compdl"
 // nothing else. The drivers of audio-test (the gpio component, the clock
 // manager, the DMA controller and the PWM audio driver), the mailbox component
 // (the player logs the ARM and core clocks through it), the PL011 driver, the
-// log server holding its serial channel, the MIDI synthesiser with its
+// log server writing to its serial_output_v1, the MIDI synthesiser with its
 // SoundFont, and the player program with its song. No Wood, no sound effects,
 // no compositor, no USB: an image to debug the music on the board.
 
@@ -44,14 +44,13 @@ driver "uart" {
     binary "uart-pl011"
 }
 
-// The log server: the one holder of the PL011's serial channel. The player,
+// The log server: a client of the console UART's serial_output_v1. The player,
 // the MIDI synthesiser and the audio driver import its log_v1 and put their
 // lines on its io-channel, never waiting; it writes them to the UART with a
 // timestamp and level, dropping and counting what the UART cannot keep up
 // with.
 program "log_server" {
     binary "log-server"
-    serial #true
 }
 
 // The MIDI synthesiser, as in wood-test: the player sends it the song and

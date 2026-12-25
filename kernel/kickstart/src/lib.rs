@@ -32,7 +32,6 @@ mod paging;
 mod privileged;
 mod qsort;
 mod secondary;
-pub mod serial;
 
 /// The secondary cores as Kickstart started them, read at EL1 (`smp-test`).
 pub mod smp {

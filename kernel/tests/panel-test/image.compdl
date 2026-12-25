@@ -16,7 +16,6 @@ driver "uart" {
 
 program "log_server" {
     binary "log-server"
-    serial #true
 }
 
 driver "mailbox" {

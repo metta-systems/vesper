@@ -47,6 +47,10 @@ pub enum Provider {
     /// in load order, at most `max` of them, each linked as an import of its
     /// own; the only provider of its `uses`
     Every { max: u64, span: Span },
+    /// `via binding`: the providers whoever starts the instance binds (the
+    /// image list's `binding` in a program's entry); the only provider of its
+    /// `uses`
+    Binding { span: Span },
 }
 
 /// `[local] interface name_vN { ... }`.
@@ -183,10 +187,47 @@ impl Link {
     }
 }
 
-/// `channel <pages>;`: the data pages of the io-channel each client of the
-/// interface shares with its exporter, besides the one control page.
+/// `channel <pages> { queue... }`: the io-channel each client of the
+/// interface shares with its exporter, its named queues in the control pages
+/// and `pages` data pages they share (COMPONENTS-55).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChannelDeclaration {
     pub pages: u64,
+    /// In declaration order, which is their order in the control pages
+    pub queues: Vec<QueueDeclaration>,
     pub span: Span,
+}
+
+/// `name mode [slots];`: one queue of a channel block, a `libio-channel`
+/// `Channel` of `slots` slots.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueueDeclaration {
+    pub doc: Vec<String>,
+    pub name: Name,
+    pub mode: QueueMode,
+    /// The length in slots, if given (32 otherwise)
+    pub slots: Option<u64>,
+    pub span: Span,
+}
+
+/// Who fills the buffers a queue's packets name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueueMode {
+    /// The client submits full buffers, and the exporter hands them back
+    Transmit,
+    /// The client submits empty buffers, and the exporter fills them
+    Receive,
+    /// Each packet says its direction in its value word (COMPONENTS-57)
+    Duplex,
+}
+
+impl QueueMode {
+    /// The keyword the mode is written with.
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::Transmit => "transmit",
+            Self::Receive => "receive",
+            Self::Duplex => "duplex",
+        }
+    }
 }

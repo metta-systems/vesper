@@ -30,7 +30,7 @@ mod components {
 }
 
 use {
-    block::block_v1::{CHANNEL_PAGES, TYPE_CODE as BLOCK_V1},
+    block::block_v1::{CHANNEL_CONTROL_PAGES, CHANNEL_PAGES, TYPE_CODE as BLOCK_V1},
     kickstart::{
         device_tree::enabled_nodes,
         image::{BUILDER_ARCHIVE_GUARD, BootObjects},
@@ -113,7 +113,9 @@ pub fn run() -> ! {
                     && record.area_len == 0
                     && record.channel_base != 0
                     && record.channel_base == imports[0].channel_base
-                    && record.channel(CHANNEL_PAGES).is_some()),
+                    && record
+                        .channel(CHANNEL_CONTROL_PAGES, CHANNEL_PAGES)
+                        .is_some()),
                 "the functions of one pair share one channel"
             );
             assert!(imports.iter().map(|record| record.function).eq(0..2));

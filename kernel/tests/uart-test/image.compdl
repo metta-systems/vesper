@@ -2,10 +2,25 @@
 include "kernel/kickstart/boot.compdl"
 
 // What uart-test bundles (see vesper-image-build): the PL011 driver, loaded
-// by Kickstart once per enabled `arm,pl011` node.
+// by Kickstart once per enabled `arm,pl011` node, and two writers (one
+// binary, loaded under two names) bound to its console_v1 through the
+// `console` role.
 
 driver "uart" {
     binary "uart-pl011"
+}
+
+binary "uart-test-writer" {
+    program "writer_a" {
+        binding "console_v1" {
+            role "console"
+        }
+    }
+    program "writer_b" {
+        binding "console_v1" {
+            role "console"
+        }
+    }
 }
 
 // The root dispatcher: Kickstart binds it once every other program and driver

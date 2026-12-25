@@ -34,7 +34,6 @@ program "usb_hid" {
 
 program "log_server" {
     binary "log-server"
-    serial #true
 }
 
 program "input_trace" {

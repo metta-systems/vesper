@@ -12,9 +12,12 @@
 ## driver can serve the same interface. Prototype: edited in place.
 local interface block_v1
 {
-    ## The io-channel requests travel on: a control page and sixteen data pages,
-    ## shared by each client and the driver.
-    channel 16;
+    ## The io-channel requests travel on: sixteen data pages, shared by each
+    ## client and the driver.
+    channel 16 {
+        ## A write names full buffers, a read empty ones (`libblock_channel`).
+        requests duplex 32;
+    }
 
     ## No card or other medium is in the device.
     exception no_medium {}

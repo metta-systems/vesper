@@ -6,7 +6,7 @@ use {
     },
 };
 
-const ALL_KINDS: [(Kind, u8); 12] = [
+const ALL_KINDS: [(Kind, u8); 13] = [
     (Kind::Key, 1),
     (Kind::Rel, 2),
     (Kind::Abs, 3),
@@ -19,6 +19,7 @@ const ALL_KINDS: [(Kind, u8); 12] = [
     (Kind::Leave, 10),
     (Kind::ResizeOffer, 11),
     (Kind::CloseRequest, 12),
+    (Kind::Text, 13),
 ];
 
 #[test]
@@ -41,7 +42,7 @@ fn kind_numbers_are_pinned() {
         assert_eq!(Kind::from_wire(wire), Some(kind));
     }
     assert_eq!(Kind::from_wire(0), None, "zero is never a kind");
-    for wire in 13..=255 {
+    for wire in 14..=255 {
         assert_eq!(Kind::from_wire(wire), None, "{wire}");
     }
 }
@@ -80,10 +81,11 @@ fn negative_values_are_twos_complement() {
 #[test]
 fn every_kind_round_trips_with_extreme_fields() {
     for (kind, _) in ALL_KINDS {
-        let value = if kind == Kind::Key {
-            KEY_REPEAT
-        } else {
-            i32::MIN
+        let value = match kind {
+            Kind::Key => KEY_REPEAT,
+            // The largest Unicode scalar, a noncharacter but no control.
+            Kind::Text => 0x10_FFFF,
+            _ => i32::MIN,
         };
         let event = Event::new(u64::MAX, u32::MAX, kind, u32::MAX, value);
         assert_eq!(Event::from_bytes(&event.to_bytes()), Ok(event), "{kind:?}");
@@ -114,7 +116,7 @@ fn a_buffer_of_the_wrong_length_is_refused() {
 #[test]
 fn an_unknown_kind_is_refused() {
     let mut bytes = Event::sync(1, 1).to_bytes();
-    for kind in [0, 13, 0x80, 255] {
+    for kind in [0, 14, 0x80, 255] {
         bytes[offset::KIND] = kind;
         assert_eq!(
             Event::from_bytes(&bytes),
@@ -153,4 +155,26 @@ fn a_key_value_is_up_down_or_repeat() {
     // Other kinds carry any value.
     let rel = Event::new(0, 1, Kind::Rel, 0x0001_0030, 3);
     assert_eq!(Event::from_bytes(&rel.to_bytes()), Ok(rel));
+}
+
+/// A `Text` record carries one Unicode scalar of text: never a control
+/// character, a surrogate or a value past U+10FFFF (INPUT-10).
+#[test]
+fn a_text_value_is_a_printable_scalar() {
+    for character in ['a', ' ', 'é', '文', '\u{1F600}', '\u{FFFD}'] {
+        let event = Event::new(0, 1, Kind::Text, 0, character as i32);
+        assert_eq!(
+            Event::from_bytes(&event.to_bytes()),
+            Ok(event),
+            "{character:?}"
+        );
+    }
+    for value in [0, 0x0D, 0x1B, 0x7F, 0x85, 0xD800, 0x11_0000, -1] {
+        let event = Event::new(0, 1, Kind::Text, 0, value);
+        assert_eq!(
+            Event::from_bytes(&event.to_bytes()),
+            Err(DecodeError::TextValue(value)),
+            "{value:#x}"
+        );
+    }
 }

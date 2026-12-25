@@ -40,9 +40,13 @@
 ## when it returns. Prototype: edited in place.
 local interface midi_synth_v1
 {
-    ## The io-channel: a control page and sixteen data pages, room for four
-    ## periods of rendered frames and the rest for song bytes.
-    channel 16;
+    ## The io-channel: sixteen data pages, room for four periods of rendered
+    ## frames and the rest for song bytes.
+    channel 16 {
+        ## Song bytes in full buffers, render requests in empty ones: each
+        ## packet's command says which.
+        packets duplex 64;
+    }
 
     ## Every function receives the badge of the key it was called through: the
     ## synthesiser tells its clients apart by it.

@@ -4,7 +4,7 @@
 #![cfg_attr(qemu, feature(format_args_nl))]
 
 //! panel-test: the SPI panel on a board, and nothing else. Kickstart loads the
-//! PL011 driver, the log server (holding its serial channel), the mailbox, the
+//! PL011 driver, the log server (writing to its serial output), the mailbox, the
 //! gpio component, the spi component for SPI0, the ILI9341 panel driver for
 //! the panel node on it and the panel probe. The panel driver initializes the
 //! panel, clears it and turns its backlight on, then serves `display_v1`; the

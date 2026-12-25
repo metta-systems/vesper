@@ -13,7 +13,7 @@
 //! The player sends the song to the synthesiser, looping, at Wood's volume,
 //! then pulls each period's frames with `service` and streams them to the
 //! audio driver through `audio_v1`, as Wood's playback Thread does. The log
-//! server holds the PL011's serial channel: the player's lines (the song's
+//! server writes to the PL011's `serial_output_v1`: the player's lines (the song's
 //! timing and first notes, the clocks, a summary every 256 periods with the
 //! `service` times, level, voices, underruns and the song position), the
 //! synthesiser's and the audio driver's reach the UART through it, and the
@@ -124,7 +124,6 @@ pub fn run() -> ! {
                 "every import but the mailbox's has an io-channel"
             );
             assert!(init.resource(0).is_some(), "the song resource");
-            assert_eq!(init.serial.transmit_submitted, 0, "no serial channel");
             loaded.grant_report(report_id, 1);
         } else if name == "midi_synth" {
             // The MIDI synthesiser: `flush` of log_v1 with its io-channel,
@@ -143,7 +142,6 @@ pub fn run() -> ! {
         } else if name == "audio" {
             // The audio driver: the player is its one client, on an
             // io-channel; its trace goes to the log server.
-            assert_eq!(init.serial.transmit_submitted, 0, "no serial channel");
             let [area] = init.areas() else {
                 panic!(
                     "the player is the one client of audio_v1, found {}",
@@ -152,11 +150,11 @@ pub fn run() -> ! {
             };
             assert_ne!(area.channel_event, 0, "audio_v1 has an io-channel");
         } else if name == "log_server" {
-            // The log server: the serial channel, and the player, the
-            // synthesiser, the audio driver, the DMA controller, the clock
-            // manager and the mailbox as its clients, each on an io-channel.
-            assert_ne!(init.serial.transmit_submitted, 0, "a serial channel");
-            assert!(imports.is_empty());
+            // The log server: `flush` of the console UART's serial output,
+            // and the player, the synthesiser, the audio driver, the DMA
+            // controller, the clock manager and the mailbox as its clients,
+            // each on an io-channel.
+            assert_eq!(imports.len(), 1, "flush of serial_output_v1");
             assert_eq!(
                 init.areas().len(),
                 6,

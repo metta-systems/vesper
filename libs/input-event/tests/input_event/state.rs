@@ -184,6 +184,7 @@ fn relative_motion_frames_and_hotplug_announcements_are_not_state() {
         Kind::Leave,
         Kind::ResizeOffer,
         Kind::CloseRequest,
+        Kind::Text,
     ] {
         state.apply(&of(kind)).unwrap();
         assert_eq!(state, before, "{kind:?}");

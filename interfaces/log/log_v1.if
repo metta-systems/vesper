@@ -3,7 +3,8 @@
 # Copyright (c) Berkus Decker <berkus+vesper@metta.systems>
 #
 ## Log lines, served by the log server component, which chooses where they go:
-## the PL011's serial channel on the board, the semihosting console under QEMU.
+## the PL011's `serial_output_v1` on the board, the semihosting console under
+## QEMU.
 ##
 ## The lines travel on the interface's io-channel in transmit mode: the client
 ## owns the channel's data pages as 256-byte buffers, writes one line into a
@@ -20,9 +21,12 @@
 ## counts it. Prototype: edited in place.
 local interface log_v1
 {
-    ## The io-channel the lines travel on: a control page and two data pages
-    ## (32 lines in flight).
-    channel 2;
+    ## The io-channel the lines travel on: two data pages (32 lines in
+    ## flight).
+    channel 2 {
+        ## One line per packet, handed back once written.
+        lines transmit 64;
+    }
 
     ## Every function receives the badge of the key it was called through.
     badged;

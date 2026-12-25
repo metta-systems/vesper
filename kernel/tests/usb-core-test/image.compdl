@@ -24,7 +24,6 @@ driver "uart" {
 
 program "log_server" {
     binary "log-server"
-    serial #true
 }
 
 program "usb_core" {

@@ -64,6 +64,9 @@ pub enum Kind {
     ResizeOffer = 11,
     /// The user asked to close a window (compositor to client).
     CloseRequest = 12,
+    /// Typed text: `value` is one Unicode scalar, never a control character
+    /// (a console adapter to its consumer).
+    Text = 13,
 }
 
 impl Kind {
@@ -83,6 +86,7 @@ impl Kind {
             10 => Self::Leave,
             11 => Self::ResizeOffer,
             12 => Self::CloseRequest,
+            13 => Self::Text,
             _ => return None,
         })
     }
@@ -105,6 +109,9 @@ pub enum DecodeError {
     Reserved,
     /// A `Key` record's value is not 0, 1 or 2.
     KeyValue(i32),
+    /// A `Text` record's value is not a Unicode scalar, or is a control
+    /// character.
+    TextValue(i32),
 }
 
 /// One input event.
@@ -169,6 +176,9 @@ impl Event {
         if kind == Kind::Key && !(KEY_UP..=KEY_REPEAT).contains(&value) {
             return Err(DecodeError::KeyValue(value));
         }
+        if kind == Kind::Text && text_of(value).is_none() {
+            return Err(DecodeError::TextValue(value));
+        }
         Ok(Self {
             timestamp: u64::from_le_bytes([
                 bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
@@ -179,6 +189,16 @@ impl Event {
             kind,
         })
     }
+}
+
+/// The character a `Text` record's `value` carries: a Unicode scalar that is
+/// not a control character.
+#[must_use]
+pub fn text_of(value: i32) -> Option<char> {
+    u32::try_from(value)
+        .ok()
+        .and_then(char::from_u32)
+        .filter(|character| !character.is_control())
 }
 
 /// The four bytes at `at`.

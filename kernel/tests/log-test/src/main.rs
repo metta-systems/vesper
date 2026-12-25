@@ -5,8 +5,8 @@
 
 //! log-test: a component's last words reach the UART through the log server.
 //!
-//! Kickstart loads the PL011 driver, the log server (holding the PL011's
-//! serial channel), `log_probe` and the root dispatcher. The probe links
+//! Kickstart loads the PL011 driver, the log server (a client of the PL011's
+//! `serial_output_v1`), `log_probe` and the root dispatcher. The probe links
 //! `liblog_client`, so its image exports the fault handler and Kickstart
 //! installs it at its table's `FAULT_HANDLER` slot (checked here before the
 //! probe starts). The probe's second Thread overflows its stack; its first
@@ -70,7 +70,7 @@ pub fn run() -> ! {
                 "flush of log_v1, set_level of log_server_v1"
             );
         } else if name == "log_server" {
-            assert_ne!(init.serial.transmit_submitted, 0, "a serial channel");
+            assert_eq!(init.imports().len(), 1, "flush of serial_output_v1");
             assert_eq!(init.areas().len(), 1, "the probe is its client");
         }
         seen += 1;

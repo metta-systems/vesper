@@ -307,8 +307,13 @@ impl Router {
             }
             Kind::DeviceRemoved => self.release_device(event.subject),
             Kind::Key | Kind::Rel | Kind::Abs => self.queue(*event),
-            // Records only a compositor sends.
-            Kind::Focus | Kind::Enter | Kind::Leave | Kind::ResizeOffer | Kind::CloseRequest => {}
+            // Records only a compositor or a console adapter sends.
+            Kind::Focus
+            | Kind::Enter
+            | Kind::Leave
+            | Kind::ResizeOffer
+            | Kind::CloseRequest
+            | Kind::Text => {}
         }
     }
 

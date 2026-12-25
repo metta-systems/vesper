@@ -4,7 +4,7 @@
 // set boots on every board: a node a board does not have, or has disabled,
 // starts nothing. An image includes it with
 // `include "kernel/kickstart/platform.compdl"` and lists only what is its own
-// (the serial channel's holder, the compositor, its programs and resources).
+// (the shell or the log server, the compositor, its programs and resources).
 
 // ─── Console and firmware ────────────────────────────────────────────────
 

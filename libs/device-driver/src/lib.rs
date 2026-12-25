@@ -720,23 +720,9 @@ pub struct ExportedArea {
     /// Wire key, in the driver's table, of the `EventCount` the driver advances
     /// after completing packets of the channel (zero: none)
     pub channel_event: u64,
-}
-
-/// The init page's record.
-/// The keys of a client attached to a serial driver's channel (see
-/// `libserial-channel`), in the client's table: zero where the client is not
-/// attached. The control page and data area are already mapped read/write at
-/// `CONTROL_VA` and `DATA_AREA_VA` there.
-#[repr(C)]
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct SerialKeys {
-    /// The transmit channel's submit `EventCount`, to advance after submitting
-    /// packets (`SEND`)
-    pub transmit_submitted: u64,
-    /// The transmit channel's completion `EventCount` (`RECV`)
-    pub transmit_completed: u64,
-    /// The receive channel's completion `EventCount` (`RECV`)
-    pub receive_completed: u64,
+    /// Type code of the interface the area is for (COMPONENTS-55): a driver
+    /// exporting several interfaces with channels tells their areas apart
+    pub type_code: u64,
 }
 
 /// Most Threads the root dispatcher can be handed ([`DispatchInit`]).
@@ -991,9 +977,6 @@ pub struct DriverInit {
     /// The functions of other components the driver imports (its
     /// `interfaces/imports.if`), each linked through its device tree node
     pub imports: [ImportRecord; MAX_IMPORTS],
-    /// The keys of the serial channel Kickstart attached the component to, if
-    /// its manifest entry says `serial #true`
-    pub serial: SerialKeys,
     /// What the component needs to map a framebuffer or surfaces, if it
     /// imports `fb_v1` or `compositor_v1`
     pub map_window: MapWindow,
@@ -1101,6 +1084,7 @@ impl DriverInit {
             len: 0,
             channel_base: 0,
             channel_event: 0,
+            type_code: 0,
         }; MAX_AREAS],
         imports: [ImportRecord {
             type_code: 0,
@@ -1111,11 +1095,6 @@ impl DriverInit {
             channel_base: 0,
             channel_event: 0,
         }; MAX_IMPORTS],
-        serial: SerialKeys {
-            transmit_submitted: 0,
-            transmit_completed: 0,
-            receive_completed: 0,
-        },
         map_window: MapWindow {
             l2: 0,
             tables: [0; FB_WINDOW_SPANS],

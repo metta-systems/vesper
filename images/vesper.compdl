@@ -2,13 +2,19 @@
 // boot set, `kernel/kickstart/boot.compdl` (see vesper-image-build). alruna
 // hands it to Kickstart's build (`--image`). `binary` is the cargo binary name.
 
-// The platform's drivers, the USB stack and the root dispatcher. The
-// platform's components and the compositor import the log server's log_v1,
-// which this image does not bundle (the shell holds the serial channel): the
-// imports stay unlinked (the fragment names the log server's interfaces).
+// The platform's drivers, the USB stack and the root dispatcher.
 include "kernel/kickstart/platform.compdl"
 
 // EL0 device drivers come from platform.compdl. The image's own programs:
+
+// The log server (COMPONENTS-51): the platform's components, the compositor
+// and the filesystem server import its log_v1 and put their lines on its
+// io-channel, never waiting; it writes them to the console UART's
+// serial_output_v1 (LOGGING-21) beside the shell's console, with a timestamp
+// and level. Under QEMU it writes them to the semihosting console.
+program "log_server" {
+    binary "log-server"
+}
 
 // The compositor: an EL0 program that owns the display and the input. It maps
 // the framebuffer through the fb component, reads the HID component's events
@@ -28,13 +34,15 @@ program "fat_fs" {
 }
 
 // The shell: an EL0 program, loaded once without a device tree node. It has a
-// command prompt on the PL011's serial channel (`serial #true`), switches the
+// command prompt on the console UART's `console_v1` (its binding), switches the
 // LED through the mailbox component and resets the board through the power
 // component. Its `layout` commands turn and move the compositor's displays
 // (`layout #true`), and its `ls` and `cat` commands read the card through the
 // filesystem server.
 program "shell" {
     binary "shell"
-    serial #true
     layout #true
+    binding "console_v1" {
+        role "console"
+    }
 }

@@ -1,5 +1,5 @@
 //! The event channel of a client: the io-channel each client of
-//! `compositor_v1` shares with the compositor (`channel 1;`), and both of its
+//! `compositor_v1` shares with the compositor (its `events` queue), and both of its
 //! ends.
 //!
 //! It runs in receive mode (see `libio-channel`): the client posts empty
@@ -14,18 +14,18 @@
 
 use {
     crate::{router::Routed, windows::Windows},
+    compositor_server::compositor_v1::{CHANNEL_CONTROL_PAGES, CHANNEL_PAGES},
     libio_channel::{
-        Channel, Consumer, Cursor, DataArea, Event as Signal, IoRec, NoEvent, Packet, Producer,
-        WaitError,
+        Consumer, Cursor, DataArea, Event as Signal, IoRec, NoEvent, Packet, Producer, WaitError,
     },
     vesper_input_event::record::{EVENT_SIZE, Event, Kind},
 };
 
-/// Slots of the channel's FIFOs.
-pub const SLOTS: usize = 16;
+/// Slots of the channel's FIFOs, as `compositor_v1` declares them.
+pub const SLOTS: usize = compositor_server::compositor_v1::EVENTS_SLOTS;
 
 /// Bytes of the channel's data page.
-pub const DATA_BYTES: u64 = 4096;
+pub const DATA_BYTES: u64 = CHANNEL_PAGES * 4096;
 
 /// The bytes of each buffer a [`Receiver`] keeps posted, and how many it
 /// keeps: the data page split in four.
@@ -36,49 +36,16 @@ pub const BUFFERS: u64 = DATA_BYTES / BUFFER_BYTES;
 /// Records a buffer holds.
 pub const BUFFER_RECORDS: usize = BUFFER_LEN / EVENT_SIZE;
 
-/// The channel in its control page.
-#[repr(C)]
-pub struct EventChannel {
-    /// Empty buffers from the client; deliveries back from the compositor.
-    pub events: Channel<SLOTS>,
-}
+/// The channel in its control pages, as `compositor_v1` generates it:
+/// `events`, empty buffers from the client and deliveries back from the
+/// compositor.
+pub type EventChannel = compositor_server::compositor_v1::ChannelQueues;
 
-const _: () = assert!(size_of::<EventChannel>() <= 4096);
-
-impl EventChannel {
-    #[must_use]
-    pub const fn new() -> Self {
-        Self {
-            events: Channel::new(),
-        }
-    }
-
-    /// The channel in the control page at `address`.
-    ///
-    /// # Safety
-    ///
-    /// `address` is the start of a page mapped read/write for as long as the
-    /// channel is used, which holds a channel or zeroes.
-    #[must_use]
-    pub unsafe fn at<'page>(address: u64) -> &'page Self {
-        // SAFETY: forwarded caller contract; every field is atomic, so the
-        // peer's concurrent access is sound.
-        unsafe { &*(address as *const Self) }
-    }
-}
-
-impl Default for EventChannel {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// The data area behind a control page at `control`: the one page that
-/// follows it.
+/// The data area behind the control pages at `control`.
 #[must_use]
 pub const fn data_area(control: u64) -> DataArea {
     DataArea {
-        base: control + 4096,
+        base: control + CHANNEL_CONTROL_PAGES * 4096,
         len: DATA_BYTES,
     }
 }

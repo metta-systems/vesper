@@ -15,7 +15,7 @@ version = { workspace = true }
 publish = false
 
 [dependencies]
-libio-channel = { workspace = true }
+audio = { workspace = true }
 
 [lib]
 name = "libaudio_channel"

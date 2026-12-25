@@ -4,8 +4,8 @@ use {
     crate::{
         ast::{
             ChannelDeclaration, DataDeclaration, Exception, Field, File, Interface, LentKey, Link,
-            Method, Name, PlacementDeclaration, Provider, TypeDefinition, TypeKind, TypeReference,
-            Uses,
+            Method, Name, PlacementDeclaration, Provider, QueueDeclaration, QueueMode,
+            TypeDefinition, TypeKind, TypeReference, Uses,
         },
         diagnostic::Diagnostic,
         lexer::Token,
@@ -193,17 +193,44 @@ where
         )
         .then_ignore(just(Token::Semicolon));
 
+    // The modes are contextual, as `by node` is.
+    let queue_mode = select! {
+        Token::Identifier("transmit") => QueueMode::Transmit,
+        Token::Identifier("receive") => QueueMode::Receive,
+        Token::Identifier("duplex") => QueueMode::Duplex,
+    }
+    .labelled("`transmit`, `receive` or `duplex`");
+    let queue = docs
+        .then(name)
+        .then(queue_mode)
+        .then(select! { Token::Number(slots) => slots }.or_not())
+        .then_ignore(just(Token::Semicolon))
+        .map_with(|(((doc, name), mode), slots), extra| {
+            let span: SimpleSpan = extra.span();
+            QueueDeclaration {
+                doc,
+                name,
+                mode,
+                slots,
+                span: span.into_range(),
+            }
+        });
     let channel = just(Token::Channel)
-        .ignore_then(
-            select! { Token::Number(pages) => pages }.map_with(|pages: u64, extra| {
-                let span: SimpleSpan = extra.span();
-                ChannelDeclaration {
-                    pages,
-                    span: span.into_range(),
-                }
-            }),
+        .ignore_then(select! { Token::Number(pages) => pages })
+        .then(
+            queue
+                .repeated()
+                .collect::<Vec<_>>()
+                .delimited_by(just(Token::LeftBrace), just(Token::RightBrace)),
         )
-        .then_ignore(just(Token::Semicolon));
+        .map_with(|(pages, queues), extra| {
+            let span: SimpleSpan = extra.span();
+            ChannelDeclaration {
+                pages,
+                queues,
+                span: span.into_range(),
+            }
+        });
 
     // `by node` is contextual: the badge is the client's device tree node.
     let by_node = select! { Token::Identifier("by") => () }
@@ -362,6 +389,13 @@ where
             }
         });
 
+    let binding = select! { Token::Identifier("binding") => () }.map_with(|(), extra| {
+        let span: SimpleSpan = extra.span();
+        Provider::Binding {
+            span: span.into_range(),
+        }
+    });
+
     // `or` is contextual too: it separates the providers a use tries in turn.
     let or = select! { Token::Identifier("or") => () };
     let uses = just(Token::Uses)
@@ -372,7 +406,8 @@ where
                 .or(component)
                 .or(role)
                 .or(every)
-                .labelled("`device`, `component`, `role` or `every max <count>`")
+                .or(binding)
+                .labelled("`device`, `component`, `role`, `every max <count>` or `binding`")
                 .separated_by(or)
                 .at_least(1)
                 .collect::<Vec<_>>(),

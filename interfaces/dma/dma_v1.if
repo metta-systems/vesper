@@ -17,10 +17,10 @@
 local interface dma_v1
 {
     ## Each client shares an io-channel with the component, for its
-    ## `EventCount`: the component advances it by one for every control block
-    ## that finished on one of the client's DMA channels, a period of a ring
-    ## or a block of a copy. The io-channel's FIFOs carry nothing yet.
-    channel 1;
+    ## `EventCount` only (COMPONENTS-57): the component advances it by one for
+    ## every control block that finished on one of the client's DMA channels,
+    ## a period of a ring or a block of a copy.
+    channel 0 {}
 
     ## Every function receives the badge of the key it was called through: the
     ## component knows which DMA channels a caller claimed.

@@ -10,8 +10,8 @@
 //! the words alternate: channel 1 takes the even ones, channel 2 the odd ones
 //! (§9.6, `FIF1`), and both use the same range.
 //!
-//! On the Raspberry Pi 3 B, channel 1 (PWM0, GPIO40) drives the jack's right
-//! side and channel 2 (PWM1, GPIO41) the left one: the board's schematic routes
+//! On the Raspberry Pi 3 B and 3 B+, channel 1 (PWM0, GPIO40) drives the jack's
+//! right side and channel 2 (PWM1, GPIO41) the left one: the 3 B's schematic routes
 //! `AUD_PWM1` to `AUDIO_L` and `AUD_PWM0` to `AUDIO_R`
 //! (`doc/agentic/audio-design.md`, The jack). A frame is therefore written
 //! right first.

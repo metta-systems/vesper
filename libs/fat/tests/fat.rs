@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests {
     use {
-        fatfs::{FatType, FileSystem, FormatVolumeOptions, FsOptions},
+        fatfs::{FatType, FileSystem, FormatVolumeOptions, FsOptions, StdIoWrapper},
         std::{
             io::{Cursor, Seek, SeekFrom, Write},
             ops::ControlFlow,
@@ -52,7 +52,7 @@ mod tests {
     fn card() -> (Disk, u64, String) {
         let mut volume = Cursor::new(vec![0_u8; VOLUME_BYTES]);
         fatfs::format_volume(
-            &mut volume,
+            &mut StdIoWrapper::new(&mut volume),
             FormatVolumeOptions::new()
                 .fat_type(FatType::Fat32)
                 .bytes_per_cluster(512)
@@ -61,9 +61,10 @@ mod tests {
         .unwrap();
         let alias;
         {
-            let filesystem = FileSystem::new(&mut volume, FsOptions::new()).unwrap();
+            let filesystem: FileSystem<StdIoWrapper<_>> =
+                FileSystem::new(&mut volume, FsOptions::new()).unwrap();
             let root = filesystem.root_dir();
-            let write = |directory: &fatfs::Dir<_>, name: &str, contents: &[u8]| {
+            let write = |directory: &fatfs::Dir<'_, _, _, _>, name: &str, contents: &[u8]| {
                 directory
                     .create_file(name)
                     .unwrap()
@@ -261,7 +262,11 @@ mod tests {
         ));
 
         let mut small = Cursor::new(vec![0_u8; 16 << 20]);
-        fatfs::format_volume(&mut small, FormatVolumeOptions::new()).unwrap();
+        fatfs::format_volume(
+            &mut StdIoWrapper::new(&mut small),
+            FormatVolumeOptions::new(),
+        )
+        .unwrap();
         let fat16 = Disk(small.into_inner());
         assert!(matches!(
             Volume::open(&fat16, 0, (16 << 20) / SECTOR_SIZE as u64),

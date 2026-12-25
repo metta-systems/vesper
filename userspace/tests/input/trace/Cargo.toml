@@ -1,7 +1,7 @@
 [package]
 name = "input-trace"
 
-description = "input-trace program: reads the devices and the events of the USB HID component's input_v1 and traces them on the serial channel."
+description = "input-trace program: reads the devices and the events of the USB HID component's input_v1 and traces them through the log server."
 
 authors = { workspace = true }
 categories = { workspace = true }

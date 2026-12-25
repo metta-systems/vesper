@@ -18,19 +18,22 @@ pub mod fault_report;
 
 use core::fmt;
 
-use libio_channel::{Channel, IoRec};
+use libio_channel::IoRec;
 
-/// Slots of each FIFO of the channel: a packet takes two (header and one
-/// record), so every buffer can be in flight at once.
-pub const CHANNEL_SLOTS: usize = 2 * BUFFERS;
+/// Slots of each FIFO of the `lines` queue, as `log_v1` declares them.
+pub const CHANNEL_SLOTS: usize = log_interface::log_v1::LINES_SLOTS;
 
-/// The control page of a `log_v1` io-channel.
-pub type LogChannel = Channel<CHANNEL_SLOTS>;
+const _: () = assert!(
+    CHANNEL_SLOTS >= 2 * BUFFERS,
+    "a packet takes two slots (header and one record), so every buffer can be in flight at once"
+);
 
-const _: () = assert!(size_of::<LogChannel>() <= 4096, "one control page");
+/// The control pages of a `log_v1` io-channel, as `log_v1` generates them:
+/// its `lines` queue.
+pub type LogChannel = log_interface::log_v1::ChannelQueues;
 
-/// Data pages of the channel, as `log_v1.if` declares (`channel 2;`).
-pub const CHANNEL_PAGES: u64 = 2;
+/// Data pages of the channel, as `log_v1` declares them.
+pub const CHANNEL_PAGES: u64 = log_interface::log_v1::CHANNEL_PAGES;
 
 /// Bytes of one line's buffer: the longest line a client sends, without its
 /// line end.
@@ -44,17 +47,15 @@ pub const BUFFERS: usize = (CHANNEL_PAGES * 4096 / LINE_BYTES) as usize;
 
 const _: () = assert!(BUFFERS <= 32, "the free set is one u32");
 
-/// The channel whose control page is at `address`.
+/// The channel whose control pages start at `address`.
 ///
 /// # Safety
 ///
-/// `address` must be the start of a channel control page mapped read/write
-/// for `'page`.
+/// `address` must be the start of a channel's control pages mapped
+/// read/write for `'page`.
 pub unsafe fn channel_at<'page>(address: u64) -> &'page LogChannel {
-    let address = usize::try_from(address).unwrap_or(usize::MAX);
-    // SAFETY: forwarded caller contract; every field is atomic, so the peer's
-    // concurrent access is sound.
-    unsafe { &*core::ptr::with_exposed_provenance::<LogChannel>(address) }
+    // SAFETY: forwarded caller contract.
+    unsafe { LogChannel::at(address) }
 }
 
 /// A line's level, `log_v1.level`.
