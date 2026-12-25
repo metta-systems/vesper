@@ -6,6 +6,8 @@ mechanism. No compositor decision is open. Open tasks are in
 `ui-compositor-implementation-plan.md`, finished ones in
 `ui-compositor-completed.md`; several outputs are in `multi-display-design.md`.
 
+Name for the compositor: BurningChrome
+
 Only one component can hold the framebuffer: `fb_v1.frames lends (key_table)`
 hands its Frames out once. The compositor holds it. `userspace/libs/framebuffer`
 configures it through `fb_v1`, receives the Frames and maps them write-combining
