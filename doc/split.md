@@ -23,7 +23,7 @@ Each open item has a label (`2a`, `6a`, ...); work and prompts refer to it by th
 | 2 | **5** Assembly in `alruna` | fetching Wood, packages, the lock file, building from a lock (decisions 14, 16–18), **5c** and **5d** are done; **5b** waits for **2a** and step 6 (decision 19) |
 | 3 | **6a–6e** Boot set and system volume | **6a** is done; **6b** is half done (components load on invocations, Kickstart's wiring does not run in userspace yet); **6c**–**6e** are not started |
 | 4 | **2a** The archive as a separate boot file | with 6 |
-| 5 | **7a, 7b**, then **8** The split | after 5 and 6 |
+| 5 | **7a, 7b**, then **8** The split | **7b** is half done (the recipes are split by repo, the workspace-wide ones are not); **7a** and **8** after 5 and 6 |
 | — | **2b** SDK version check at assembly | waits for an SDK repo (step 8) |
 
 ### Step 2: components describe themselves
@@ -67,7 +67,10 @@ First milestone: an image that does not contain the shell loads it from the card
 First move out `vesper-bsp-bcm` (the Raspberry Pi drivers), together with the SDK and interfaces repos it needs (**8**). Then move the rest. Two things must change before that:
 
 - **7a Test kernels.** Every test kernel is built on kicktest, which links internals of Kickstart and the nucleus. Kernel tests stay with the nucleus. Driver tests and end-to-end tests become a normal platform image plus a test program that reports its result. The checks they make today from the boot Thread (init records, wiring) move into that program or become kernel tests.
-- **7b The Justfile** (131 KB) assumes one cargo workspace and one `target/` directory.
+- **7b The Justfile.** Its recipes are in `just/`, one file per future repo (`just/<repo>.just`), each holding the recipes of that repo's crates; the Justfile imports them, keeping every recipe's name, and its `test`, `test-host` and `clippy` run each repo's `_test-<repo>`, `_test-host-<repo>` and `_clippy-host-<repo>`. Still to do:
+  - `just/workspace.just` spans the repos: the workspace-wide device tests (`_test-device`), clippy (`_cross-clippy`, `_clippy-fp`, `_clippy-artifacts`), `_build-components`, the lints and tests of an area across repos (USB, log, audio, Meddle), the FP/SIMD audit, `doc` and `fmt`.
+  - Some recipes use another repo's recipes against the repo table: every test kernel (vesper-nucleus) builds `vesper`'s `_build-drivers`, a test set builds another's programs (board-test builds metta-system-tests' log probe), and `_test-vesper-synth` (metta-synth) needs metta-doom-tests' `_wood-soundfont`.
+  - Everything still builds in one cargo workspace and one `target/` directory.
 
 ## Decisions
 

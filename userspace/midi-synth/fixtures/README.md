@@ -25,6 +25,6 @@ to the song.
 
 `sf2-trim`'s `test_bank_is_trimmed_to_the_test_song` fails while the bank
 and the song disagree. A new song or bank changes the start hash
-`just _test-midi` checks: update `midi_test_hash` in the Justfile and
+`just _test-midi` checks: update `midi_test_hash` in `just/metta-synth-tests.just` and
 `start_hash_of_the_midi_test_song` in `tests/session.rs` together, and the
 song's numbers in `_test-midi` and in midi-player's `tests/song.rs`.

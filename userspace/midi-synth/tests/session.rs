@@ -323,8 +323,8 @@ mod tests {
     /// The start hash of the song `just _test-midi` plays: the test song
     /// (4 676 bytes), looping, at the MIDI test player's volume, 64
     /// (`MUSIC_VOLUME` in `userspace/tests/audio/midi-player`). `just _test-midi`
-    /// checks the synthesiser's log line against it (`midi_test_hash` in the
-    /// Justfile); change both together, and only for an intended change of
+    /// checks the synthesiser's log line against it (`midi_test_hash` in
+    /// `just/metta-synth-tests.just`); change both together, and only for an intended change of
     /// the output. Wood's songs' start hashes are checked in
     /// `userspace/synth/tests/doom_music.rs`.
     #[test]

@@ -241,7 +241,7 @@ Temporary debug-only leeway is not a safety or isolation guarantee. The existing
   which turn the loopback on (`console_v1.set_loopback`, COMPONENTS-58).
 - **Baud rate:** chainboot starts at 115 200 (`libs/chainboot-protocol`,
   `BOOT_BAUD_RATE`); chainofcommand can switch it for the load and the console stays at
-  that rate (`chainboot_load_baud` in the `Justfile`).
+  that rate (`chainboot_load_baud` in `just/vesper-nucleus.just`).
 
 ### How components print
 

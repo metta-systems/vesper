@@ -226,7 +226,7 @@ mod tests {
     /// `D_INTROA` once, then the first demo's level song (`D_E1M5`) looping,
     /// both at the volume the engine sets, 64. At the Pi 3 rate, `just
     /// _test-wood` checks its log against the same values (`wood_music_hashes`
-    /// in the Justfile); change both together, and only for an intended
+    /// in `just/metta-doom-tests.just`); change both together, and only for an intended
     /// change of the output. The Pi 4 values are for a board's log.
     #[test]
     fn start_hashes_of_the_first_songs() {
