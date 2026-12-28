@@ -564,16 +564,19 @@ fn load_manifest(manifest: &str) -> Manifest {
 /// lists, as if the image list included it. The paths in both are looked for
 /// as [`load_manifest`]'s.
 fn load_handed_manifest(boot: &str) -> Manifest {
-    let directory = crate_directory();
+    let mut first = bsp_roles();
+    first.push(crate_directory().join(boot));
+    Manifest::read(&handed_image(), &list_directories(), &first)
+}
+
+/// The image list of [`IMAGE_VARIABLE`].
+fn handed_image() -> PathBuf {
     println!("cargo::rerun-if-env-changed={IMAGE_VARIABLE}");
-    let image = env::var_os(IMAGE_VARIABLE).unwrap_or_else(|| {
+    PathBuf::from(env::var_os(IMAGE_VARIABLE).unwrap_or_else(|| {
         panic!(
             "{IMAGE_VARIABLE} is not set: build through alruna, which sets it from its `--image`"
         )
-    });
-    let mut first = bsp_roles();
-    first.push(directory.join(boot));
-    Manifest::read(Path::new(&image), &list_directories(), &first)
+    }))
 }
 
 fn crate_directory() -> PathBuf {
@@ -611,8 +614,9 @@ fn bsp_roles() -> Vec<PathBuf> {
 pub const ROLES_VARIABLE: &str = "VESPER_ROLES";
 
 /// The image list Kickstart bundles with its boot set
-/// ([`bundle_handed_image`]): an absolute path (`alruna` sets it from its
-/// `--image`, in a virtual check from the repo's `image`).
+/// ([`bundle_handed_image`]) and [`write_boot_archive`] writes: an absolute
+/// path (`alruna` sets it from its `--image`, in a virtual check from the
+/// repo's `image`).
 pub const IMAGE_VARIABLE: &str = "VESPER_IMAGE";
 
 // ─── Nucleus ────────────────────────────────────────────────────────────
@@ -1140,13 +1144,31 @@ pub fn bundle_components_replacing(manifest: &str, replacements: &[(&str, &str)]
     bundle(load_manifest(manifest), replacements);
 }
 
+/// Write the card's `boot.archive` (components-design.md, the boot archives)
+/// to `path`: every entry of the image list handed in [`IMAGE_VARIABLE`],
+/// without Kickstart's boot set, with the list's `primary`. It takes the
+/// settings Kickstart's build takes, from the same variables, and checks the
+/// entries as [`bundle_components`] does.
+///
+/// # Panics
+///
+/// On whatever fails Kickstart's build of the same list.
+pub fn write_boot_archive(path: &Path) {
+    let manifest = Manifest::read(&handed_image(), &list_directories(), &bsp_roles());
+    let (archived, resources) = archive_entries(&manifest);
+    write_archive(
+        path,
+        &archived,
+        &resources,
+        &manifest.withheld,
+        manifest.primary.as_deref(),
+    );
+}
+
 /// Bundle the entries of `manifest`, with `replacements` as
 /// [`bundle_components_replacing`].
-fn bundle(manifest: Manifest, replacements: &[(&str, &str)]) {
-    let out = out_dir();
-
-    let mut components = manifest.components;
-    for component in &mut components {
+fn bundle(mut manifest: Manifest, replacements: &[(&str, &str)]) {
+    for component in &mut manifest.components {
         if let Some((_, replacement)) = replacements
             .iter()
             .find(|(binary, _)| *binary == component.binary)
@@ -1154,9 +1176,26 @@ fn bundle(manifest: Manifest, replacements: &[(&str, &str)]) {
             component.binary = (*replacement).to_string();
         }
     }
-    let driver_entries = manifest.drivers;
-    let resources = manifest.resources;
-    let roles = manifest.roles;
+    let (archived, resources) = archive_entries(&manifest);
+    let length = write_archive(
+        &out_dir().join("archive.bin"),
+        &archived,
+        &resources,
+        &manifest.withheld,
+        manifest.primary.as_deref(),
+    );
+    render_components(length);
+}
+
+/// The archive entries of `manifest`, in the order of [`bundle_components`],
+/// and the resources they map, after checking its imports against its exports.
+fn archive_entries(
+    manifest: &Manifest,
+) -> (Vec<archive::ComponentEntry>, Vec<archive::ResourceEntry>) {
+    let components = &manifest.components;
+    let driver_entries = &manifest.drivers;
+    let resources = &manifest.resources;
+    let roles = &manifest.roles;
     let fp_components = fp_components();
     // Every bundled entry's name, binary and description, for the import check.
     let mut described = Vec::new();
@@ -1199,7 +1238,7 @@ fn bundle(manifest: Manifest, replacements: &[(&str, &str)]) {
                 .unwrap_or_else(|error| panic!("cannot read resource {}: {error}", file.display())),
         });
     }
-    for component in &components {
+    for component in components {
         let path = find_component_artifact(&component.binary, &fp_components);
         let mut image = ElfImage::read(&path);
         check_component_target(&component.binary, &image.target);
@@ -1210,7 +1249,7 @@ fn bundle(manifest: Manifest, replacements: &[(&str, &str)]) {
             component.program.is_some(),
         );
         warn_unbound(
-            bind_roles(&mut image.descriptions, &roles),
+            bind_roles(&mut image.descriptions, roles),
             &component.binary,
         );
         described.push((
@@ -1237,7 +1276,7 @@ fn bundle(manifest: Manifest, replacements: &[(&str, &str)]) {
             &archived_resources,
         ));
     }
-    for driver in &driver_entries {
+    for driver in driver_entries {
         let path = find_component_artifact(&driver.component.binary, &fp_components);
         let mut image = ElfImage::read(&path);
         check_component_target(&driver.component.binary, &image.target);
@@ -1248,7 +1287,7 @@ fn bundle(manifest: Manifest, replacements: &[(&str, &str)]) {
             false,
         );
         warn_unbound(
-            bind_roles(&mut image.descriptions, &roles),
+            bind_roles(&mut image.descriptions, roles),
             &driver.component.binary,
         );
         described.push((
@@ -1277,22 +1316,33 @@ fn bundle(manifest: Manifest, replacements: &[(&str, &str)]) {
         "the image's imports do not fit its exports:\n{}",
         problems.join("\n")
     );
-    let length = write_archive(&out, &archived, &archived_resources, &manifest.withheld);
-    render_components(length);
+    (archived, archived_resources)
 }
 
-/// Write the image's archive (`doc/split.md`, decision 10) to
-/// `$OUT_DIR/archive.bin`, checking that it reads back with every entry;
-/// returns its length.
+/// Write an archive (`doc/split.md`, decision 10) of `components` whose
+/// primary process is the one named `primary` to `path`, checking that it
+/// reads back with every entry; returns its length.
 fn write_archive(
-    out: &Path,
+    path: &Path,
     components: &[archive::ComponentEntry],
     resources: &[archive::ResourceEntry],
     withheld: &[String],
+    primary: Option<&str>,
 ) -> usize {
-    let bytes = archive::write(components, resources, withheld);
+    let primary_index = primary.map(|name| {
+        components
+            .iter()
+            .position(|component| component.name == name)
+            .unwrap_or_else(|| panic!("the primary process `{name}` is not in the archive"))
+    });
+    let bytes = archive::write(components, resources, withheld, primary_index);
     let read = archive::Archive::open(&bytes)
         .unwrap_or_else(|error| panic!("the archive does not read back: {error:?}"));
+    assert_eq!(
+        read.primary().map(|component| component.name()),
+        primary,
+        "the archive lost its primary process"
+    );
     for component in components {
         let entry = read
             .component(&component.name)
@@ -1310,8 +1360,8 @@ fn write_archive(
             component.name
         );
     }
-    fs::write(out.join("archive.bin"), &bytes)
-        .unwrap_or_else(|error| panic!("cannot write archive.bin: {error}"));
+    fs::write(path, &bytes)
+        .unwrap_or_else(|error| panic!("cannot write {}: {error}", path.display()));
     bytes.len()
 }
 

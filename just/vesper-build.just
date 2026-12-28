@@ -92,9 +92,9 @@ copy_label      := '🔄'
 
 # === Low-level: cross-compile a single crate ===
 
-# Build the build tool
+# Build the build tool, and image-build's `boot-archive`, which `alruna build-image` runs beside it
 _alruna:
-    @CARGO_TARGET_DIR="{{ target_root }}" cargo build -q -p alruna
+    @CARGO_TARGET_DIR="{{ target_root }}" cargo build -q -p alruna -p vesper-image-build --bins
 
 # Build crates (space-separated) with alruna for a board set with a profile of
 # build/profiles.kdl and features, into the target directory of the image configuration

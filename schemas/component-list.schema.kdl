@@ -10,7 +10,8 @@
 // `..` (they are looked for in the list's directory, then in the include
 // directories), includes form no cycle, a role is bound once, a program binds
 // each interface once, and the list with those it includes has at most one
-// nucleus.
+// nucleus and at most one `primary`, which names one of its components,
+// programs or drivers.
 
 document {
     info {
@@ -29,6 +30,14 @@ document {
         max 1
         children {
             node ref="[id=\"binary\"]"
+        }
+    }
+    node primary description="The entry the archive starts first, by its name" {
+        max 1
+        value {
+            type string
+            min 1
+            max 1
         }
     }
     node withhold description="Compatible strings whose nodes are never handed out as device memory, even when no component drives them" {

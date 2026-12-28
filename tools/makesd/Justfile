@@ -39,6 +39,16 @@ pull-firmware:
             -o "boot/overlays/$file" || exit 1
     done
 
-# Put a boot image on the card as kernel8.img, the kernel config.txt names
+# Put a boot image on the card as kernel8.img, the kernel config.txt names, and its archive
+# (the image's name with .archive for .bin, which `just build` makes) as boot.archive; a test
+# kernel has none, so the card then carries no boot.archive
 pull-bootable image=('wood-test-' + boards + '-test_image.bin'):
+    #!/usr/bin/env bash
+    set -euo pipefail
     cp "../../target/images/{{ image }}" boot/kernel8.img
+    archive="../../target/images/{{ without_extension(image) }}.archive"
+    if [ -f "$archive" ]; then
+        cp "$archive" boot/boot.archive
+    else
+        rm -f boot/boot.archive
+    fi

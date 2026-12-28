@@ -22,13 +22,16 @@ Each open item has a label (`2a`, `6a`, ...); work and prompts refer to it by th
 | 1 | **4** Prove the boundaries | done 2026-12-23: `just virtual-check` passes every step, and `just test` passes |
 | 2 | **5** Assembly in `alruna` | fetching Wood, packages, the lock file, building from a lock (decisions 14, 16–18), **5c** and **5d** are done; **5b** waits for **2a** and step 6 (decision 19) |
 | 3 | **6a–6e** Boot set and system volume | **6a** is done; **6b** is half done (components load on invocations, Kickstart's wiring does not run in userspace yet); **6c**–**6e** are not started |
-| 4 | **2a** The archive as a separate boot file | with 6 |
+| 4 | **2a** The archive as a separate boot file | `boot.archive` is built and put on the card; Kickstart still links everything in and does not read it; the rest comes with 6 |
 | 5 | **7a, 7b**, then **8** The split | **7b** is half done (the recipes are split by repo, the workspace-wide ones are not); **7a** and **8** after 5 and 6 |
 | — | **2b** SDK version check at assembly | waits for an SDK repo (step 8) |
 
 ### Step 2: components describe themselves
 
-- **2a** The archive is still compiled into the image through a generated `components.rs`. In step 6 it keeps only the boot set, and the rest moves to `boot.archive` on the card (decision 25).
+- **2a** The archive is still compiled into the image through a generated `components.rs`. In step 6 it keeps only the boot set, and the rest moves to `boot.archive` on the card (decision 25). Done so far:
+  - `alruna build-image` writes `boot.archive` with image-build's `boot-archive`, without Kickstart's build: every entry of the image list, without the boot set, with the process the list names `primary` in its header ([the boot archives](agentic/components-design.md#the-boot-archives)).
+  - `just build` puts it beside the kernel as `target/images/kernel-<config>.archive`, and `just sdimage` puts it on the card as `boot.archive`.
+  - Kickstart does not read it yet.
 - **2b** Assembly does not check which SDK version a component was built with. There is nothing to record until the SDK has a repo and versions of its own. A package already records the version of every repo of its closure, `vesper-rig` among them, and assembly refuses packages that disagree (decision 17); until the split, that version is the tree's commit.
 
 ### Step 4: prove the boundaries
@@ -47,7 +50,7 @@ Each open item has a label (`2a`, `6a`, ...); work and prompts refer to it by th
   - **5d** A package's settings hash does not depend on where the check or the tree is: every path in the cargo commands it hashes is under one of the two, written as `<virtual>` or `<tree>`. The BSP's package hashes the same in three check directories.
 
   What is left:
-  - **5b** Pack: write the boot set's archive and the system volume's packages, which makesd puts on the card. Waits for **2a** and step 6 (decision 19).
+  - **5b** Pack: write the boot set's archive and the system volume's packages, which makesd puts on the card. Waits for **2a** and step 6 (decision 19). Until then, `boot.archive` reaches the card through `just sdimage` (**2a**), not an `alruna pack` command.
   - Open: whether every test set publishes a package. Each copies its test kernels on every run, and nothing takes them.
 
 ### Step 6: boot set and system volume

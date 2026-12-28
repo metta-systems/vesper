@@ -89,9 +89,13 @@ impl Table {
     }
 }
 
-/// Bytes of the header: magic, version, two bytes of padding, then an
-/// `(offset, count)` pair of `u32` per table.
+/// Bytes of the header: magic, version, the `u16` index of the primary
+/// process ([`NO_PRIMARY`] for none), then an `(offset, count)` pair of `u32`
+/// per table.
 const HEADER_BYTES: usize = 8 + TABLES * 8;
+
+/// The primary index of an archive that names no primary process.
+const NO_PRIMARY: u16 = u16::MAX;
 
 /// Why an archive cannot be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,8 +180,8 @@ pub enum Extra {
 mod write {
     use {
         super::{
-            ALL_TABLES, Extra, HEADER_BYTES, Kind, MAGIC, PAGE_BYTES, TABLES, Table, VERSION,
-            table_at, u32_at,
+            ALL_TABLES, Extra, HEADER_BYTES, Kind, MAGIC, NO_PRIMARY, PAGE_BYTES, TABLES, Table,
+            VERSION, table_at, u32_at,
         },
         alloc::{string::String, vec::Vec},
     };
@@ -334,17 +338,29 @@ mod write {
     }
 
     /// The archive holding `components`, `resources` and the `withheld`
-    /// compatible strings.
+    /// compatible strings, whose primary process is `components[primary]`.
     ///
     /// # Panics
     ///
-    /// If it would exceed 4 GiB, or a component maps a resource `resources` does
-    /// not hold.
+    /// If it would exceed 4 GiB, a component maps a resource `resources` does
+    /// not hold, or `primary` is not an index of `components`.
     pub fn write(
         components: &[ComponentEntry],
         resources: &[ResourceEntry],
         withheld: &[String],
+        primary: Option<usize>,
     ) -> Vec<u8> {
+        let primary = primary.map_or(NO_PRIMARY, |index| {
+            assert!(
+                index < components.len(),
+                "the primary process {index} is not one of the {} components",
+                components.len()
+            );
+            u16::try_from(index)
+                .ok()
+                .filter(|index| *index != NO_PRIMARY)
+                .expect("a primary process index fits 16 bits")
+        });
         let mut writer = Writer::default();
         for compatible in withheld {
             let reference = writer.string(compatible);
@@ -366,7 +382,7 @@ mod write {
         let mut archive = Vec::new();
         archive.extend_from_slice(&MAGIC);
         archive.extend_from_slice(&VERSION.to_le_bytes());
-        archive.extend_from_slice(&[0, 0]);
+        archive.extend_from_slice(&primary.to_le_bytes());
         let mut offset = HEADER_BYTES;
         for table in &writer.tables {
             offset += table.len();
@@ -758,6 +774,10 @@ impl<'a> Archive<'a> {
 
     /// Check every record's references.
     fn check(&self) -> Result<(), Error> {
+        let primary = self.primary_index();
+        if primary != NO_PRIMARY && usize::from(primary) >= self.count(Table::Components) {
+            return Err(Error::Malformed);
+        }
         for index in 0..self.count(Table::Components) {
             let record = self.record(Table::Components, index);
             self.check_string(record, 0)?;
@@ -859,6 +879,23 @@ impl<'a> Archive<'a> {
     /// The component the image list names `name`.
     pub fn component(&self, name: &str) -> Option<Component<'a>> {
         self.components().find(|component| component.name() == name)
+    }
+
+    /// The process the image list names `primary`, started first.
+    pub fn primary(&self) -> Option<Component<'a>> {
+        let index = self.primary_index();
+        (index != NO_PRIMARY).then(|| Component {
+            archive: *self,
+            record: self.record(Table::Components, usize::from(index)),
+        })
+    }
+
+    /// The header's primary index, [`NO_PRIMARY`] for none.
+    fn primary_index(&self) -> u16 {
+        self.bytes
+            .get(6..8)
+            .and_then(|field| field.try_into().ok())
+            .map_or(NO_PRIMARY, u16::from_le_bytes)
     }
 
     /// The compatible strings whose nodes are never handed out as device
@@ -1397,9 +1434,14 @@ mod tests {
             &components,
             &resources,
             &["brcm,bcm2836-l1-intc".to_owned()],
+            Some(1),
         );
         let archive = Archive::open(&bytes).unwrap();
         assert!(archive.withheld().eq(["brcm,bcm2836-l1-intc"]));
+        assert_eq!(
+            archive.primary().map(|primary| primary.name()),
+            Some("worker")
+        );
         let names: Vec<_> = archive
             .components()
             .map(|component| component.name())
@@ -1522,7 +1564,12 @@ mod tests {
     #[test]
     fn damaged_archives_are_refused() {
         let (components, resources) = sample();
-        let bytes = write(&components, &resources, &[]);
+        let bytes = write(&components, &resources, &[], None);
+        assert!(Archive::open(&bytes).unwrap().primary().is_none());
+        // A primary process past the components.
+        let mut beyond = bytes.clone();
+        beyond[6..8].copy_from_slice(&3_u16.to_le_bytes());
+        assert_eq!(Archive::open(&beyond).unwrap_err(), Error::Malformed);
         let mut unmarked = bytes.clone();
         unmarked[0] = b'X';
         assert_eq!(Archive::open(&unmarked).unwrap_err(), Error::BadMagic);

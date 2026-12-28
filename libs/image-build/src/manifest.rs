@@ -122,6 +122,8 @@ pub struct Manifest {
     pub(crate) withheld: Vec<String>,
     /// Each `role`'s name and the providers it is bound to, in order
     pub(crate) roles: Vec<(String, Vec<Provider>)>,
+    /// The name of the entry `primary` names, started first
+    pub(crate) primary: Option<String>,
 }
 
 impl Manifest {
@@ -135,8 +137,9 @@ impl Manifest {
     /// the platform's drivers): its entries come before the including list's
     /// own, in include order, and it may include further lists. A list included
     /// more than once is merged once, where it is first included. The merged
-    /// list has at most one `nucleus`, and no two of its entries, two resources
-    /// or two roles share a name (the nucleus is named
+    /// list has at most one `nucleus` and one `primary`, which names one of
+    /// its components, programs or drivers, and no two of its entries, two
+    /// resources or two roles share a name (the nucleus is named
     /// [`crate::NUCLEUS_NAME`]).
     ///
     /// # Panics
@@ -151,7 +154,23 @@ impl Manifest {
         }
         manifest.merge(path, include, &mut Vec::new(), &mut merged);
         manifest.check_unique_names(path);
+        manifest.check_primary(path);
         manifest
+    }
+
+    /// Panic if the `primary` of the merged list at `path` names none of its
+    /// components, programs or drivers.
+    fn check_primary(&self, path: &Path) {
+        if let Some(primary) = &self.primary {
+            assert!(
+                self.components
+                    .iter()
+                    .chain(self.drivers.iter().map(|driver| &driver.component))
+                    .any(|entry| entry.name == *primary),
+                "{}: `primary` names `{primary}`, which is no component, program or driver (including the lists it includes)",
+                path.display()
+            );
+        }
     }
 
     /// Append the list at `path`, after the lists it includes. `reading` holds
@@ -205,6 +224,14 @@ impl Manifest {
                         list.path.display()
                     );
                     self.nucleus = Some(binary(node));
+                }
+                "primary" => {
+                    assert!(
+                        self.primary.is_none(),
+                        "{}: a second `primary` (including the lists it includes)",
+                        list.path.display()
+                    );
+                    self.primary = Some(argument(node));
                 }
                 "withhold" => self.withheld.extend(strings(node)),
                 key @ ("privileged" | "cpu-start") => self.pie_entries.push(PieEntry {
@@ -1028,6 +1055,55 @@ mod tests {
         manifest(
             "nucleus-name",
             r#"nucleus { binary "nucleus" }; program "nucleus" { binary "shell" }"#,
+        );
+    }
+
+    /// The primary may be an entry of a list the naming list includes.
+    #[test]
+    fn a_list_names_its_primary_process() {
+        let directory = lists(
+            "primary",
+            &[
+                ("programs.compdl", r#"program "shell" { binary "shell" }"#),
+                (
+                    "image.compdl",
+                    r#"include "programs.compdl"; primary "shell""#,
+                ),
+            ],
+        );
+        assert_eq!(read_including(&directory).primary.as_deref(), Some("shell"));
+        assert!(
+            manifest("no-primary", r#"program "shell" { binary "shell" }"#)
+                .primary
+                .is_none()
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "a second `primary`")]
+    fn an_image_has_one_primary() {
+        let directory = lists(
+            "primaries",
+            &[
+                (
+                    "programs.compdl",
+                    r#"program "shell" { binary "shell" }; primary "shell""#,
+                ),
+                (
+                    "image.compdl",
+                    r#"include "programs.compdl"; primary "shell""#,
+                ),
+            ],
+        );
+        read_including(&directory);
+    }
+
+    #[test]
+    #[should_panic(expected = "`primary` names `shell`, which is no component")]
+    fn the_primary_is_an_entry_of_the_list() {
+        manifest(
+            "unknown-primary",
+            r#"nucleus { binary "nucleus" }; primary "shell""#,
         );
     }
 }

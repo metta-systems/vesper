@@ -66,7 +66,7 @@ use {
         env,
         fs::{self, File},
         path::{Path, PathBuf},
-        process::Command,
+        process::{Command, Stdio},
     },
     toml_edit::{Array, DocumentMut, Item, Table, value},
 };
@@ -381,7 +381,7 @@ pub fn check(settings: &Settings, request: &Virtual, sources: &Path) -> Result<b
         .collect();
     eprintln!(
         "\n{} alruna: {} of {} steps failed, {} dependencies outside the repos' graph",
-        if failed.len() == 0 { "✅" } else { "❌" },
+        if failed.is_empty() { "✅" } else { "❌" },
         failed.len(),
         outcomes.len(),
         findings.len()
@@ -528,6 +528,16 @@ pub fn build_image(settings: &Settings, request: &BuildImage, sources: &Path) ->
         .map(|name| package_directory(&target_dir, name))
         .collect();
     let built = assemble(&packages, "")?;
+    write_boot_archive(
+        &Settings {
+            image: image.as_deref(),
+            roles: &carried_roles(settings.bsp.roles(), &packages)?,
+            ..*settings
+        },
+        &assembling.name,
+        &made_of(here.clone(), root.clone(), &packages),
+        output,
+    )?;
     publish(
         &repos,
         assembler,
@@ -549,6 +559,37 @@ pub fn build_image(settings: &Settings, request: &BuildImage, sources: &Path) ->
         record_path.display()
     );
     Ok(())
+}
+
+/// Write the card's `boot.archive` (components-design.md, the boot archives)
+/// of `settings`' image list into `output`'s target directory, for `repo`:
+/// image-build's `boot-archive`, beside alruna's own binary, reads the list
+/// and the binaries `place` finds as Kickstart's build does.
+///
+/// # Errors
+///
+/// A `boot-archive` that cannot start or that fails.
+fn write_boot_archive(
+    settings: &Settings,
+    repo: &str,
+    place: &Place,
+    output: Output,
+) -> Result<()> {
+    let mut command = Command::new(env::current_exe()?.with_file_name("boot-archive"));
+    command
+        .arg(output.target_dir.join("boot.archive"))
+        .env(
+            "VESPER_ACCEPTED_TARGET",
+            crate::resolve_accepted(settings.bsp, settings.profiles, settings.boards, place)?,
+        )
+        .env(
+            "VESPER_FP_COMPONENTS",
+            settings.hard_float.binaries.join(" "),
+        )
+        .env("VESPER_IMAGE_PROFILE", output.profile_directory())
+        // Its `cargo::` lines are for build scripts; Kickstart's build shows the same warnings.
+        .stdout(Stdio::null());
+    executed(repo, "write boot.archive", settings.shape(command, place)?)
 }
 
 /// Run `command`, step `label` of `repo`, failing when it does.

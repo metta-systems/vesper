@@ -21,8 +21,10 @@ openocd_bin     := env('OPENOCD', '/usr/local/opt/openocd/4d6519593-rtt/bin/open
 _build-drivers board=boards features='' image_features=features:
     "{{ just_executable() }}" _alruna-build '{{ driver_components }}' '{{ board }}' user '{{ if features =~ "qemu" { "qemu" } else { "" } }}' '{{ image_features }}'
 
-# Build Vesper's image for a board set into target/images/kernel-<config>.bin (features: the
-# build variants, '' for hw, 'qemu' for emulation, also 'debug_kernel' and 'test_image').
+# Build Vesper's image for a board set into target/images/kernel-<config>.bin, and the card's
+# archive into target/images/kernel-<config>.archive, which `just sdimage` puts on the card as
+# boot.archive (features: the build variants, '' for hw, 'qemu' for emulation, also
+# 'debug_kernel' and 'test_image').
 # `alruna build-image` builds every repo the image is made of, cuts each into its package and
 # builds the image from the packages, then again from its record, vesper-output.lock
 # (doc/split.md, decisions 20 and 22)
@@ -31,6 +33,7 @@ build board=boards features='' config=(board + (if features == '' { '' } else { 
     {{ alruna }} build-image --boards '{{ board }}' --variants '{{ features }}' --cargo-profile {{ cargo_profile }} --rustflags '{{ extra_rustflags }}{{ stacktrace_rustflags }}'
     @mkdir -p "{{ images_dir }}"
     {{ objcopy }} --strip-all -O binary "{{ target_root / config / target / image_profile / 'kickstart' }}" "{{ images_dir / 'kernel-' + config + '.bin' }}"
+    cp "{{ target_root / config / 'boot.archive' }}" "{{ images_dir / 'kernel-' + config + '.archive' }}"
     @# TODO: print final binary size!
     @echo "{{ok_label}} kernel built for {{ board }}{{ if features != '' { ' [' + features + ']' } else { '' } }}: {{ images_dir / 'kernel-' + config + '.bin' }}"
 

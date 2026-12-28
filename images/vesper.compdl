@@ -46,3 +46,7 @@ program "shell" {
         role "console"
     }
 }
+
+// The process the card's archive, boot.archive, starts first (components-design.md, the boot
+// archives); Kickstart does not read it yet.
+primary "shell"
