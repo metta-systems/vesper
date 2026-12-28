@@ -18,6 +18,7 @@ fp-scan = { workspace = true }
 goblin = { workspace = true }
 kdl = { workspace = true }
 libcomponent-metadata = { workspace = true, features = ["alloc"] }
+lz4hc = { workspace = true }
 
 [lints]
 workspace = true

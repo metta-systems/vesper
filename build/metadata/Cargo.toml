@@ -20,7 +20,10 @@ version = { workspace = true }
 alloc = ["dep:postcard", "dep:serde"]
 
 [dependencies]
+# Unpacks a compressed archive's payload and checks its checksum
+liblz4dec = { workspace = true }
 postcard = { workspace = true, optional = true }
+seahash = { workspace = true }
 serde = { workspace = true, optional = true }
 
 [lints]

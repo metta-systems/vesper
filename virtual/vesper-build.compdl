@@ -7,6 +7,8 @@ repo "vesper-build" {
     crate "tools/makesd" host=#true
     // makesd writes the card's partition table with it, and the filesystem server reads it
     crate "libs/mbr" device-tests=#false
+    // The boot archive's LZ4 block decoder
+    crate "libs/lz4dec" device-tests=#false
     crate "libs/meddle" host=#true
     crate "bin/meddler" host=#true
     crate "tools/if_lsp" host=#true
@@ -24,4 +26,5 @@ repo "vesper-build" {
     cargo-test "if_lsp"
 
     host-test "vesper-mbr" "mbr"
+    host-test "vesper-lz4dec" "lz4dec"
 }

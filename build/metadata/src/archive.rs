@@ -7,16 +7,25 @@
 //! reference once, so the views it hands out read without failing.
 //!
 //! ```text
-//! header | tables of records | strings | pages (each segment and resource
-//!                                        page-aligned, padded to whole pages)
+//! prefix | header | tables of records | strings | pages (each segment and
+//!        ^ the payload                           resource page-aligned,
+//!                                                padded to whole pages)
 //! ```
 //!
+//! The prefix is the magic, the version, the payload's length with
+//! [`COMPRESSED`] in its top bit, and the payload's seahash. A stored archive
+//! (`boot.archive`) may hold its payload compressed, as one LZ4 block;
+//! [`unpack`] writes it out as an archive [`Archive::open`] reads, whose
+//! offsets, counted from the start of the prefix, are those of the
+//! uncompressed archive.
+//!
 //! With the `alloc` feature, `write` builds an archive from owned
-//! `ComponentEntry`s and `ResourceEntry`s.
+//! `ComponentEntry`s and `ResourceEntry`s, and `compressed` packs one.
 
 #[cfg(feature = "alloc")]
 pub use write::{
-    ComponentEntry, ImportEntry, ResourceEntry, SegmentEntry, Settings, ThreadEntry, write,
+    ComponentEntry, ImportEntry, ResourceEntry, SegmentEntry, Settings, ThreadEntry, compressed,
+    write,
 };
 
 /// The first bytes of an archive.
@@ -89,10 +98,31 @@ impl Table {
     }
 }
 
-/// Bytes of the header: magic, version, the `u16` index of the primary
-/// process ([`NO_PRIMARY`] for none), then an `(offset, count)` pair of `u32`
-/// per table.
-const HEADER_BYTES: usize = 8 + TABLES * 8;
+/// Where the prefix holds the `u32` length of the payload, with [`COMPRESSED`]
+/// in its top bit.
+const PAYLOAD_FIELD: usize = 6;
+
+/// Where the prefix holds the `u64` seahash of the uncompressed payload.
+const CHECKSUM_FIELD: usize = 10;
+
+/// Bytes of the prefix, which is never compressed: magic, version, the
+/// payload field and the checksum. The payload starts after it.
+pub const PREFIX_BYTES: usize = 18;
+
+/// The payload field's bit of a payload stored as one LZ4 block, which fills
+/// the rest of the stored archive.
+pub const COMPRESSED: u32 = 1 << 31;
+
+/// Where the header holds the `u16` index of the primary process
+/// ([`NO_PRIMARY`] for none).
+const PRIMARY_FIELD: usize = PREFIX_BYTES;
+
+/// Where the header's `(offset, count)` pair of `u32` per table starts.
+const TABLES_FIELD: usize = PRIMARY_FIELD + 2;
+
+/// Bytes of the prefix and the header: the primary index, then the table
+/// pairs.
+const HEADER_BYTES: usize = TABLES_FIELD + TABLES * 8;
 
 /// The primary index of an archive that names no primary process.
 const NO_PRIMARY: u16 = u16::MAX;
@@ -112,6 +142,12 @@ pub enum Error {
     Unaligned,
     /// A record holds a value no record of its kind may hold
     Malformed,
+    /// Its payload is compressed: [`unpack`] it first
+    Compressed,
+    /// Its compressed payload does not decode to the length its prefix gives
+    Undecodable,
+    /// Its payload's seahash is not the one its prefix gives
+    BadChecksum,
 }
 
 /// What kind of entry a component is in its image list.
@@ -180,8 +216,8 @@ pub enum Extra {
 mod write {
     use {
         super::{
-            ALL_TABLES, Extra, HEADER_BYTES, Kind, MAGIC, NO_PRIMARY, PAGE_BYTES, TABLES, Table,
-            VERSION, table_at, u32_at,
+            ALL_TABLES, CHECKSUM_FIELD, COMPRESSED, Extra, HEADER_BYTES, Kind, MAGIC, NO_PRIMARY,
+            PAGE_BYTES, PAYLOAD_FIELD, PREFIX_BYTES, TABLES, Table, VERSION, table_at, u32_at,
         },
         alloc::{string::String, vec::Vec},
     };
@@ -378,10 +414,12 @@ mod write {
             write_component(&mut writer, component, resources);
         }
 
-        // Header, tables, strings, then the pages on a page boundary.
+        // The prefix (its payload field and checksum filled in last), the header, tables,
+        // strings, then the pages on a page boundary.
         let mut archive = Vec::new();
         archive.extend_from_slice(&MAGIC);
         archive.extend_from_slice(&VERSION.to_le_bytes());
+        archive.resize(PREFIX_BYTES, 0);
         archive.extend_from_slice(&primary.to_le_bytes());
         let mut offset = HEADER_BYTES;
         for table in &writer.tables {
@@ -401,7 +439,38 @@ mod write {
         // relative to the archive.
         rebase_pages(&mut archive, pages_start);
         archive.extend_from_slice(&writer.pages);
+        let payload = length(archive.len() - PREFIX_BYTES);
+        assert!(
+            payload & COMPRESSED == 0,
+            "the archive's payload exceeds 2 GiB"
+        );
+        let checksum = seahash::hash(&archive[PREFIX_BYTES..]);
+        archive[PAYLOAD_FIELD..CHECKSUM_FIELD].copy_from_slice(&payload.to_le_bytes());
+        archive[CHECKSUM_FIELD..PREFIX_BYTES].copy_from_slice(&checksum.to_le_bytes());
         archive
+    }
+
+    /// The stored form of `archive` (one [`write`] made) whose payload is
+    /// compressed into `block`, one LZ4 block: its prefix, marked
+    /// [`COMPRESSED`], then the block. [`super::unpack`] makes `archive` of it.
+    ///
+    /// # Panics
+    ///
+    /// If `archive` is too short for a prefix or already compressed.
+    pub fn compressed(archive: &[u8], block: &[u8]) -> Vec<u8> {
+        let prefix = archive
+            .get(..PREFIX_BYTES)
+            .expect("an archive starts with its prefix");
+        let payload = u32_at(prefix, PAYLOAD_FIELD);
+        assert!(
+            payload & COMPRESSED == 0,
+            "the archive is compressed already"
+        );
+        let mut stored = prefix.to_vec();
+        stored[PAYLOAD_FIELD..CHECKSUM_FIELD]
+            .copy_from_slice(&(payload | COMPRESSED).to_le_bytes());
+        stored.extend_from_slice(block);
+        stored
     }
 
     /// Add `pages_start` to the page offsets of the segment and resource records.
@@ -647,11 +716,70 @@ fn u64_at(bytes: &[u8], at: usize) -> u64 {
 
 /// `(byte offset, record count)` of `table` in the header of `archive`.
 fn table_at(archive: &[u8], table: Table) -> (usize, usize) {
-    let at = 8 + table as usize * 8;
+    let at = TABLES_FIELD + table as usize * 8;
     (
         u32_at(archive, at) as usize,
         u32_at(archive, at + 4) as usize,
     )
+}
+
+/// The payload field of the stored archive `stored`, after checking its magic
+/// and version.
+fn payload(stored: &[u8]) -> Result<u32, Error> {
+    if stored.get(..4) != Some(&MAGIC[..]) {
+        return Err(Error::BadMagic);
+    }
+    if stored.len() < PREFIX_BYTES {
+        return Err(Error::OutOfBounds);
+    }
+    let version = stored
+        .get(4..6)
+        .and_then(|field| field.try_into().ok())
+        .map_or(0, u16::from_le_bytes);
+    if version != VERSION {
+        return Err(Error::UnknownVersion(version));
+    }
+    Ok(u32_at(stored, PAYLOAD_FIELD))
+}
+
+/// The bytes [`unpack`] writes for the stored archive `stored`: its prefix
+/// and its uncompressed payload.
+///
+/// # Errors
+///
+/// A prefix that does not read.
+pub fn unpacked_bytes(stored: &[u8]) -> Result<usize, Error> {
+    Ok(PREFIX_BYTES + (payload(stored)? & !COMPRESSED) as usize)
+}
+
+/// Write the stored archive `stored` into `into`, [`unpacked_bytes`] long,
+/// as an archive [`Archive::open`] reads: its prefix without [`COMPRESSED`],
+/// then its payload, decompressed if it is compressed, copied if not. Checks
+/// the payload's seahash.
+///
+/// # Errors
+///
+/// A prefix that does not read, an `into` of another length
+/// ([`Error::OutOfBounds`]), a compressed payload that does not decode to its
+/// length, or a payload whose seahash is not its prefix's.
+pub fn unpack(stored: &[u8], into: &mut [u8]) -> Result<(), Error> {
+    let payload = payload(stored)?;
+    if into.len() != unpacked_bytes(stored)? {
+        return Err(Error::OutOfBounds);
+    }
+    let (prefix, unpacked) = into.split_at_mut(PREFIX_BYTES);
+    prefix.copy_from_slice(&stored[..PREFIX_BYTES]);
+    prefix[PAYLOAD_FIELD..CHECKSUM_FIELD].copy_from_slice(&(payload & !COMPRESSED).to_le_bytes());
+    let source = &stored[PREFIX_BYTES..];
+    if payload & COMPRESSED == 0 {
+        unpacked.copy_from_slice(source.get(..unpacked.len()).ok_or(Error::OutOfBounds)?);
+    } else if liblz4dec::decompress(source, unpacked) != Ok(unpacked.len()) {
+        return Err(Error::Undecodable);
+    }
+    if seahash::hash(unpacked) != u64_at(stored, CHECKSUM_FIELD) {
+        return Err(Error::BadChecksum);
+    }
+    Ok(())
 }
 
 /// A checked archive, read in place.
@@ -661,28 +789,25 @@ pub struct Archive<'a> {
 }
 
 impl<'a> Archive<'a> {
-    /// Check `bytes` as an archive: its header, that every table lies in it,
-    /// and that every reference of every record is in bounds, every string
-    /// UTF-8, all page data whole pages starting on a page, and every
-    /// resource a component maps in the archive.
+    /// Check `bytes` as an uncompressed archive: its prefix and header, that
+    /// every table lies in it, and that every reference of every record is in
+    /// bounds, every string UTF-8, all page data whole pages starting on a
+    /// page, and every resource a component maps in the archive. It is read
+    /// as long as its prefix says; `bytes` may go on past it (a linker's
+    /// padding). The checksum is [`unpack`]'s to check.
     ///
     /// # Errors
     ///
     /// The first problem found.
     pub fn open(bytes: &'a [u8]) -> Result<Self, Error> {
-        if bytes.get(..4) != Some(&MAGIC[..]) {
-            return Err(Error::BadMagic);
+        let payload = payload(bytes)?;
+        if payload & COMPRESSED != 0 {
+            return Err(Error::Compressed);
         }
-        if bytes.len() < HEADER_BYTES {
-            return Err(Error::OutOfBounds);
-        }
-        let Some(&[low, high]) = bytes.get(4..6) else {
-            return Err(Error::OutOfBounds);
-        };
-        let version = u16::from_le_bytes([low, high]);
-        if version != VERSION {
-            return Err(Error::UnknownVersion(version));
-        }
+        let bytes = bytes
+            .get(..PREFIX_BYTES + payload as usize)
+            .filter(|bytes| bytes.len() >= HEADER_BYTES)
+            .ok_or(Error::OutOfBounds)?;
         let archive = Self { bytes };
         for table in ALL_TABLES {
             let (offset, count) = table_at(bytes, table);
@@ -893,7 +1018,7 @@ impl<'a> Archive<'a> {
     /// The header's primary index, [`NO_PRIMARY`] for none.
     fn primary_index(&self) -> u16 {
         self.bytes
-            .get(6..8)
+            .get(PRIMARY_FIELD..PRIMARY_FIELD + 2)
             .and_then(|field| field.try_into().ok())
             .map_or(NO_PRIMARY, u16::from_le_bytes)
     }
@@ -1314,8 +1439,9 @@ mod tests {
     use {
         super::{
             Archive, ComponentEntry, Error, Extra, ImportEntry, Kind, Link, Mapping, PAGE_BYTES,
-            Provider, Relocation, ResourceEntry, SegmentEntry, Settings, Thread, ThreadEntry,
-            write,
+            PREFIX_BYTES, PRIMARY_FIELD, Provider, Relocation, ResourceEntry, SegmentEntry,
+            Settings, TABLES_FIELD, Table, Thread, ThreadEntry, compressed, u32_at, unpack,
+            unpacked_bytes, write,
         },
         alloc::{borrow::ToOwned, vec::Vec},
     };
@@ -1568,7 +1694,7 @@ mod tests {
         assert!(Archive::open(&bytes).unwrap().primary().is_none());
         // A primary process past the components.
         let mut beyond = bytes.clone();
-        beyond[6..8].copy_from_slice(&3_u16.to_le_bytes());
+        beyond[PRIMARY_FIELD..PRIMARY_FIELD + 2].copy_from_slice(&3_u16.to_le_bytes());
         assert_eq!(Archive::open(&beyond).unwrap_err(), Error::Malformed);
         let mut unmarked = bytes.clone();
         unmarked[0] = b'X';
@@ -1582,25 +1708,92 @@ mod tests {
         );
         // A mapping larger than its resource.
         let mut overreaching = bytes.clone();
-        let mappings = u32::from_le_bytes(overreaching[64..68].try_into().unwrap()) as usize;
+        let mappings = u32_at(&overreaching, pair(Table::Mappings)) as usize;
         overreaching[mappings + 16..mappings + 24]
             .copy_from_slice(&(2 * PAGE_BYTES as u64).to_le_bytes());
         assert_eq!(Archive::open(&overreaching).unwrap_err(), Error::Malformed);
         // A component count larger than its table.
         let mut swollen = bytes.clone();
-        swollen[12..16].copy_from_slice(&1000_u32.to_le_bytes());
+        let count = pair(Table::Components) + 4;
+        swollen[count..count + 4].copy_from_slice(&1000_u32.to_le_bytes());
         assert_eq!(Archive::open(&swollen).unwrap_err(), Error::OutOfBounds);
         // A kind no component has.
         let mut unknown = bytes.clone();
-        let components = u32::from_le_bytes(unknown[8..12].try_into().unwrap()) as usize;
+        let components = u32_at(&unknown, pair(Table::Components)) as usize;
         unknown[components + 100] = 6;
         assert_eq!(Archive::open(&unknown).unwrap_err(), Error::Malformed);
         // A segment whose pages do not start on a page.
         let mut shifted = bytes;
-        let segments = u32::from_le_bytes(shifted[16..20].try_into().unwrap()) as usize;
+        let segments = u32_at(&shifted, pair(Table::Segments)) as usize;
         let at = segments + 24;
         let offset = u32::from_le_bytes(shifted[at..at + 4].try_into().unwrap()) - 8;
         shifted[at..at + 4].copy_from_slice(&offset.to_le_bytes());
         assert_eq!(Archive::open(&shifted).unwrap_err(), Error::Unaligned);
+    }
+
+    /// Where the header's `(offset, count)` pair of `table` is.
+    fn pair(table: Table) -> usize {
+        TABLES_FIELD + table as usize * 8
+    }
+
+    /// `data` as one LZ4 block of literals only, as an encoder writes data it
+    /// finds no match in.
+    fn literal_block(data: &[u8]) -> Vec<u8> {
+        let mut block = Vec::new();
+        if data.len() < 15 {
+            block.push(u8::try_from(data.len()).unwrap() << 4);
+        } else {
+            block.push(0xf0);
+            let mut rest = data.len() - 15;
+            while rest >= 255 {
+                block.push(255);
+                rest -= 255;
+            }
+            block.push(u8::try_from(rest).unwrap());
+        }
+        block.extend_from_slice(data);
+        block
+    }
+
+    /// A stored archive unpacks to the archive it was made of, compressed or
+    /// not; damaged ones are refused.
+    #[test]
+    fn a_stored_archive_unpacks_to_its_archive() {
+        let (components, resources) = sample();
+        let archive = write(&components, &resources, &[], Some(1));
+        let stored = compressed(&archive, &literal_block(&archive[PREFIX_BYTES..]));
+        assert_eq!(Archive::open(&stored).unwrap_err(), Error::Compressed);
+        assert_eq!(unpacked_bytes(&stored), Ok(archive.len()));
+        let mut unpacked = alloc::vec![0; archive.len()];
+        assert_eq!(unpack(&stored, &mut unpacked), Ok(()));
+        assert_eq!(unpacked, archive);
+        // An uncompressed archive is copied, and checked the same.
+        let mut copied = alloc::vec![0; archive.len()];
+        assert_eq!(unpack(&archive, &mut copied), Ok(()));
+        assert_eq!(copied, archive);
+        // A linker's padding after an archive is not read.
+        let mut padded = archive.clone();
+        padded.resize(archive.len() + PAGE_BYTES, 0xaa);
+        assert_eq!(
+            Archive::open(&padded).unwrap().primary().unwrap().name(),
+            "worker"
+        );
+
+        assert_eq!(
+            unpack(&stored, &mut alloc::vec![0; archive.len() - 1]),
+            Err(Error::OutOfBounds)
+        );
+        assert_eq!(
+            unpack(&stored[..stored.len() - 1], &mut unpacked),
+            Err(Error::Undecodable)
+        );
+        let mut flipped = stored.clone();
+        let last = flipped.len() - 1;
+        flipped[last] ^= 1;
+        assert_eq!(unpack(&flipped, &mut unpacked), Err(Error::BadChecksum));
+        let mut flipped_copy = archive;
+        let last = flipped_copy.len() - 1;
+        flipped_copy[last] ^= 1;
+        assert_eq!(unpack(&flipped_copy, &mut copied), Err(Error::BadChecksum));
     }
 }

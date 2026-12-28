@@ -1907,6 +1907,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "lz4"
+version = "1.28.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a20b523e860d03443e98350ceaac5e71c6ba89aea7d960769ec3ce37f4de5af4"
+dependencies = [
+ "lz4-sys",
+]
+
+[[package]]
+name = "lz4-sys"
+version = "1.11.1+lz4-1.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6bd8c0d6c6ed0cd30b3652886bb8711dc4bb01d637a68105a3d5158039b418e6"
+dependencies = [
+ "cc",
+ "libc",
+]
+
+[[package]]
 name = "mach2"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2757,6 +2776,12 @@ version = "0.0.1"
 dependencies = [
  "vesper-devicetree",
 ]
+
+[[package]]
+name = "rust-lz4-flex"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "de79f2dfd2c0b9ed899114be9028255504fb20d453b5db4bd2e6044fa6a50d2f"
 
 [[package]]
 name = "rustc_version"
@@ -3817,7 +3842,9 @@ name = "vesper-component-metadata"
 version = "0.0.1"
 dependencies = [
  "postcard",
+ "seahash",
  "serde",
+ "vesper-lz4dec",
 ]
 
 [[package]]
@@ -3923,6 +3950,7 @@ dependencies = [
  "fp-scan",
  "goblin",
  "kdl",
+ "rust-lz4-flex",
  "vesper-component-metadata",
 ]
 
@@ -4024,6 +4052,13 @@ version = "0.0.1"
 dependencies = [
  "log-interface",
  "vesper-io-channel",
+]
+
+[[package]]
+name = "vesper-lz4dec"
+version = "0.0.1"
+dependencies = [
+ "lz4",
 ]
 
 [[package]]

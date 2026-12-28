@@ -150,6 +150,7 @@ members = [
   "libs/log",
   "libs/log-protocol",
   "libs/machine",
+  "libs/lz4dec",
   "libs/mapping",
   "libs/mbr",
   "libs/meddle",
@@ -314,6 +315,7 @@ liblocal-irq = { path = "libs/local-irq", package = "vesper-local-irq" }
 liblocking = { path = "libs/locking", package = "vesper-locking" }
 liblog = { path = "libs/log", package = "vesper-log" }
 libmachine = { path = "libs/machine", package = "vesper-machine" }
+liblz4dec = { path = "libs/lz4dec", package = "vesper-lz4dec" }
 libmapping = { path = "libs/mapping", package = "vesper-mapping" }
 libmbr = { path = "libs/mbr", package = "vesper-mbr" }
 libmeddle = { path = "libs/meddle", package = "metta-meddle" }
@@ -407,6 +409,11 @@ crossterm = { version = "0.29", features = ["event-stream"] }
 # behind master, and releases are rare.
 fatfs = { version = "0.4", default-features = false, features = ["std", "alloc", "lfn"], git = "https://github.com/rafalh/rust-fatfs.git", branch = "master" }
 kdl = { version = "6.7", default-features = false }
+# The reference LZ4 (liblz4) lz4dec's host tests compare against
+lz4 = { version = "1.28" }
+# image-build compresses boot.archive with its LZ4HC: a fork of lz4_flex carrying lz4_flex#244,
+# until lz4_flex releases it. Its safe encoder and decoder only.
+lz4hc = { package = "rust-lz4-flex", version = "0.14", default-features = false, features = ["std", "safe-encode", "safe-decode"] }
 # alruna reads the components' build settings from `cargo metadata`
 serde_json = { version = "1" }
 # alruna writes the root manifests of the virtual workspaces

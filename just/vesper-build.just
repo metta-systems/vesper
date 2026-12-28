@@ -164,7 +164,7 @@ _host-test package test features='host-tests' cfgs='': _alruna
     cargo test -p {{ package }} --features={{ features }} --test {{ test }}
 
 # vesper-build's host tests
-_test-host-vesper-build: _test-alruna-host _test-makesd-host _test-fp-scan-host _test-metta-meddle (_host-test 'vesper-mbr' 'mbr')
+_test-host-vesper-build: _test-alruna-host _test-makesd-host _test-fp-scan-host _test-metta-meddle (_host-test 'vesper-mbr' 'mbr') (_host-test 'vesper-lz4dec' 'lz4dec')
 
 _test-vesper-build: _test-host-vesper-build
 
@@ -195,7 +195,7 @@ _host-clippy package test features='host-tests' cfgs='': _alruna
       -- --deny warnings --allow deprecated
 
 # vesper-build's host lints
-_clippy-host-vesper-build: _clippy-metta-meddle _clippy-build-tools (_host-clippy 'vesper-mbr' 'mbr')
+_clippy-host-vesper-build: _clippy-metta-meddle _clippy-build-tools (_host-clippy 'vesper-mbr' 'mbr') (_host-clippy 'vesper-lz4dec' 'lz4dec')
 
 # Lint the Meddle interface compiler (library, meddler and tests)
 _clippy-metta-meddle:

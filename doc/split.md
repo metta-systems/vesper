@@ -30,8 +30,9 @@ Each open item has a label (`2a`, `6a`, ...); work and prompts refer to it by th
 
 - **2a** The archive is still compiled into the image through a generated `components.rs`. In step 6 it keeps only the boot set, and the rest moves to `boot.archive` on the card (decision 25). Done so far:
   - `alruna build-image` writes `boot.archive` with image-build's `boot-archive`, without Kickstart's build: every entry of the image list, without the boot set, with the process the list names `primary` in its header ([the boot archives](agentic/components-design.md#the-boot-archives)).
+  - Its payload is LZ4-compressed ([COMPONENTS-59](agentic/components-design.md#components-59-bootarchive-is-lz4-compressed-and-unpacked-whole)), to about 38% of its size.
   - `just build` puts it beside the kernel as `target/images/kernel-<config>.archive`, and `just sdimage` puts it on the card as `boot.archive`.
-  - Kickstart does not read it yet.
+  - Kickstart does not read it yet: chainboot does not send it, and Kickstart does not unpack it.
 - **2b** Assembly does not check which SDK version a component was built with. There is nothing to record until the SDK has a repo and versions of its own. A package already records the version of every repo of its closure, `vesper-rig` among them, and assembly refuses packages that disagree (decision 17); until the split, that version is the tree's commit.
 
 ### Step 4: prove the boundaries

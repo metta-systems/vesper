@@ -1146,24 +1146,43 @@ pub fn bundle_components_replacing(manifest: &str, replacements: &[(&str, &str)]
 
 /// Write the card's `boot.archive` (components-design.md, the boot archives)
 /// to `path`: every entry of the image list handed in [`IMAGE_VARIABLE`],
-/// without Kickstart's boot set, with the list's `primary`. It takes the
-/// settings Kickstart's build takes, from the same variables, and checks the
-/// entries as [`bundle_components`] does.
+/// without Kickstart's boot set, with the list's `primary`, its payload
+/// compressed at [`BOOT_ARCHIVE_LEVEL`]. It takes the settings Kickstart's
+/// build takes, from the same variables, checks the entries as
+/// [`bundle_components`] does, and checks that the file unpacks to the
+/// archive.
 ///
 /// # Panics
 ///
-/// On whatever fails Kickstart's build of the same list.
+/// On whatever fails Kickstart's build of the same list, or a file that
+/// does not unpack to its archive.
 pub fn write_boot_archive(path: &Path) {
     let manifest = Manifest::read(&handed_image(), &list_directories(), &bsp_roles());
     let (archived, resources) = archive_entries(&manifest);
-    write_archive(
-        path,
+    let bytes = checked_archive(
         &archived,
         &resources,
         &manifest.withheld,
         manifest.primary.as_deref(),
     );
+    let block =
+        lz4hc::block::compress_hc_to_vec(&bytes[archive::PREFIX_BYTES..], BOOT_ARCHIVE_LEVEL);
+    let stored = archive::compressed(&bytes, &block);
+    let mut unpacked = vec![0; bytes.len()];
+    archive::unpack(&stored, &mut unpacked)
+        .unwrap_or_else(|error| panic!("the compressed archive does not unpack: {error:?}"));
+    assert!(
+        unpacked == bytes,
+        "the compressed archive unpacks to another archive"
+    );
+    fs::write(path, &stored)
+        .unwrap_or_else(|error| panic!("cannot write {}: {error}", path.display()));
 }
+
+/// The LZ4HC level `boot.archive` is compressed at: the highest, whose output
+/// the reference liblz4's matches in size (components-design.md, the boot
+/// archives).
+const BOOT_ARCHIVE_LEVEL: u8 = 12;
 
 /// Bundle the entries of `manifest`, with `replacements` as
 /// [`bundle_components_replacing`].
@@ -1177,14 +1196,15 @@ fn bundle(mut manifest: Manifest, replacements: &[(&str, &str)]) {
         }
     }
     let (archived, resources) = archive_entries(&manifest);
-    let length = write_archive(
-        &out_dir().join("archive.bin"),
+    let bytes = checked_archive(
         &archived,
         &resources,
         &manifest.withheld,
         manifest.primary.as_deref(),
     );
-    render_components(length);
+    fs::write(out_dir().join("archive.bin"), &bytes)
+        .unwrap_or_else(|error| panic!("cannot write archive.bin: {error}"));
+    render_components(bytes.len());
 }
 
 /// The archive entries of `manifest`, in the order of [`bundle_components`],
@@ -1319,16 +1339,14 @@ fn archive_entries(
     (archived, archived_resources)
 }
 
-/// Write an archive (`doc/split.md`, decision 10) of `components` whose
-/// primary process is the one named `primary` to `path`, checking that it
-/// reads back with every entry; returns its length.
-fn write_archive(
-    path: &Path,
+/// The archive (`doc/split.md`, decision 10) of `components` whose primary
+/// process is the one named `primary`, checked to read back with every entry.
+fn checked_archive(
     components: &[archive::ComponentEntry],
     resources: &[archive::ResourceEntry],
     withheld: &[String],
     primary: Option<&str>,
-) -> usize {
+) -> Vec<u8> {
     let primary_index = primary.map(|name| {
         components
             .iter()
@@ -1360,9 +1378,7 @@ fn write_archive(
             component.name
         );
     }
-    fs::write(path, &bytes)
-        .unwrap_or_else(|error| panic!("cannot write {}: {error}", path.display()));
-    bytes.len()
+    bytes
 }
 
 /// The entry address of `component` (read as `image`): its `entry` symbol, or
