@@ -25,8 +25,10 @@ impl HardFloat {
     /// # Errors
     ///
     /// When cargo fails or a `hard-float` setting is malformed.
-    pub fn read() -> Result<Self> {
-        Self::parse(&metadata(Command::new("cargo"))?)
+    pub fn read(root: &std::path::Path) -> Result<Self> {
+        let mut cargo = Command::new("cargo");
+        cargo.current_dir(root);
+        Self::parse(&metadata(cargo)?)
     }
 
     /// The hard-float components of `json`, the output of `cargo metadata

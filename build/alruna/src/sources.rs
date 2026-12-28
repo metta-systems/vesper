@@ -6,7 +6,8 @@
 //! source "metta-doom" path="userspace/wood" git="git@github.com:metta-systems/vesper-doom.git" ref="main"
 //! ```
 //!
-//! `ref` is a branch, a tag or a full commit id. Before every build of a
+//! A `local "name" path="../checkout"` entry uses an existing workspace as-is.
+//! For a managed source, `ref` is a branch, a tag or a full commit id. Before every build of a
 //! source, alruna clones it when it is missing and otherwise brings it to its
 //! ref ([`Source::update`]).
 //!
@@ -39,10 +40,14 @@ pub struct Source {
     pub name: String,
     /// Where it is checked out, relative to the tree's root
     pub path: PathBuf,
-    /// Where it is cloned from
-    pub git: String,
-    /// The branch, tag or full commit id it is kept at
-    pub reference: String,
+    /// Local development workspaces have no remote to update.
+    pub remote: Option<Remote>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Remote {
+    git: String,
+    reference: String,
 }
 
 /// The sources of the list, and the URL they name this tree by.
@@ -70,19 +75,25 @@ impl Sources {
             match node.name().value() {
                 "tree" if tree.is_none() => tree = Some(property("git")?),
                 "tree" => bail!("two `tree` nodes"),
-                "source" => {
+                "source" | "local" => {
                     let [name] = exactly(arguments(node)?, "`source` takes one name")?;
                     if list.iter().any(|source| source.name == name) {
                         bail!("two sources are named `{name}`");
                     }
                     list.push(Source {
                         path: PathBuf::from(property("path")?),
-                        git: property("git")?,
-                        reference: property("ref")?,
+                        remote: if node.name().value() == "local" {
+                            None
+                        } else {
+                            Some(Remote {
+                                git: property("git")?,
+                                reference: property("ref")?,
+                            })
+                        },
                         name,
                     });
                 }
-                other => bail!("unknown node `{other}` (tree, source)"),
+                other => bail!("unknown node `{other}` (tree, source, local)"),
             }
         }
         Ok(Self {
@@ -291,16 +302,22 @@ impl Source {
     /// When git fails, or the checkout cannot be brought to the ref.
     pub fn update(&self, checkout: &Path) -> Result<()> {
         let name = &self.name;
-        let reference = &self.reference;
+        let Some(Remote {
+            git: url,
+            reference,
+        }) = &self.remote
+        else {
+            if !checkout.join("Cargo.toml").is_file() {
+                bail!("missing local workspace at {}", checkout.display());
+            }
+            return Ok(());
+        };
         let commit = is_commit(reference);
         if !checkout.exists() {
-            eprintln!("🎭 alruna: {name}: cloning {} at {reference}", self.git);
+            eprintln!("🎭 alruna: {name}: cloning {url} at {reference}");
             let destination = checkout.display().to_string();
             if commit {
-                git(
-                    None,
-                    &["clone", "--recurse-submodules", &self.git, &destination],
-                )?;
+                git(None, &["clone", "--recurse-submodules", url, &destination])?;
                 git(Some(checkout), &["checkout", "--detach", reference])?;
                 git(
                     Some(checkout),
@@ -314,7 +331,7 @@ impl Source {
                         "--recurse-submodules",
                         "--branch",
                         reference,
-                        &self.git,
+                        url,
                         &destination,
                     ],
                 )?;
@@ -326,21 +343,21 @@ impl Source {
             reference.clone()
         } else {
             let output = Command::new("git")
-                .args(["ls-remote", &self.git])
+                .args(["ls-remote", url])
                 .args(remote_refs(reference))
                 .output()
                 .context("running git ls-remote")?;
             if !output.status.success() {
                 eprintln!(
                     "⚠️ alruna: warning: {name}: {} cannot be reached, building {} as it is: {}",
-                    self.git,
+                    url,
                     checkout.display(),
                     String::from_utf8_lossy(&output.stderr).trim()
                 );
                 return Ok(());
             }
             remote_commit(&String::from_utf8_lossy(&output.stdout), reference)
-                .with_context(|| format!("{}: no branch or tag `{reference}`", self.git))?
+                .with_context(|| format!("{url}: no branch or tag `{reference}`"))?
         };
         let head = git(Some(checkout), &["rev-parse", "HEAD"])?;
         if head == wanted {
@@ -540,9 +557,19 @@ mod tests {
         assert_eq!(sources.tree, "https://example.org/tree.git");
         let doom = sources.source("doom").unwrap();
         assert_eq!(doom.path, PathBuf::from("userspace/wood"));
-        assert_eq!(doom.git, "git@example.org:doom.git");
-        assert_eq!(doom.reference, "main");
+        let remote = doom.remote.as_ref().unwrap();
+        assert_eq!(remote.git, "git@example.org:doom.git");
+        assert_eq!(remote.reference, "main");
         sources.source("other").unwrap_err();
+    }
+
+    #[test]
+    fn local_sources_only_check_the_workspace_exists() {
+        let sources = Sources::parse("tree git=\"t\"\nlocal \"app\" path=\".\"").unwrap();
+        let app = sources.source("app").unwrap();
+        assert!(app.remote.is_none());
+        app.update(&app.path).unwrap();
+        assert!(app.update(&app.path.join("missing-workspace")).is_err());
     }
 
     #[test]

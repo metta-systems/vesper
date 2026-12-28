@@ -690,8 +690,8 @@ fn main() -> Result<ExitCode> {
     let profiles = Profiles::parse(&read(&arguments.profiles)?)
         .with_context(|| format!("in {}", arguments.profiles.display()))?;
 
-    let hard_float = HardFloat::read()?;
     let root = env::current_dir()?;
+    let hard_float = HardFloat::read(&root)?;
     let roles = bsp_roles(&bsp, &root)?;
     let image = arguments
         .image
@@ -747,8 +747,28 @@ fn main() -> Result<ExitCode> {
         }
         Action::Build(build) => {
             let place = Place::of(build.source.as_deref(), &arguments.sources)?;
+            // Select the profile from the workspace we actually build. When
+            // bundling, image-build also needs external binary locations.
+            let mut components = if build.source.is_some() {
+                HardFloat::read(&place.root)?
+            } else {
+                hard_float.clone()
+            };
+            if build.profile == "kickstart" {
+                for checkout in place.lists.iter().filter(|path| **path != place.root) {
+                    if checkout.join("Cargo.toml").is_file() {
+                        components
+                            .binaries
+                            .extend(HardFloat::read(checkout)?.binaries);
+                    }
+                }
+            }
+            let settings = Settings {
+                hard_float: &components,
+                ..settings(&build.boards, true)
+            };
             let mut succeeded = true;
-            for command in settings(&build.boards, true).cargo_builds(&build, &place)? {
+            for command in settings.cargo_builds(&build, &place)? {
                 succeeded = succeeded && execute(command)?;
             }
             succeeded
