@@ -14,6 +14,13 @@
 //! image and then its seahash checksum as a little-endian `u64`, and chainboot says
 //! `OK` (or `ERR …` and waits again).
 //!
+//! `boot.archive` follows the same way: its size, `0` when the host sends none
+//! (Kickstart then uses the card's), then, when it is not `0`, its bytes and its
+//! checksum, each answered `OK` or `ERR …` as for the kernel. Chainboot receives
+//! it page-aligned after its own stack, above the kernel's load window, and
+//! answers `ERR …` for a size that does not fit the RAM there, or that would
+//! cover the device tree.
+//!
 //! # The rate request
 //!
 //! Instead of the size, the host may first ask for a faster rate with a
@@ -53,13 +60,15 @@
 //!
 //! # The handoff
 //!
-//! At the jump chainboot leaves [`handoff_registers`] in `x1` and `x2`:
-//! [`HANDOFF_MAGIC`] and the rate the UART is at. The firmware's stub and QEMU's
-//! boot code enter a kernel with both zero (the arm64 boot protocol reserves them),
-//! so a kernel that finds the magic ([`kept_rate`]) knows chainboot set the UART
-//! up and negotiated its rate with the host: it keeps the UART as it is and skips
-//! the console negotiation below. Kickstart reads them through `libboot`'s
-//! `loader_registers`.
+//! At the jump chainboot leaves [`handoff_registers`] in `x1` to `x4`:
+//! [`HANDOFF_MAGIC`], the rate the UART is at, and where `boot.archive` lies, its
+//! start and its length as received, both zero when the host sent none. The
+//! firmware's stub and QEMU's boot code enter a kernel with them zero (the arm64
+//! boot protocol reserves them), so a kernel that finds the magic ([`kept_rate`])
+//! knows chainboot set the UART up and negotiated its rate with the host: it keeps
+//! the UART as it is and skips the console negotiation below. Kickstart reads them
+//! through `libboot`'s `loader_registers`, and unpacks the archive
+//! [`handed_archive`] names.
 //!
 //! # The console negotiation
 //!
@@ -93,7 +102,7 @@
 
 #![no_std]
 
-use core::{fmt, time::Duration};
+use core::{fmt, ops::Range, time::Duration};
 
 /// The rate chainboot starts at, and waits for the host at, unless a rate request
 /// was just accepted.
@@ -180,23 +189,36 @@ const _: () = assert!(
 /// What chainboot leaves in `x1` at the jump to the kernel: `BAUDKEEP` in ASCII.
 pub const HANDOFF_MAGIC: u64 = u64::from_le_bytes(*b"BAUDKEEP");
 
-/// What chainboot leaves in `x1` and `x2` at the jump to the kernel, the UART at
-/// `rate` baud.
+/// What chainboot leaves in `x1` to `x4` at the jump to the kernel, the UART at
+/// `rate` baud and `boot.archive`, if the host sent it, at `archive`.
 #[must_use]
-pub fn handoff_registers(rate: u32) -> [u64; 2] {
-    [HANDOFF_MAGIC, u64::from(rate)]
+pub fn handoff_registers(rate: u32, archive: Option<Range<u64>>) -> [u64; 4] {
+    let Range { start, end } = archive.unwrap_or(0..0);
+    [HANDOFF_MAGIC, u64::from(rate), start, end - start]
 }
 
-/// The rate chainboot left the UART at, when `x1` and `x2` at the kernel's entry
+/// The rate chainboot left the UART at, when `x1` to `x4` at the kernel's entry
 /// are its handoff; `None` for anything else, such as the zeros the firmware
 /// leaves.
 #[must_use]
-pub fn kept_rate(registers: [u64; 2]) -> Option<u32> {
-    let [magic, rate] = registers;
+pub fn kept_rate(registers: [u64; 4]) -> Option<u32> {
+    let [magic, rate, ..] = registers;
     if magic != HANDOFF_MAGIC {
         return None;
     }
     u32::try_from(rate).ok().filter(|rate| *rate != 0)
+}
+
+/// Where `boot.archive` lies as chainboot received it, when `x1` to `x4` at the
+/// kernel's entry are its handoff and the host sent one; `None` otherwise, and
+/// for a range that wraps around.
+#[must_use]
+pub fn handed_archive(registers: [u64; 4]) -> Option<Range<u64>> {
+    let [magic, _rate, start, length] = registers;
+    if magic != HANDOFF_MAGIC || length == 0 {
+        return None;
+    }
+    Some(start..start.checked_add(length)?)
 }
 
 /// What a kernel started without chainboot sends while it offers the host a

@@ -207,6 +207,45 @@ impl<'i, 'dt> DeviceTree<'i, 'dt> {
             .filter(|region| region.size != 0)
     }
 
+    /// Whether a loader may put something at `region`: it lies in one memory
+    /// node's range, clear of the blob itself, the `/memreserve/` entries and
+    /// the `no-map` reservations.
+    ///
+    /// # Errors
+    ///
+    /// Which of these it is not.
+    pub fn check_free_ram(&self, region: Region) -> Result<(), &'static str> {
+        let end = region
+            .start
+            .checked_add(region.size)
+            .ok_or("it wraps around the address space")?;
+        let overlaps = |other: Region| {
+            region.start < other.start.saturating_add(other.size) && other.start < end
+        };
+        let blob = self.index.fdt().buf();
+        let blob = Region {
+            start: blob.as_ptr().addr() as u64,
+            size: blob.len() as u64,
+        };
+        if overlaps(blob) {
+            return Err("it covers the device tree");
+        }
+        if self
+            .reserved_memory()
+            .chain(self.no_map_reserved_memory())
+            .any(overlaps)
+        {
+            return Err("it covers reserved memory");
+        }
+        if !self
+            .memory()
+            .any(|ram| ram.start <= region.start && end <= ram.start.saturating_add(ram.size))
+        {
+            return Err("it is not in RAM");
+        }
+        Ok(())
+    }
+
     /// Every translated `reg` entry of every node that is not memory: neither
     /// a `/memory` node nor a `/reserved-memory` region, which is RAM, nor a
     /// `simple-framebuffer`, whose `reg` is the framebuffer the firmware left

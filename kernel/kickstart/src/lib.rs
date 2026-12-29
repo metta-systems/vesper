@@ -16,6 +16,7 @@
 #![allow(unused)]
 #![feature(format_args_nl)]
 
+mod boot_archive;
 mod boot_info;
 pub mod bootstrap;
 mod cores;
@@ -127,12 +128,21 @@ pub fn kickstart_init_el2(dtb: u32, run_entry: u64) -> ! {
     // SAFETY: Unsafe
     let free_start = unsafe { __FREE_MEMORY_START.get() as u64 };
 
+    // boot.archive, when chainboot handed it over, unpacks after itself: the
+    // boot allocator starts after that, at the alignment `free_start` has.
+    let loader_registers = libboot::arch::aarch64::boot::loader_registers();
+    let handed_archive = boot_archive::locate(loader_registers, free_start);
+    let allocator_start = match &handed_archive {
+        Some(Ok(handed)) => handed.end().div_ceil(2 << 20) * (2 << 20),
+        _ => free_start,
+    };
+
     let memory_size = 256 * 1024 * 1024;
-    let mut allocator = BootAllocator::new(PhysAddr::new(free_start), memory_size);
+    let mut allocator = BootAllocator::new(PhysAddr::new(allocator_start), memory_size);
     let memory_end = allocator.end();
     semi::println!(
         "🥾 Created BootAllocator {memory_size} @ {:#016x}",
-        free_start
+        allocator_start
     );
 
     // ─────────────────────────────────────────────────────────────────────
@@ -158,7 +168,7 @@ pub fn kickstart_init_el2(dtb: u32, run_entry: u64) -> ! {
         .and_then(libdevicetree::DeviceTree::boot_hardware);
     let guessed = libboot_uart::guess_boot_hardware().filter(|_| hardware.is_none());
     let console = early_console::start(
-        libboot::arch::aarch64::boot::loader_registers(),
+        loader_registers,
         hardware.or(guessed.map(|(_, hardware)| hardware)),
     );
     crate::early_println!("🥾 started");
@@ -251,6 +261,16 @@ pub fn kickstart_init_el2(dtb: u32, run_entry: u64) -> ! {
         )
         .expect("cannot reserve the retained init execution stack");
     });
+
+    // Before anything allocates outside the boot allocator: the archive and
+    // where it unpacks to stay free memory.
+    if let Some(handed) = handed_archive
+        && let Err(why) = handed.and_then(|handed| boot_archive::unpack(&handed, &device_tree))
+    {
+        crate::early_println!("🥾 Cannot use the boot.archive chainboot handed over: {why:?}");
+        early_console::hand_over();
+        panic!("🥾 bad boot.archive from chainboot: {why:?}")
+    }
 
     // 5. Also list memreserve entries, and remove then from allocator regions?
     // From FDT dump:

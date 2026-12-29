@@ -9,28 +9,44 @@ fn the_handoff_is_these_registers() {
     // `BAUDKEEP` read as a little-endian u64.
     assert_eq!(HANDOFF_MAGIC, 0x5045_454b_4455_4142);
     assert_eq!(
-        handoff_registers(1_500_000),
-        [0x5045_454b_4455_4142, 1_500_000]
+        handoff_registers(1_500_000, None),
+        [0x5045_454b_4455_4142, 1_500_000, 0, 0]
+    );
+    // The archive as its start and its length.
+    assert_eq!(
+        handoff_registers(115_200, Some(0x210_0000..0x215_8f3d)),
+        [HANDOFF_MAGIC, 115_200, 0x210_0000, 0x5_8f3d]
     );
 }
 
 #[test]
-fn a_handoff_keeps_its_rate() {
+fn a_handoff_keeps_its_rate_and_its_archive() {
     for rate in [115_200, 1_500_000, 2_000_000, u32::MAX] {
-        assert_eq!(kept_rate(handoff_registers(rate)), Some(rate));
+        assert_eq!(kept_rate(handoff_registers(rate, None)), Some(rate));
+        assert_eq!(handed_archive(handoff_registers(rate, None)), None);
+        let registers = handoff_registers(rate, Some(0x210_0000..0x215_8f3d));
+        assert_eq!(kept_rate(registers), Some(rate));
+        assert_eq!(handed_archive(registers), Some(0x210_0000..0x215_8f3d));
     }
 }
 
 #[test]
 fn what_the_firmware_leaves_is_no_handoff() {
-    // The firmware's stub and QEMU's boot code zero x1 and x2.
-    assert_eq!(kept_rate([0, 0]), None);
+    // The firmware's stub and QEMU's boot code zero x1 to x4.
+    assert_eq!(kept_rate([0; 4]), None);
+    assert_eq!(handed_archive([0; 4]), None);
     // The magic with no rate, or a rate that is not one.
-    assert_eq!(kept_rate([HANDOFF_MAGIC, 0]), None);
-    assert_eq!(kept_rate([HANDOFF_MAGIC, 1 << 32]), None);
-    // A rate without the magic.
-    assert_eq!(kept_rate([0, 115_200]), None);
-    assert_eq!(kept_rate([HANDOFF_MAGIC ^ 1, 115_200]), None);
+    assert_eq!(kept_rate([HANDOFF_MAGIC, 0, 0, 0]), None);
+    assert_eq!(kept_rate([HANDOFF_MAGIC, 1 << 32, 0, 0]), None);
+    // A rate or an archive without the magic.
+    assert_eq!(kept_rate([0, 115_200, 0, 0]), None);
+    assert_eq!(kept_rate([HANDOFF_MAGIC ^ 1, 115_200, 0, 0]), None);
+    assert_eq!(handed_archive([0, 115_200, 0x210_0000, 0x1000]), None);
+    // An archive range that wraps around.
+    assert_eq!(
+        handed_archive([HANDOFF_MAGIC, 115_200, u64::MAX - 0xfff, 0x2000]),
+        None
+    );
 }
 
 #[test]

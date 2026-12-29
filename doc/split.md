@@ -22,7 +22,7 @@ Each open item has a label (`2a`, `6a`, ...); work and prompts refer to it by th
 | 1 | **4** Prove the boundaries | done 2026-12-23: `just virtual-check` passes every step, and `just test` passes |
 | 2 | **5** Assembly in `alruna` | fetching Wood, packages, the lock file, building from a lock (decisions 14, 16–18), **5c** and **5d** are done; **5b** waits for **2a** and step 6 (decision 19) |
 | 3 | **6a–6e** Boot set and system volume | **6a** is done; **6b** is half done (components load on invocations, Kickstart's wiring does not run in userspace yet); **6c**–**6e** are not started |
-| 4 | **2a** The archive as a separate boot file | `boot.archive` is built and put on the card; Kickstart still links everything in and does not read it; the rest comes with 6 |
+| 4 | **2a** The archive as a separate boot file | `boot.archive` is built and put on the card; Kickstart still links everything in and only checks the copy chainboot sends; the rest comes with 6 |
 | 5 | **7a, 7b**, then **8** The split | **7b** is half done (the recipes are split by repo, the workspace-wide ones are not); **7a** and **8** after 5 and 6 |
 | — | **2b** SDK version check at assembly | waits for an SDK repo (step 8) |
 
@@ -32,7 +32,7 @@ Each open item has a label (`2a`, `6a`, ...); work and prompts refer to it by th
   - `alruna build-image` writes `boot.archive` with image-build's `boot-archive`, without Kickstart's build: every entry of the image list, without the boot set, with the process the list names `primary` in its header ([the boot archives](agentic/components-design.md#the-boot-archives)).
   - Its payload is LZ4-compressed ([COMPONENTS-59](agentic/components-design.md#components-59-bootarchive-is-lz4-compressed-and-unpacked-whole)), to about 38% of its size.
   - `just build` puts it beside the kernel as `target/images/kernel-<config>.archive`, and `just sdimage` puts it on the card as `boot.archive`.
-  - Kickstart does not read it yet: chainboot does not send it, and Kickstart does not unpack it.
+  - `just boot` sends it through chainboot, and Kickstart unpacks and checks it ([COMPONENTS-60](agentic/components-design.md#components-60-chainboot-sends-bootarchive-after-the-kernel)). Nothing loads from it yet, and Kickstart does not read the card's copy.
 - **2b** Assembly does not check which SDK version a component was built with. There is nothing to record until the SDK has a repo and versions of its own. A package already records the version of every repo of its closure, `vesper-rig` among them, and assembly refuses packages that disagree (decision 17); until the split, that version is the tree's commit.
 
 ### Step 4: prove the boundaries

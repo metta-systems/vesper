@@ -788,6 +788,46 @@ mod tests {
     }
 
     #[test]
+    fn free_ram_is_in_memory_and_clear_of_reservations_and_the_blob() {
+        // The Pi 5 tree: RAM at 0..0x2800_0000, TF-A's no-map 0..0x8_0000.
+        with_tree(RPI5, |tree| {
+            let region = |start, size| Region { start, size };
+            assert_eq!(tree.check_free_ram(region(0x200_0000, 0x10_0000)), Ok(()));
+            assert_eq!(
+                tree.check_free_ram(region(0x2800_0000 - 0x1000, 0x1000)),
+                Ok(())
+            );
+            assert_eq!(
+                tree.check_free_ram(region(0x7_f000, 0x2000)),
+                Err("it covers reserved memory")
+            );
+            assert_eq!(
+                tree.check_free_ram(region(0x2800_0000 - 0x1000, 0x2000)),
+                Err("it is not in RAM")
+            );
+            assert_eq!(
+                tree.check_free_ram(region(u64::MAX - 0xfff, 0x2000)),
+                Err("it wraps around the address space")
+            );
+            let blob = tree.index().fdt().buf();
+            assert_eq!(
+                tree.check_free_ram(region(blob.as_ptr().addr() as u64 + 8, 1)),
+                Err("it covers the device tree")
+            );
+        });
+        // A tree whose memory node the firmware has not filled in has no RAM.
+        with_tree(RPI3, |tree| {
+            assert_eq!(
+                tree.check_free_ram(Region {
+                    start: 0x200_0000,
+                    size: 0x1000
+                }),
+                Err("it is not in RAM")
+            );
+        });
+    }
+
+    #[test]
     fn no_map_reserved_memory_lists_resident_firmware_only() {
         // The Pi 5 keeps TF-A in its low 512 KiB; its disabled, empty bootloader
         // nvram nodes and the run-time CMA pool are no reservations.

@@ -124,10 +124,10 @@ impl fmt::Display for Console {
 
 /// Open the early console on `hardware`'s UART (the device tree's, or guessed
 /// from the core's type when the tree cannot be read): keep chainboot's UART
-/// when `loader_registers` (`x1` and `x2` at entry) hold its handoff,
+/// when `loader_registers` (`x1` to `x4` at entry) hold its handoff,
 /// otherwise set the UART up and negotiate its rate with the host. Say how it
 /// went.
-pub fn start(loader_registers: [u64; 2], hardware: Option<BootHardware>) -> Console {
+pub fn start(loader_registers: [u64; 4], hardware: Option<BootHardware>) -> Console {
     let Some(hardware) = hardware else {
         return Console::NoUart {
             why: "neither the device tree nor the core's type names a PL011",

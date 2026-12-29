@@ -55,6 +55,17 @@ pub fn mmu_state() -> &'static str {
 /// received here and jumped to.
 pub const KERNEL_LOAD_ADDRESS: u64 = 0x8_0000;
 
+/// Where chainboot receives `boot.archive`: page-aligned after its own stack
+/// (the linker script's `__ARCHIVE_START`).
+#[must_use]
+pub fn archive_load_address() -> u64 {
+    unsafe extern "C" {
+        static __ARCHIVE_START: UnsafeCell<()>;
+    }
+    // SAFETY: only the symbol's address is taken.
+    unsafe { __ARCHIVE_START.get() as u64 }
+}
+
 /// The console UART, attached in [`init`] at the address the device tree gives:
 /// the MMU is off, or the map is flat, so the address is the physical one, and
 /// nothing else uses the UART.
@@ -87,7 +98,6 @@ unsafe fn index_device_tree(dtb: u32) -> Result<DeviceTree<'static, 'static>, &'
 }
 
 /// What bring-up found out.
-#[derive(Clone, Copy, Debug)]
 pub struct Bringup {
     /// The board the device tree describes, or why the tree could not be read
     /// (the console is then the one of the board the core's type points to).
@@ -96,6 +106,8 @@ pub struct Bringup {
     pub clock_state: ClockState,
     /// The board's revision code, if the firmware said.
     pub board_revision: Option<u32>,
+    /// The device tree, which says where `boot.archive` may go.
+    pub device_tree: Option<DeviceTree<'static, 'static>>,
 }
 
 /// Find the board's hardware in the device tree at `dtb` (or, when the tree
@@ -154,10 +166,14 @@ pub unsafe fn init(dtb: u32) -> Result<Bringup, &'static str> {
         ClockState::Unknown => 3,
     });
     let bringup = Bringup {
-        board: device_tree.map(|tree| tree.board()),
+        board: device_tree
+            .as_ref()
+            .map(DeviceTree::board)
+            .map_err(|why| *why),
         uart_clock,
         clock_state,
         board_revision,
+        device_tree: device_tree.ok(),
     };
     if clock_state == ClockState::Stopped {
         return Ok(bringup);

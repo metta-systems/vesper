@@ -336,18 +336,19 @@ fn finished_line(total: u64, elapsed: Duration) -> String {
     )
 }
 
-/// Send the size, the kernel and its checksum, with chainboot's answers, at the
-/// rate the line is at. The kernel goes in [`SEND_CHUNK`] pieces, each waited
-/// for until it is written to the line, and a progress line follows it.
+/// Send the size of `what`, the kernel or `boot.archive`, its bytes and its
+/// checksum, with chainboot's answers, at the rate the line is at. The bytes go
+/// in [`SEND_CHUNK`] pieces, each waited for until it is written to the line,
+/// and a progress line follows them.
 async fn send_image(
     to_console2: &Sender,
     to_serial: &Sender,
     from_serial: &mut Receiver,
-    mut kernel_file: File,
-    kernel_size: u64,
+    (mut kernel_file, kernel_size): (File, u64),
+    what: &str,
 ) -> Result<()> {
     to_console2
-        .send(Ok(Message::Text("⏩ Sending image size .. ".into())))
+        .send(Ok(Message::Text(format!("⏩ Sending {what} size .. "))))
         .await?;
     to_serial
         .send(Ok(Message::Binary(Bytes::copy_from_slice(
@@ -359,7 +360,7 @@ async fn send_image(
     expect(to_console2, from_serial, "OK").await?;
 
     to_console2
-        .send(Ok(Message::Text("\r\n⏩ Sending kernel image\r\n".into())))
+        .send(Ok(Message::Text(format!("\r\n⏩ Sending {what}\r\n"))))
         .await?;
 
     let mut hasher = SeaHasher::new();
@@ -411,7 +412,7 @@ async fn send_image(
 
     to_console2
         .send(Ok(Message::Text(format!(
-            "⏩ Sending image checksum {hashed_value:x} .. "
+            "⏩ Sending {what} checksum {hashed_value:x} .. "
         ))))
         .await?;
 
@@ -424,16 +425,17 @@ async fn send_image(
     expect(to_console2, from_serial, "OK").await
 }
 
-async fn load_kernel<P>(to_console2: &Sender, kernel: P) -> Result<(File, u64)>
+/// Open `kernel`, the file of `what`, and say how big it is.
+async fn load_kernel<P>(to_console2: &Sender, kernel: P, what: &str) -> Result<(File, u64)>
 where
     P: ThePath,
 {
     to_console2
-        .send(Ok(Message::Text("⏩ Loading kernel image\r\n".into())))
+        .send(Ok(Message::Text(format!("⏩ Loading {what}\r\n"))))
         .await?;
 
     let Ok(kernel_file) = std::fs::File::open(kernel.clone()) else {
-        return Err(anyhow!("Couldn't open kernel file {kernel}"));
+        return Err(anyhow!("Couldn't open {what} file {kernel}"));
     };
     let kernel_size = kernel_file.metadata()?.len();
 
@@ -471,14 +473,25 @@ enum Upload {
     ConsoleStayed,
 }
 
+/// What the host sends chainboot: the kernel and, if any, `boot.archive`.
+#[derive(Clone, Debug)]
+struct Load<P> {
+    kernel: P,
+    archive: Option<P>,
+}
+
 async fn send_kernel<P: ThePath>(
     to_console2: Sender,
     to_serial: Sender,
     from_serial: &mut Receiver,
-    kernel: P,
+    load: Load<P>,
     rates: Rates,
 ) -> Result<Upload> {
-    let (kernel_file, kernel_size) = load_kernel(&to_console2, kernel).await?;
+    let kernel = load_kernel(&to_console2, load.kernel, "kernel image").await?;
+    let archive = match load.archive {
+        Some(archive) => Some(load_kernel(&to_console2, archive, "boot.archive").await?),
+        None => None,
+    };
 
     let mut line_rate = rates.initial;
     if let Some(load_rate) = rates.load {
@@ -500,10 +513,32 @@ async fn send_kernel<P: ThePath>(
         &to_console2,
         &to_serial,
         from_serial,
-        kernel_file,
-        kernel_size,
+        kernel,
+        "kernel image",
     )
     .await?;
+    to_console2.send(Ok(Message::Text("\r\n".into()))).await?;
+    if let Some(archive) = archive {
+        send_image(
+            &to_console2,
+            &to_serial,
+            from_serial,
+            archive,
+            "boot.archive",
+        )
+        .await?;
+    } else {
+        // Size 0: no archive, Kickstart uses the card's.
+        to_console2
+            .send(Ok(Message::Text("⏩ Sending no boot.archive .. ".into())))
+            .await?;
+        to_serial
+            .send(Ok(Message::Binary(Bytes::copy_from_slice(
+                &0_u64.to_le_bytes(),
+            ))))
+            .await?;
+        expect(&to_console2, from_serial, "OK").await?;
+    }
 
     // The kernel stays at the rate the boot loader set (chainboot's
     // `kernel_main`), so the console stays at the rate the load ran at.
@@ -649,7 +684,7 @@ async fn console_loop<P>(
     mut from_internal: Receiver,
     to_serial: Sender,
     mut from_serial: Receiver,
-    kernel: Option<P>,
+    load: Option<Load<P>>,
     rates: Rates,
     local_echo: bool,
 ) -> Result<()>
@@ -762,7 +797,7 @@ where
                                 // execute!(w, style::Print("⏩ Received 3 BREAKs\r\n"))?;
                                 w.flush()?;
                                 breaks = 0;
-                                let Some(kernel) = kernel.clone() else {
+                                let Some(load) = load.clone() else {
                                     if !told_no_kernel {
                                         told_no_kernel = true;
                                         execute!(w, style::Print(
@@ -778,7 +813,7 @@ where
                                 let (to_console2, to_serial) = (to_console2.clone(), to_serial.clone());
                                 let rates = Rates { load: load_rate, ..rates };
                                 upload = Some(tokio::spawn(async move {
-                                    let outcome = send_kernel(to_console2, to_serial, &mut protocol_line, kernel, rates).await;
+                                    let outcome = send_kernel(to_console2, to_serial, &mut protocol_line, load, rates).await;
                                     (outcome, protocol_line)
                                 }));
                             }
@@ -877,7 +912,12 @@ where
     }
 }
 
-async fn main_loop<T, P>(port: T, kernel: Option<P>, rates: Rates, local_echo: bool) -> Result<()>
+async fn main_loop<T, P>(
+    port: T,
+    load: Option<Load<P>>,
+    rates: Rates,
+    local_echo: bool,
+) -> Result<()>
 where
     T: AsyncRead + AsyncWrite + RateControl + Unpin + Send + 'static,
     P: ThePath,
@@ -902,7 +942,7 @@ where
         from_internal,
         to_serial,
         from_serial,
-        kernel,
+        load,
         rates,
         local_echo,
     )
@@ -1000,6 +1040,10 @@ struct Args {
     /// path of the binary kernel image to send
     #[argh(option, short = 'k')]
     kernel: Option<String>,
+    /// path of the boot.archive to send after the kernel; without it chainboot
+    /// hands none over and Kickstart uses the card's
+    #[argh(option, short = 'a')]
+    archive: Option<String>,
     /// console only: send no kernel when chainboot asks for one (for a kernel
     /// booted from the SD card)
     #[argh(switch)]
@@ -1024,6 +1068,8 @@ struct Settings {
     rates: Rates,
     /// The kernel to send, none in console mode.
     kernel: Option<String>,
+    /// The `boot.archive` to send after the kernel, if any.
+    archive: Option<String>,
     /// Whether typed keys are printed as text.
     local_echo: bool,
 }
@@ -1046,7 +1092,7 @@ impl Args {
             },
         };
         let kernel = self.kernel.or_else(|| pos(2));
-        if self.console && kernel.is_some() {
+        if self.console && (kernel.is_some() || self.archive.is_some()) {
             return Err(anyhow::anyhow!("console mode sends no kernel"));
         }
         let kernel = (!self.console).then(|| kernel.unwrap_or_else(|| String::from("kernel8.img")));
@@ -1061,6 +1107,7 @@ impl Args {
                 silence_fallback: self.rate_reset,
             },
             kernel,
+            archive: self.archive,
             local_echo: self.local_echo,
         })
     }
@@ -1089,8 +1136,10 @@ async fn main() -> Result<()> {
         port,
         rates,
         kernel,
+        archive,
         local_echo,
     } = args.resolve()?;
+    let load = kernel.map(|kernel| Load { kernel, archive });
     let baud = rates.initial;
 
     // Check that STDIN is a proper tty
@@ -1240,9 +1289,9 @@ async fn main() -> Result<()> {
         // Input from serial should pass through to STDOUT
 
         let loop_result = match opened_port {
-            OpenedPort::Serial(port) => main_loop(port, kernel.clone(), rates, local_echo).await,
-            OpenedPort::Raw(port) => main_loop(port, kernel.clone(), rates, local_echo).await,
-            OpenedPort::Tcp(port) => main_loop(port, kernel.clone(), rates, local_echo).await,
+            OpenedPort::Serial(port) => main_loop(port, load.clone(), rates, local_echo).await,
+            OpenedPort::Raw(port) => main_loop(port, load.clone(), rates, local_echo).await,
+            OpenedPort::Tcp(port) => main_loop(port, load.clone(), rates, local_echo).await,
         };
 
         if let Err(e) = loop_result {
@@ -1545,6 +1594,7 @@ mod tests {
             baud: None,
             load_baud: None,
             kernel: None,
+            archive: None,
             console: false,
             rate_reset: true,
             local_echo: false,
@@ -1555,6 +1605,7 @@ mod tests {
         assert_eq!(settings.rates.initial, 115_200);
         assert_eq!(settings.rates.load, None);
         assert_eq!(settings.kernel.as_deref(), Some("kernel8.img"));
+        assert_eq!(settings.archive, None);
         assert!(!settings.local_echo);
 
         let args = Args {
@@ -1562,6 +1613,7 @@ mod tests {
             baud: None,
             load_baud: Some(2_000_000),
             kernel: Some("wood.bin".into()),
+            archive: Some("boot.archive".into()),
             console: false,
             rate_reset: true,
             local_echo: true,
@@ -1571,6 +1623,7 @@ mod tests {
         assert_eq!(settings.rates.initial, 115_200);
         assert_eq!(settings.rates.load, Some(2_000_000));
         assert_eq!(settings.kernel.as_deref(), Some("wood.bin"));
+        assert_eq!(settings.archive.as_deref(), Some("boot.archive"));
         assert!(settings.local_echo);
     }
 
@@ -1590,6 +1643,7 @@ mod tests {
             baud: None,
             load_baud: Some(1_500_000),
             kernel: None,
+            archive: None,
             console: true,
             rate_reset: true,
             local_echo: false,
@@ -1599,17 +1653,20 @@ mod tests {
         assert_eq!(settings.kernel, None);
         assert_eq!(settings.rates.load, Some(1_500_000));
 
-        let args = Args {
-            port: None,
-            baud: None,
-            load_baud: None,
-            kernel: Some("wood.bin".into()),
-            console: true,
-            rate_reset: true,
-            local_echo: false,
-            positional: vec!["/dev/ttyUSB0".into()],
-        };
-        assert!(args.resolve().is_err());
+        for (kernel, archive) in [(Some("wood.bin"), None), (None, Some("boot.archive"))] {
+            let args = Args {
+                port: None,
+                baud: None,
+                load_baud: None,
+                kernel: kernel.map(Into::into),
+                archive: archive.map(Into::into),
+                console: true,
+                rate_reset: true,
+                local_echo: false,
+                positional: vec!["/dev/ttyUSB0".into()],
+            };
+            assert!(args.resolve().is_err());
+        }
     }
 
     #[tokio::test]

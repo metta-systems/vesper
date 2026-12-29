@@ -53,9 +53,9 @@
 /// Dissection of various RPi core boot stubs is available
 /// [here](https://leiradel.github.io/2019/01/20/Raspberry-Pi-Stubs.html).
 ///
-/// x0 contains DTB address on entry, x1 and x2 what the loader leaves the
+/// x0 contains DTB address on entry, x1 to x4 what the loader leaves the
 /// kernel (zero from the firmware, chainboot's handoff from chainboot): preserve
-/// all three until the call to Rust, which takes them as its arguments.
+/// all five until the call to Rust, which takes them as its arguments.
 //------------------------------------------------------------------------------
 _boot_cores:
     // Only proceed on the boot core. Park it otherwise.
@@ -86,7 +86,7 @@ _boot_cores:
     ADR_ABS x9, __STACK_TOP
     mov sp, x9
 
-    // x0: the DTB address; x1, x2: the loader's handoff
+    // x0: the DTB address; x1 to x4: the loader's handoff
     bl _startup_in_rust
 
 .L_parking_loop:

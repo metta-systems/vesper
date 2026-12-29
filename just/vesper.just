@@ -63,10 +63,10 @@ qemu-gdb: (build boards 'qemu')
     @rm -f qemu.log
     {{ qemu }} {{ qemu_base_opts }} {{ qemu_disasm_gdb }} -dtb "{{ qemu_dtb }}" -kernel "{{ kernel_qemu_bin }}"
 
-# Build and boot in qemu via chainofcommand
+# Build and boot in qemu via chainofcommand, which sends boot.archive after the kernel
 [group("emu")]
 boot-qemu: (build boards 'qemu') chainofcommand
-    target/debug/chainofcommand {{ chainofcommand_args }} --kernel "{{ kernel_qemu_bin }}"
+    target/debug/chainofcommand {{ chainofcommand_args }} --kernel "{{ kernel_qemu_bin }}" --archive "{{ without_extension(kernel_qemu_bin) }}.archive"
 
 # === Zellij (QEMU in split terminal) ===
 
@@ -184,10 +184,10 @@ sdimage image='': _firmware
     echo "{{ copy_label }} $image is kernel8.img"
     "{{ just_executable() }}" -f "$makesd/Justfile" sdimage
 
-# Build and boot via chainofcommand
+# Build and boot via chainofcommand, which sends boot.archive after the kernel
 [group("hw")]
 boot: build chainofcommand
-    target/debug/chainofcommand {{ chainofcommand_args }} --rate-reset false --kernel "{{ kernel_bin }}"
+    target/debug/chainofcommand {{ chainofcommand_args }} --rate-reset false --kernel "{{ kernel_bin }}" --archive "{{ without_extension(kernel_bin) }}.archive"
 
 # Start openocd connected via JTAG
 [group("hw")]

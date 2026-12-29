@@ -60,7 +60,7 @@ unsafe extern "C" fn kernel_init(dtb: u32, max_kernel_size: u64) -> ! {
     // println! is usable from here on.
 
     // Transition from unsafe to safe.
-    kernel_main(dtb, max_kernel_size, bringup)
+    kernel_main(dtb, max_kernel_size, &bringup)
 }
 
 // https://onlineasciitools.com/convert-text-to-ascii-art (FIGlet) with `cricket` font
@@ -83,7 +83,7 @@ const TRANSFER_BLINK_PERIOD: Duration = Duration::from_millis(80);
 /// 115200 baud and 0.32 ms at 2 Mbaud, well inside the period. A flip never
 /// waits for the firmware: while it has not answered the flip before, the flip
 /// is skipped (`led::Blinker::toggle`).
-const TRANSFER_BLINK_CHECK_BYTES: u64 = 64;
+const TRANSFER_BLINK_CHECK_BYTES: usize = 64;
 
 /// How long it is since `start`, in uptime.
 fn since(start: Duration) -> Duration {
@@ -104,6 +104,36 @@ fn read_bytes<const N: usize>(first: Option<u8>) -> [u8; N] {
         };
     }
     bytes
+}
+
+/// Receive `size` bytes from the host into `destination`, then their seahash
+/// checksum, blinking the LED. Returns whether the checksum matches what is in
+/// memory.
+///
+/// # Safety
+///
+/// The `size` bytes from `destination` are RAM nothing else uses.
+unsafe fn receive(destination: *mut u8, size: u64, led: &mut Blinker) -> bool {
+    let size = usize::try_from(size).expect("a u64 fits a usize on aarch64");
+    let mut hasher = SeaHasher::new();
+    for offset in 0..size {
+        let byte = console().read_byte();
+        if offset % TRANSFER_BLINK_CHECK_BYTES == 0 {
+            led.tick(TRANSFER_BLINK_PERIOD);
+        }
+        // SAFETY: the caller's contract.
+        let address = unsafe { destination.add(offset) };
+        // SAFETY: as above.
+        unsafe {
+            core::ptr::write_volatile(address, byte);
+        }
+        // Hash what is actually in memory, this helps catch writing over memory holes or device memory.
+        // SAFETY: as above.
+        hasher.write_u8(unsafe { core::ptr::read_volatile(address) });
+    }
+    let checksum = u64::from_le_bytes(read_bytes(None));
+    semi::println!("Read checksum {checksum:016x}");
+    hasher.finish() == checksum
 }
 
 /// Beacon and wait for the host as `wait` says, blinking the LED. Returns the
@@ -193,7 +223,7 @@ fn answer_rate_request(clock: u32) -> Option<u32> {
 
 /// The main function running after the early init.
 #[inline(always)]
-fn kernel_main(dtb: u32, max_kernel_size: u64, bringup: platform::Bringup) -> ! {
+fn kernel_main(dtb: u32, max_kernel_size: u64, bringup: &platform::Bringup) -> ! {
     #[cfg(test)]
     test_main();
 
@@ -252,6 +282,8 @@ fn kernel_main(dtb: u32, max_kernel_size: u64, bringup: platform::Bringup) -> ! 
     // switch to it (see the protocol crate's documentation).
     let mut uart_rate = BOOT_BAUD_RATE;
     let mut rate_just_accepted = false;
+    // Where boot.archive was received, if the host sent it.
+    let mut archive = None;
 
     loop {
         console().flush();
@@ -311,41 +343,47 @@ fn kernel_main(dtb: u32, max_kernel_size: u64, bringup: platform::Bringup) -> ! 
         print!("OK");
         semi::println!("Read kernel size {size} bytes");
 
-        // We use seahash, it's simple and has no_std implementation.
-        let mut hasher = SeaHasher::new();
-
-        // Read the kernel byte by byte.
-        for i in 0..size {
-            let val = console().read_byte();
-            if i % TRANSFER_BLINK_CHECK_BYTES == 0 {
-                led.tick(TRANSFER_BLINK_PERIOD);
-            }
-            // SAFETY: Writing things can be unsafe.
-            unsafe {
-                core::ptr::write_volatile(
-                    kernel_addr.offset(i.cast_signed().try_into().unwrap()),
-                    val,
-                );
-            }
-            // SAFETY: Could be unsafe.
-            let written = unsafe {
-                core::ptr::read_volatile(kernel_addr.offset(i.cast_signed().try_into().unwrap()))
-            };
-            // Hash what is actually in memory, this helps catch writing over memory holes or device memory.
-            hasher.write_u8(written);
-        }
-
-        // Read the binary's checksum.
-        let checksum = u64::from_le_bytes(read_bytes(None));
-
-        let valid = hasher.finish() == checksum;
-        if !valid {
+        // SAFETY: the kernel's load window ends where chainboot was linked to,
+        // and the size was checked against it.
+        if !unsafe { receive(kernel_addr, size, &mut led) } {
             println!("ERR ❌ Kernel image checksum mismatch");
             continue;
         }
-        semi::println!("Read kernel checksum {checksum:016x}");
-
         print!("OK");
+
+        // Read boot.archive's size: 0 when the host sends none.
+        let archive_size = u64::from_le_bytes(read_bytes(None));
+        if archive_size == 0 {
+            print!("OK");
+            break;
+        }
+        let start = platform::archive_load_address();
+        let region = libdevicetree::Region {
+            start,
+            size: archive_size,
+        };
+        let fits = bringup
+            .device_tree
+            .as_ref()
+            .ok_or("there is no device tree to say where RAM is")
+            .and_then(|tree| tree.check_free_ram(region));
+        if let Err(why) = fits {
+            println!(
+                "ERR ❌ boot.archive of {archive_size} bytes does not fit at {start:#x}: {why}"
+            );
+            continue;
+        }
+        print!("OK");
+        semi::println!("Read boot.archive size {archive_size} bytes");
+
+        // SAFETY: the device tree says the range is free RAM, and chainboot
+        // ends below it.
+        if !unsafe { receive(start as *mut u8, archive_size, &mut led) } {
+            println!("ERR ❌ boot.archive checksum mismatch");
+            continue;
+        }
+        print!("OK");
+        archive = Some(start..start + archive_size);
         break;
     }
 
@@ -355,7 +393,8 @@ fn kernel_main(dtb: u32, max_kernel_size: u64, bringup: platform::Bringup) -> ! 
     // (`send_kernel` there). The handoff in x1 and x2 tells Kickstart so, and it
     // skips its own console negotiation (the protocol crate's "The handoff").
     semi::println!("⏪ Handing over at {uart_rate} baud");
-    let [handoff_magic, handoff_rate] = handoff_registers(uart_rate);
+    let [handoff_magic, handoff_rate, archive_start, archive_length] =
+        handoff_registers(uart_rate, archive);
 
     if let Err(why) = platform::led::set(false) {
         println!("The LED stays as it is: {why}");
@@ -371,16 +410,23 @@ fn kernel_main(dtb: u32, max_kernel_size: u64, bringup: platform::Bringup) -> ! 
     #[cfg(feature = "mmu")]
     platform::mmu::disable();
 
-    // The kernel's entry takes the DTB in x0 and the handoff in x1 and x2.
+    // The kernel's entry takes the DTB in x0 and the handoff in x1 to x4.
     // SAFETY: the kernel image was received and checked at `kernel_addr`, where
     // its entry is.
-    let kernel: extern "C" fn(u64, u64, u64) -> ! = unsafe { core::mem::transmute(kernel_addr) };
+    let kernel: extern "C" fn(u64, u64, u64, u64, u64) -> ! =
+        unsafe { core::mem::transmute(kernel_addr) };
 
     // Force everything to complete before we jump.
     barrier::isb(barrier::SY);
 
     // Jump to loaded kernel!
-    kernel(u64::from(dtb), handoff_magic, handoff_rate)
+    kernel(
+        u64::from(dtb),
+        handoff_magic,
+        handoff_rate,
+        archive_start,
+        archive_length,
+    )
 }
 
 #[panic_handler]

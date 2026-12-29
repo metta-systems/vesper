@@ -110,6 +110,10 @@ SECTIONS
         __boot_core_stack_top_exclusive = .; /*   |             */
     } :segment_data
 
+    /* boot.archive is received here, page-aligned after the stack. */
+    . = ALIGN(4K);
+    __ARCHIVE_START = .;
+
     /DISCARD/ : { *(.comment) *(.gnu*) *(.note*) *(.eh_frame*) *(.text.boot*)}
 }
 
