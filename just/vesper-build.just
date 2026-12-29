@@ -17,8 +17,8 @@ rust_std        := '-Zbuild-std=compiler_builtins,core,alloc -Zbuild-std-feature
 boards            := env('VESPER_BOARDS', 'rpi3+rpi4+rpi5')
 
 # The build tool (`_alruna` builds it): the boards' baselines and the build profiles (linker
-# script, target, flags of each kind of crate) are in its configs; `--image` is the image list
-# the kickstart binary bundles after its boot set
+# script, target, flags of each kind of crate) are in its configs; `--image` is boot.archive's
+# list, which names the one the kickstart binary bundles after its boot set
 alruna          := target_root / 'debug/alruna' + ' --bsp build/bsp/raspberry-pi.kdl --profiles build/profiles.kdl --image images/vesper.compdl'
 
 # The host tests' and lints' rustflags; the cross-built crates' are in build/profiles.kdl

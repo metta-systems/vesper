@@ -3,13 +3,15 @@ repo "metta-system" {
     depends "vesper-rig" "vesper-interfaces"
 
     crate "userspace/dispatcher"
+    // Loads the card's boot.archive
+    crate "userspace/component-loader"
     crate "userspace/log-server"
     crate "userspace/shell"
     // The read-only filesystem server and its FAT32 reader
     crate "userspace/fat-fs"
     crate "libs/fat" device-tests=#false
 
-    build "user" "root-dispatcher" "log-server" "shell" "fat-fs"
+    build "user" "root-dispatcher" "component-loader" "log-server" "shell" "fat-fs"
 
     host-test "root-dispatcher" "policy"
     host-test "shell" "commands"

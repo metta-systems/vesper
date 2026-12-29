@@ -16,6 +16,13 @@ use libobject::{KeySlot, RawKey};
 /// Wood takes more than 2048.
 pub const TABLE_SIZE_BITS: u8 = 12;
 
+/// The first slot of a component's table that is the loader's to fill once the
+/// component runs: the keys a client that loads later brings its exporter
+/// (COMPONENTS-64). A component takes its own slots from
+/// `DriverInit::first_free_slot` up and stays below.
+pub const FIRST_LATE_SLOT: u32 = 3072;
+const _: () = assert!(FIRST_LATE_SLOT < 1 << TABLE_SIZE_BITS);
+
 /// The slot half of a key in a table with `guard` (the guard packed above
 /// the bare `index`).
 pub fn table_slot(guard: u32, index: u32) -> KeySlot {
@@ -25,6 +32,16 @@ pub fn table_slot(guard: u32, index: u32) -> KeySlot {
 /// A key into a table with `guard`, from a bare slot index and incarnation.
 pub fn table_key(guard: u32, index: u32, incarnation: u32) -> RawKey {
     RawKey::from_parts(guard, TABLE_SIZE_BITS, index, incarnation)
+}
+
+/// The bare slot index of `key`, a key into such a table.
+pub fn bare_slot(key: RawKey) -> u32 {
+    key.slot().0 & ((1 << TABLE_SIZE_BITS) - 1)
+}
+
+/// The guard of the table `key` is a key into.
+pub fn table_guard(key: RawKey) -> u32 {
+    key.slot().0 >> TABLE_SIZE_BITS
 }
 
 /// Hands out consecutive bare slot indices of the loader's own table for

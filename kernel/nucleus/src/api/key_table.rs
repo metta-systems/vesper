@@ -4,10 +4,11 @@
 //! incarnation-checked selectors, separately grantable table permissions
 //! (`DERIVE`/`REMOVE`/`INSTALL`), vacant destinations, same-slot `Move`
 //! rejection, badge preservation on `CopyDerive`, state preservation on
-//! `Move`, and `Delete` without automatic object retirement. The target-kind
-//! allowlist is `KeyTable`, `Frame` (capability-only derivation),
-//! and debug-gated `DebugConsole`; other kinds, `Revoke`, and
-//! rebadging remain unsupported.
+//! `Move`, and `Delete` without automatic object retirement. `Move` takes an
+//! entry of any kind but the Return sentinel; `CopyDerive` takes `KeyTable`,
+//! `Frame` (capability-only derivation), debug-gated `DebugConsole`,
+//! `Invocation`, `Notification`, `AddressSpace`, `Thread`, `Time`,
+//! `EventCount` and `Scheduler`. `Revoke` and rebadging remain unsupported.
 //!
 //! `KeyTable`s are Retype-created carved objects named by their carved
 //! identity in per-type capability payloads, so a retired table fails every
@@ -358,8 +359,11 @@ pub(crate) fn resolve_table_cap(
     })
 }
 
-/// Check that the source entry's kind is on the approved derivation allowlist
-/// before removing/deriving it.
+/// Check that `Move` may take the source entry before removing it: an entry
+/// of any kind, so a loader hands a component the objects it carved for it
+/// (a transfer never duplicates, so an Untyped keeps one watermark; a Frame or
+/// `PageTable` keeps its mapping record), except the Return sentinel, which
+/// names no Thread, and a borrowed entry.
 fn check_source_allowlisted(
     table: &KeyTable,
     src_sel: RawKey,
@@ -369,23 +373,16 @@ fn check_source_allowlisted(
     let entry = table
         .lookup(src_sel, guard)
         .map_err(|e| e.with_key_operand(operand))?;
-    check_copyable(entry, operand)
+    if entry.is_thread_return_key() {
+        return Err(CapError::InvalidObjectType(entry.object_type()));
+    }
+    check_not_lent(entry)
 }
 
-/// Only the approved initial target kinds may be derived/moved: `KeyTable`,
-/// debug-gated `DebugConsole`, and `Frame` (Copy is
-/// capability-only derivation — a derived Frame starts unmapped, with no
-/// active mapping association; Move preserves the mapping record; Delete of a
-/// mapped frame leaves the mapping in place under the accepted-leak model).
-/// Other kinds remain unsupported.
-///
 /// A borrowed entry (`LENT`, placed by `Invocation.CallWithKey`) is never a
 /// source, whatever its kind: the callee may use it, delete it and lend it
 /// onward, but cannot keep it past the call. That is `InvalidOperation`.
-fn check_copyable(entry: &KeyEntry, _operand: u8) -> Result<(), CapError> {
-    if !KeyEntry::is_derivable_kind(entry.object_type()) {
-        return Err(CapError::InvalidObjectType(entry.object_type()));
-    }
+fn check_not_lent(entry: &KeyEntry) -> Result<(), CapError> {
     if entry.is_lent() {
         return Err(CapError::InvalidOperation);
     }
@@ -393,15 +390,29 @@ fn check_copyable(entry: &KeyEntry, _operand: u8) -> Result<(), CapError> {
 }
 
 /// Whether `CopyDerive` may take `entry` as its source: a kind of the common
-/// allow-list, one that can be badged, or an `AddressSpace` (a loader gives a
-/// component a key to its own), and not a borrowed (`LENT`) entry.
+/// allow-list (`KeyTable`, `Frame`, debug-gated `DebugConsole`; a derived
+/// Frame starts unmapped), one that can be badged, an `AddressSpace` (a
+/// loader gives a component a key to its own), or a `Thread`, `Time`,
+/// `EventCount` or `Scheduler` (a loader keeps its keys to the Threads and
+/// Times it hands the dispatcher, and to the `EventCount`s of channels), and
+/// not the Return sentinel or a borrowed (`LENT`) entry. An Untyped never
+/// derives: one region must not gain independent allocation watermarks.
 fn check_copy_derivable(entry: &KeyEntry) -> Result<(), CapError> {
     let kind = entry.object_type();
-    if (KeyEntry::is_badgeable_kind(kind) || kind == ObjectType::ADDRESS_SPACE) && !entry.is_lent()
-    {
-        return Ok(());
+    let derivable = KeyEntry::is_derivable_kind(kind)
+        || KeyEntry::is_badgeable_kind(kind)
+        || [
+            ObjectType::ADDRESS_SPACE,
+            ObjectType::THREAD,
+            ObjectType::TIME,
+            ObjectType::EVENT_COUNT,
+            ObjectType::SCHEDULER,
+        ]
+        .contains(&kind);
+    if !derivable || entry.is_thread_return_key() {
+        return Err(CapError::InvalidObjectType(kind));
     }
-    check_copyable(entry, 2)
+    check_not_lent(entry)
 }
 
 /// The entry `CopyDerive` installs: `source` with `requested` rights and, if

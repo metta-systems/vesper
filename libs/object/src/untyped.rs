@@ -21,8 +21,7 @@ mod tests;
 
 /// Userspace handle to an Untyped capability.
 ///
-/// Nucleus dispatch supports `Retype`; the wrapper preserves kernel errors and
-/// returns the first destination-local key.
+/// The wrappers preserve kernel errors.
 pub struct UntypedKey {
     key: Key<UntypedType>,
 }
@@ -37,6 +36,8 @@ pub enum UntypedOp {
     /// watermark range, installing capabilities into consecutive destination
     /// slots and returning the first destination-local key.
     Retype = 0,
+    /// Query the region's physical base and size.
+    GetExtent = 1,
 }
 
 impl TryFrom<u64> for UntypedOp {
@@ -45,6 +46,7 @@ impl TryFrom<u64> for UntypedOp {
     fn try_from(value: u64) -> Result<Self, Self::Error> {
         match value {
             0 => Ok(Self::Retype),
+            1 => Ok(Self::GetExtent),
             _ => Err(CapError::InvalidOperation),
         }
     }
@@ -91,6 +93,27 @@ impl UntypedKey {
     /// Construct a non-owning handle without installing or validating authority.
     pub const fn from_key(key: RawKey) -> Self {
         Self { key: Key::new(key) }
+    }
+
+    /// Query the region's physical extent (requires `GRANT`), whatever part
+    /// of it is carved.
+    ///
+    /// Returns `(physical base address, size in bytes)`.
+    pub fn get_extent(&self) -> Result<(u64, u64), CapError> {
+        // SAFETY: the syscall transport is the encapsulated unsafe boundary.
+        let result = unsafe {
+            protected_call6(
+                self.key.to_wire(),
+                UntypedOp::GetExtent as u64,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+            )
+        };
+        decode_syscall_result(result)
     }
 
     /// Retype `count` objects of `kind` from this Untyped's unused watermark

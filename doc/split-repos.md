@@ -3,18 +3,18 @@
 | Repo | What it holds | Depends on |
 |---|---|---|
 | `vesper-build` | `alruna` (builds, fetches, checks and packs), build profiles, target specs, toolchain and `build-std` settings, lint settings, shared CI recipes, the component metadata format (a small `no_std` crate), Meddle (library, `meddler`, the `.if` language server), makesd | nothing |
-| `vesper-rig` | what every component builds against: the object and syscall ABI, the component start record (from device-driver), the userspace runtime and `user.ld`, the Meddle runtime, io-channel, print, qemu, stacktrace, heap, image, component-loader | build (for the metadata format) |
-| `vesper-driver-rig` | what drivers add: mmio, address, cpu, device tree, the driver half of device-driver (`driver_compatible!`, device memory, `NodeBadge`) | rig |
+| `vesper-rig` | what every component builds against: the object and syscall ABI, the component start record (from device-driver), the userspace runtime and `user.ld`, the Meddle runtime, io-channel, print, qemu, stacktrace, heap, image, device tree, component-loader | build (for the metadata format) |
+| `vesper-driver-rig` | what drivers add: mmio, address, cpu, the driver half of device-driver (`driver_compatible!`, device memory, `NodeBadge`) | rig |
 | `vesper-privileged-rig` | the ABIs of privileged components: `irqchip` (nucleus and interrupt controllers), `cpu-start` (Kickstart and start methods) | driver-rig |
 | `vesper-interfaces` | every shared `.if` with its generated client and server crates, and the protocol crates that go with them (block-channel, serial-channel, input-event, USB protocol, log-client) | rig |
 | `vesper-nucleus` | the nucleus, Kickstart with its boot set (`boot.compdl`), the kernel-side libraries, kickstart-loader and component wiring, kicktest | rig, driver-rig, privileged-rig |
 | `vesper-drivers` | generic drivers: `uart-pl011`, `sdhci`, the USB core, HID, DWC2, xHCI, panels, `irqchip-gicv2`, `cpu-start-psci` | rig, driver-rig, interfaces; privileged-rig for the privileged components |
-| `vesper-bsp-bcm` | the Raspberry Pi: mailbox, power, fb, cprman, dma, gpio, spi, audio-pwm, pcie-brcmstb, sdhost, `irqchip-bcm2836`, `cpu-start-spin-table`, device trees, firmware, board settings, the roles its devices fill (`roles.compdl`), the list of its drivers an image includes (`platform.compdl`), the chips and their baseline flags (CPU and features) | as `vesper-drivers` |
-| `metta-system` | the root dispatcher, the log server, the shell, the filesystem server, and later the component loader | rig, interfaces |
+| `vesper-bsp-bcm` | the Raspberry Pi: mailbox, power, fb, cprman, dma, gpio, spi, audio-pwm, pcie-brcmstb, sdhost, `irqchip-bcm2836`, `cpu-start-spin-table`, device trees, firmware, board settings, the roles its devices fill (`roles.compdl`), the lists of its drivers an image includes (`card.compdl`, what brings the card up, and `platform.compdl`, the rest), the chips and their baseline flags (CPU and features) | as `vesper-drivers` |
+| `metta-system` | the root dispatcher, the component loader, the log server, the shell, the filesystem server | rig, interfaces |
 | `metta-gui` | the compositor, compositor-core, framebuffer, graphics | rig, interfaces |
 | `metta-synth` | the synthesiser and midi-synth | rig, interfaces |
 | `metta-doom` | Wood | rig, interfaces, synth |
-| `vesper` | the assembly repo: image lists (Vesper's image, `images/vesper.compdl`, which Kickstart bundles after its boot set), the card the shell test boots with (`images/shell-card.makesd.config`), `vesper.lock`, chainboot and chainofcommand | built packages |
+| `vesper` | the assembly repo: image lists (Vesper's image: `images/kickstart.compdl`, which Kickstart bundles after its boot set, and `images/vesper.compdl`, the card's `boot.archive`), the card the shell test boots with (`images/shell-card.makesd.config`), `vesper.lock`, chainboot and chainofcommand | built packages |
 
 Each arrow is a source dependency. Every repo that builds something also uses `vesper-build` as its build tool; those arrows are left out.
 
@@ -124,20 +124,20 @@ interfaces.
 | `libs/io-channel` | `vesper-io-channel` | lib | IO channels (IO_Rec FIFOs) between a server and its client |
 | `libs/device-driver` **?** | `vesper-device-driver` | lib | Its component-start half: `DriverInit`, `driver_init`, `driver_threads`, `Priority`, `FAULT_HANDLER_EXPORT`, `MAX_AREAS`, `LAYOUT_BADGE` (see [open point 7](#open-points)) |
 | `libs/image` | `vesper-image` | lib | The archive reader for the boot loader, `target_record!`, the resource base |
-| `libs/component-loader` | `vesper-component-loader` | lib | Loading components through capability invocations only |
+| `libs/devicetree` | `vesper-devicetree` | lib | Device tree reading: the indexed and flat readers, `reg`, `ranges`, pins, interrupts; the component loader's plan reads the tree too |
+| `libs/component-loader` | `vesper-component-loader` | lib | Loading and wiring components through capability invocations only |
 | `libs/meddle-runtime` | `metta-meddle-runtime` | lib | Support code for Meddle-generated crates: marshalling, outcomes, Invocation bindings |
 | `userspace/runtime` | `vesper-user-runtime` | lib | The EL0 runtime: entry glue, panic handler, Return-fault handler, the target record; `user.ld` |
 
 ## `vesper-driver-rig`
 
-What drivers add on top of the rig: device memory, registers and the device tree.
+What drivers add on top of the rig: device memory and registers.
 
 | Crate | Package | Kind | What it provides |
 |---|---|---|---|
 | `libs/mmio` | `vesper-mmio` | lib | Register access over mapped device memory |
 | `libs/address` | `vesper-address` | lib | Physical and virtual address types |
 | `libs/cpu` | `vesper-cpu` | lib | CPU support: cache maintenance, barriers, core identity |
-| `libs/devicetree` | `vesper-devicetree` | lib | Device tree reading: the indexed and flat readers, `reg`, `ranges`, pins, interrupts |
 | `libs/device-driver` **?** | `vesper-device-driver` | lib | Its driver half: `driver_compatible!`, device memory, `NodeBadge`, bus masters (see [open point 7](#open-points)) |
 
 ## `vesper-privileged-rig`
@@ -162,6 +162,7 @@ to it. Both are generated by meddler.
 | `interfaces/block/{server,client}` | `block`, `block-client` | lib | `block_v1`: block devices |
 | `interfaces/clock/{server,client}` | `clock`, `clock-client` | lib | `clock_v1`: clock generators |
 | `interfaces/compositor/{server,client}` | `compositor-server`, `compositor-client` | lib | `compositor_v1`, `window_placement_v1`, `window_activation_v1`, `display_layout_v1` |
+| `interfaces/dispatcher/{server,client}` | `dispatcher`, `dispatcher-client` | lib | `dispatcher_v1`: the root dispatcher takes in Threads that start after boot |
 | `interfaces/display/{server,client}` | `display`, `display-client` | lib | `display_v1`: display outputs |
 | `interfaces/dma/{server,client}` | `dma`, `dma-client` | lib | `dma_v1`: DMA channels |
 | `interfaces/fb/{server,client}` | `fb`, `fb-client` | lib | `fb_v1`: the firmware framebuffer |
@@ -317,6 +318,7 @@ Test set (`vesper-bsp-bcm-tests`, [open point 4](#open-points)):
 | Crate | Package | Kind | What it provides |
 |---|---|---|---|
 | `userspace/dispatcher` | `root-dispatcher` | component | The root dispatcher |
+| `userspace/component-loader` | `component-loader` | component | The component loader: loads the card's `boot.archive` beside what Kickstart started |
 | `userspace/log-server` | `log-server` | component | The log server: writes its clients' lines to the PL011's `serial_output_v1` |
 | `userspace/shell` | `shell` | component | The shell |
 | `userspace/fat-fs` | `fat-fs` | component | The read-only filesystem server: the card's first FAT32 partition on `fs_v1` |

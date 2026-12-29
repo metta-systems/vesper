@@ -4,7 +4,7 @@
 |---|---|
 | Wire type | `0x01` (core) |
 | Backing | A physical memory region of `2^size_bits` bytes, described inline in the capability |
-| Operations | Retype |
+| Operations | Retype, GetExtent |
 
 ## Purpose
 
@@ -15,6 +15,7 @@ An Untyped capability grants authority over a region of unallocated physical mem
 | Op | Name | Arguments | Rights | Result |
 |---|---|---|---|---|
 | 0 | Retype | `x2` kind, `x3` size (and guard), `x4` count, `x5` destination table, `x6` first slot, `x7` rights | `Write` on the Untyped, `Install` on the destination table | `x1` key of the first new capability |
+| 1 | GetExtent | — | `Grant` | `x1` physical base, `x2` size in bytes |
 
 ### Retype
 
@@ -55,6 +56,9 @@ Other kinds fail with `InvalidObjectType`. A device Untyped covers hardware regi
 | `InsufficientMemory` | The objects do not fit in the remaining region |
 | `InvalidSlot`, `SlotOccupied`, `KeySlotExhausted` | A destination slot is out of range, occupied, or has used up its incarnations |
 
+### GetExtent
+
+Returns the physical base address and size of the whole region, including the part already carved. A driver uses the base to compute the bus addresses it gives a device. `UntypedKey::get_extent` wraps it.
 
 ### Memory attribute ceilings
 

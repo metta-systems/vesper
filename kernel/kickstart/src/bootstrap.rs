@@ -62,11 +62,6 @@ const BOOT_UNTYPED_SIZE_BITS: u8 = 28;
 /// decreases, so nothing needs to replenish it.
 pub const BOOT_TIME_BUDGET_NS: Budget = INFINITE_BUDGET;
 
-/// Rights of Kickstart's keys to the per-core root Times: the only keys that
-/// carry `WEAVE`, the authority to weave Times of that core from any core
-/// (SCHEDULING-46).
-const ROOT_TIME_RIGHTS: Rights = Rights(Rights::READ | Rights::WRITE | Rights::WEAVE);
-
 /// Boot-table slot of the boot Time of the core with logical index `i`
 /// other than the boot core's (`keys::BOOT_TIME`): `SECONDARY_TIME_SLOT + i`,
 /// at the top of the boot table, clear of the slots the builders take.
@@ -80,12 +75,7 @@ pub const SECONDARY_SCHEDULER_SLOT: u32 = SECONDARY_TIME_SLOT + CORE_SLOTS;
 #[expect(clippy::cast_possible_truncation, reason = "`MAX_CPUS` is a handful")]
 const CORE_SLOTS: u32 = MAX_CPUS as u32;
 
-/// The keys of an online core's own boot Time and root Scheduler.
-#[derive(Clone, Copy)]
-pub struct CoreRoot {
-    pub time: RawKey,
-    pub scheduler: RawKey,
-}
+pub use libcomponent_loader::wiring::{CoreRoot, ROOT_TIME_RIGHTS};
 
 /// Carve a boot Time for logical core `core` from the boot Untyped, like any
 /// Retype-created object, with that core's root budget. Retype only creates
@@ -203,8 +193,15 @@ pub fn retained_init_memory() -> RetainedInitMemory {
         stack.1 <= image.0 || image.1 <= stack.0,
         "retained image and stack must not overlap"
     );
+    // The unpacked boot.archive, whose components' pages are granted as the
+    // image's are (COMPONENTS-61).
+    let archive =
+        crate::boot_archive::unpacked_pages().map_or((0, 0), |pages| (pages.start, pages.end));
     BOOT_INFO.lock(|bi| {
-        for ((start, end), name) in [(image, "🥾 Kickstart"), (stack, "Init execution stack")] {
+        let retained = [(image, "🥾 Kickstart"), (stack, "Init execution stack")]
+            .into_iter()
+            .chain((archive.0 != archive.1).then_some((archive, crate::boot_archive::USED_REGION)));
+        for ((start, end), name) in retained {
             assert!(
                 bi.used_regions().any(|region| {
                     region.name == name
@@ -215,12 +212,12 @@ pub fn retained_init_memory() -> RetainedInitMemory {
             );
         }
         assert!(bi.free_regions().all(|region| {
-            [image, stack].iter().all(|&(start, end)| {
+            [image, stack, archive].iter().all(|&(start, end)| {
                 region.end_exclusive.as_u64() <= start || end <= region.start_inclusive.as_u64()
             })
         }));
     });
-    RetainedInitMemory::new(image, stack)
+    RetainedInitMemory::new(image, stack, archive)
 }
 
 /// The boot-time kernel state the post-boot continuation continues from.

@@ -262,14 +262,14 @@ pub fn kickstart_init_el2(dtb: u32, run_entry: u64) -> ! {
         .expect("cannot reserve the retained init execution stack");
     });
 
-    // Before anything allocates outside the boot allocator: the archive and
-    // where it unpacks to stay free memory.
+    // Before anything allocates outside the boot allocator: the received file
+    // stays free memory, the unpacked archive becomes used.
     if let Some(handed) = handed_archive
         && let Err(why) = handed.and_then(|handed| boot_archive::unpack(&handed, &device_tree))
     {
-        crate::early_println!("🥾 Cannot use the boot.archive chainboot handed over: {why:?}");
+        crate::early_println!("🥾 Cannot use the boot.archive handed over: {why:?}");
         early_console::hand_over();
-        panic!("🥾 bad boot.archive from chainboot: {why:?}")
+        panic!("🥾 bad boot.archive: {why:?}")
     }
 
     // 5. Also list memreserve entries, and remove then from allocator regions?

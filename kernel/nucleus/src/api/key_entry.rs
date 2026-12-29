@@ -348,9 +348,9 @@ impl KeyEntry {
         self.flags & Self::FLAG_LENT != 0
     }
 
-    /// The kinds `CopyDerive`, `Move` and `CallWithKey` may carry: `KeyTable`,
-    /// `Frame` and the debug-gated `DebugConsole`. Other kinds remain
-    /// unsupported until their lifecycle contracts exist.
+    /// The kinds `CallWithKey` may lend, and the common part of what
+    /// `CopyDerive` takes: `KeyTable`, `Frame` and the debug-gated
+    /// `DebugConsole`.
     pub fn is_derivable_kind(obj_type: ObjectType) -> bool {
         obj_type == ObjectType::KEY_TABLE || obj_type == ObjectType::FRAME || {
             #[cfg(debug_kernel)]

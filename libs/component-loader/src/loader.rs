@@ -147,40 +147,160 @@ impl Loader<'_> {
         pages: u32,
         slots: &mut SlotCursor,
     ) -> u64 {
-        self.private_pages_with_rights(
-            address_space,
-            l2,
-            vaddr,
-            pages,
-            Rights(Rights::READ | Rights::WRITE),
-            slots,
-        )
+        self.private_frames(address_space, l2, vaddr, pages, slots)
+            .paddr
     }
 
-    /// [`Self::private_pages`] mapped with `rights` only: `READ` alone for
-    /// data the component reads but the loader writes.
-    pub fn private_pages_with_rights(
+    /// [`Self::private_pages`], by the keys the loader keeps to them.
+    pub fn private_frames(
         &self,
         address_space: RawKey,
         l2: RawKey,
         vaddr: u64,
         pages: u32,
-        rights: Rights,
         slots: &mut SlotCursor,
-    ) -> u64 {
+    ) -> Pages {
         assert_eq!(vaddr % LEAF_SPAN, 0);
         Self::map_table(self.carve_tables(slots.take(1), 1), l2, vaddr);
         let first = slots.take(pages);
-        let frames = self.retype_frames(first, pages);
+        let incarnation = self.retype_frames(first, pages).incarnation();
         self.map_frames(
             first,
-            frames.incarnation(),
+            incarnation,
             pages,
             address_space,
             vaddr,
-            rights,
+            Rights(Rights::READ | Rights::WRITE),
         );
-        self.contiguous_frames(first, frames.incarnation(), pages)
+        Pages {
+            first,
+            incarnation,
+            paddr: self.contiguous_frames(first, incarnation, pages),
+        }
+    }
+
+    /// Map an archive's pages at `window`, under new L3 tables. `page` puts a
+    /// Frame of the page of an index in a slot of the loader's table; each is
+    /// moved into a new table, page `i`'s to slot `i + 1`, which keeps its
+    /// mapping. Returns that table.
+    pub fn archive_window(
+        &self,
+        window: &ArchiveWindow,
+        slots: &mut SlotCursor,
+        mut page: impl FnMut(u32, u32) -> RawKey,
+    ) -> ArchiveTable {
+        let ArchiveWindow {
+            address_space,
+            l2,
+            vaddr,
+            pages,
+            rights,
+            guard,
+        } = *window;
+        assert_eq!(vaddr % LEAF_SPAN, 0);
+        let spans = (u64::from(pages) * PAGE).div_ceil(LEAF_SPAN);
+        for span in 0..spans {
+            Self::map_table(
+                self.carve_tables(slots.take(1), 1),
+                l2,
+                vaddr + span * LEAF_SPAN,
+            );
+        }
+        let size_bits = ArchiveTable::size_bits(pages);
+        let key = self
+            .untyped
+            .retype(
+                ObjectType::KEY_TABLE,
+                size_bits,
+                guard,
+                1,
+                self.self_table,
+                slots.take(1),
+                Rights::all(),
+            )
+            .unwrap_or_else(|error| panic!("archive KeyTable Retype failed: {:?}", error.code()));
+        let table = KeyTableKey::from_key(key);
+        let scratch = slots.take(1);
+        for index in 0..pages {
+            let frame = page(index, scratch);
+            FrameKey::from_key(frame)
+                .map(
+                    address_space,
+                    vaddr + u64::from(index) * PAGE,
+                    rights,
+                    libobject::FrameAttribute::Default,
+                )
+                .unwrap_or_else(|error| panic!("archive Frame.Map failed: {:?}", error.code()));
+            self.self_table
+                .transfer(frame, &table, index + 1)
+                .unwrap_or_else(|error| panic!("archive page Move failed: {:?}", error.code()));
+        }
+        ArchiveTable {
+            key,
+            guard,
+            size_bits,
+        }
+    }
+}
+
+/// Contiguous Frames a loader mapped into a component, by the keys it keeps:
+/// consecutive slots of its own table, from `first`.
+#[derive(Clone, Copy, Debug)]
+pub struct Pages {
+    pub first: u32,
+    pub incarnation: u32,
+    /// Their physical base
+    pub paddr: u64,
+}
+
+/// Where [`Loader::archive_window`] maps an archive.
+#[derive(Clone, Copy, Debug)]
+pub struct ArchiveWindow {
+    pub address_space: RawKey,
+    /// Its second-level table, which maps none of the window's spans yet
+    pub l2: RawKey,
+    pub vaddr: u64,
+    pub pages: u32,
+    pub rights: Rights,
+    /// The guard of the table that keeps the archive's Frames
+    pub guard: u32,
+}
+
+/// The table [`Loader::archive_window`] keeps an archive's Frames in.
+#[derive(Clone, Copy, Debug)]
+pub struct ArchiveTable {
+    pub key: RawKey,
+    pub guard: u32,
+    pub size_bits: u8,
+}
+
+impl ArchiveTable {
+    /// The capacity exponent of the table of an archive of `pages` pages.
+    fn size_bits(pages: u32) -> u8 {
+        u8::try_from((pages + 1).next_power_of_two().trailing_zeros().max(1)).unwrap_or(u8::MAX)
+    }
+
+    /// The table `key` names, made by [`Loader::archive_window`] for `pages`
+    /// pages with `guard`: in another loader's hands.
+    pub fn of(key: RawKey, pages: u32, guard: u32) -> Self {
+        Self {
+            key,
+            guard,
+            size_bits: Self::size_bits(pages),
+        }
+    }
+
+    /// A Frame of page `index`, not mapped yet, in slot `slot` of the table
+    /// `into`.
+    pub fn frame(&self, index: u32, into: &KeyTableKey, slot: u32) -> RawKey {
+        KeyTableKey::from_key(self.key)
+            .copy_derive(
+                RawKey::from_parts(self.guard, self.size_bits, index + 1, 1),
+                into,
+                slot,
+                Rights::all(),
+            )
+            .unwrap_or_else(|error| panic!("archive page CopyDerive failed: {:?}", error.code()))
     }
 }
 

@@ -122,8 +122,14 @@ pub struct Manifest {
     pub(crate) withheld: Vec<String>,
     /// Each `role`'s name and the providers it is bound to, in order
     pub(crate) roles: Vec<(String, Vec<Provider>)>,
+    /// The list `kickstart` names: what Kickstart bundles, when this list is
+    /// only the card's `boot.archive`'s
+    pub(crate) kickstart: Option<PathBuf>,
     /// The name of the entry `primary` names, started first
     pub(crate) primary: Option<String>,
+    /// Each role of the `tcb` (COMPONENTS-62) and the components the list
+    /// binds it to, in order
+    pub(crate) tcb: Vec<(String, Vec<String>)>,
 }
 
 impl Manifest {
@@ -137,10 +143,10 @@ impl Manifest {
     /// the platform's drivers): its entries come before the including list's
     /// own, in include order, and it may include further lists. A list included
     /// more than once is merged once, where it is first included. The merged
-    /// list has at most one `nucleus` and one `primary`, which names one of
-    /// its components, programs or drivers, and no two of its entries, two
-    /// resources or two roles share a name (the nucleus is named
-    /// [`crate::NUCLEUS_NAME`]).
+    /// list has at most one `nucleus`, one `kickstart`, one `primary`, which
+    /// names one of its components, programs or drivers, and one `tcb`, whose roles it
+    /// binds to components only, and no two of its entries, two resources or
+    /// two roles share a name (the nucleus is named [`crate::NUCLEUS_NAME`]).
     ///
     /// # Panics
     ///
@@ -155,7 +161,57 @@ impl Manifest {
         manifest.merge(path, include, &mut Vec::new(), &mut merged);
         manifest.check_unique_names(path);
         manifest.check_primary(path);
+        manifest.bind_tcb(path);
         manifest
+    }
+
+    /// Put in each `tcb` role of the merged list at `path` the components its
+    /// `role` entry binds it to; panic if no entry binds it, or one binds it
+    /// to a device.
+    fn bind_tcb(&mut self, path: &Path) {
+        for (role, components) in &mut self.tcb {
+            let (_, providers) = self
+                .roles
+                .iter()
+                .find(|(name, _)| name == role)
+                .unwrap_or_else(|| {
+                    panic!(
+                        "{}: `tcb` names role `{role}`, which no `role` entry binds (including the lists it includes)",
+                        path.display()
+                    )
+                });
+            *components = providers
+                .iter()
+                .map(|provider| match provider {
+                    Provider::Component(name) => name.clone(),
+                    _ => panic!(
+                        "{}: `tcb` role `{role}` binds {provider:?}: a tcb role binds components only",
+                        path.display()
+                    ),
+                })
+                .collect();
+        }
+    }
+
+    /// Panic if an entry of the list at `path`, a `boot.archive`'s, is in
+    /// `early` too, the list Kickstart bundles: it would be loaded from there.
+    pub fn check_apart(&self, path: &Path, early: &Self) {
+        let entries = |manifest: &Self| -> Vec<String> {
+            manifest
+                .components
+                .iter()
+                .chain(manifest.drivers.iter().map(|driver| &driver.component))
+                .map(|entry| entry.name.clone())
+                .collect()
+        };
+        let loaded = entries(early);
+        for name in entries(self) {
+            assert!(
+                !loaded.contains(&name),
+                "{}: `{name}` is in the list `kickstart` names too",
+                path.display()
+            );
+        }
     }
 
     /// Panic if the `primary` of the merged list at `path` names none of its
@@ -225,6 +281,14 @@ impl Manifest {
                     );
                     self.nucleus = Some(binary(node));
                 }
+                "kickstart" => {
+                    assert!(
+                        self.kickstart.is_none(),
+                        "{}: a second `kickstart` (including the lists it includes)",
+                        list.path.display()
+                    );
+                    self.kickstart = Some(list.locate(&argument(node)));
+                }
                 "primary" => {
                     assert!(
                         self.primary.is_none(),
@@ -232,6 +296,19 @@ impl Manifest {
                         list.path.display()
                     );
                     self.primary = Some(argument(node));
+                }
+                "tcb" => {
+                    assert!(
+                        self.tcb.is_empty(),
+                        "{}: a second `tcb` (including the lists it includes)",
+                        list.path.display()
+                    );
+                    self.tcb = node
+                        .children()
+                        .map_or(&[][..], KdlDocument::nodes)
+                        .iter()
+                        .map(|role| (argument(role), Vec::new()))
+                        .collect();
                 }
                 "withhold" => self.withheld.extend(strings(node)),
                 key @ ("privileged" | "cpu-start") => self.pie_entries.push(PieEntry {
@@ -523,7 +600,6 @@ fn settings_of(list: List<'_>, kind: &str, name: &str, node: &KdlNode) -> Settin
         extra,
         layout: switch(node, "layout"),
         device_tree: switch(node, "device-tree"),
-        dispatcher: switch(node, "dispatcher"),
         shares_kernel_page: switch(node, "shares-kernel-page"),
         nodes,
         cores: setting(node, "cores").map(|cores| {
@@ -730,7 +806,10 @@ mod tests {
             // Misspelt, misplaced, repeated or missing settings.
             r#"program "a" { binary "a"; layoutt #true }"#,
             r#"program "a" { binary "a"; nodes "/soc" }"#,
-            r#"driver "a" { binary "a"; dispatcher #true }"#,
+            r#"program "a" { binary "a"; dispatcher #true }"#,
+            // A tcb lists roles, at least one.
+            r"tcb",
+            r#"tcb { component "a" }"#,
             r#"component "a" { binary "a"; layout #true }"#,
             r#"program "a" { binary "a"; serial #true }"#,
             r#"program "a" { binary "a"; binary "b" }"#,
@@ -1079,6 +1158,34 @@ mod tests {
         );
     }
 
+    /// A list for the card names the list Kickstart bundles, and shares no
+    /// entry with it.
+    #[test]
+    fn a_card_list_names_kickstarts() {
+        let directory = lists(
+            "kickstart",
+            &[
+                ("early.compdl", r#"program "fat_fs" { binary "fat-fs" }"#),
+                (
+                    "image.compdl",
+                    r#"kickstart "early.compdl"; program "shell" { binary "shell" }"#,
+                ),
+            ],
+        );
+        let manifest = read_including(&directory);
+        assert_eq!(manifest.kickstart, Some(directory.join("early.compdl")));
+        assert_eq!(component_names(&manifest), ["shell"]);
+        let early = Manifest::read(&directory.join("early.compdl"), &[], &[]);
+        manifest.check_apart(Path::new("image.compdl"), &early);
+    }
+
+    #[test]
+    #[should_panic(expected = "`shell` is in the list `kickstart` names too")]
+    fn an_entry_is_in_one_archive() {
+        let shell = manifest("card-shell", r#"program "shell" { binary "shell" }"#);
+        shell.check_apart(Path::new("image.compdl"), &shell);
+    }
+
     #[test]
     #[should_panic(expected = "a second `primary`")]
     fn an_image_has_one_primary() {
@@ -1105,5 +1212,63 @@ mod tests {
             "unknown-primary",
             r#"nucleus { binary "nucleus" }; primary "shell""#,
         );
+    }
+
+    /// A `tcb` role carries the components its `role` entry binds, in order
+    /// (COMPONENTS-62).
+    #[test]
+    fn a_tcb_role_binds_components() {
+        let trusted = manifest(
+            "tcb",
+            r#"
+            tcb { role "root_dispatcher" }
+            role "root_dispatcher" {
+                component "dispatcher"
+                component "spare"
+            }
+            "#,
+        );
+        assert_eq!(
+            trusted.tcb,
+            [(
+                "root_dispatcher".to_owned(),
+                vec!["dispatcher".to_owned(), "spare".to_owned()]
+            )]
+        );
+        assert!(manifest("no-tcb", "").tcb.is_empty());
+    }
+
+    #[test]
+    #[should_panic(expected = "`tcb` names role `root_dispatcher`, which no `role` entry binds")]
+    fn a_tcb_role_is_bound() {
+        manifest("unbound-tcb", r#"tcb { role "root_dispatcher" }"#);
+    }
+
+    #[test]
+    #[should_panic(expected = "a tcb role binds components only")]
+    fn a_tcb_role_binds_no_device() {
+        manifest(
+            "device-tcb",
+            r#"
+            tcb { role "root_dispatcher" }
+            role "root_dispatcher" { device compatible "a" }
+            "#,
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "a second `tcb`")]
+    fn an_image_has_one_tcb() {
+        let directory = lists(
+            "tcbs",
+            &[
+                ("trusted.compdl", r#"tcb { role "a" }"#),
+                (
+                    "image.compdl",
+                    r#"include "trusted.compdl"; tcb { role "a" }"#,
+                ),
+            ],
+        );
+        read_including(&directory);
     }
 }

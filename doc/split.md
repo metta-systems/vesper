@@ -20,19 +20,19 @@ Each open item has a label (`2a`, `6a`, ...); work and prompts refer to it by th
 | Order | Item | State |
 |---|---|---|
 | 1 | **4** Prove the boundaries | done 2026-12-23: `just virtual-check` passes every step, and `just test` passes |
-| 2 | **5** Assembly in `alruna` | fetching Wood, packages, the lock file, building from a lock (decisions 14, 16–18), **5c** and **5d** are done; **5b** waits for **2a** and step 6 (decision 19) |
-| 3 | **6a–6e** Boot set and system volume | **6a** is done; **6b** is half done (components load on invocations, Kickstart's wiring does not run in userspace yet); **6c**–**6e** are not started |
-| 4 | **2a** The archive as a separate boot file | `boot.archive` is built and put on the card; Kickstart still links everything in and only checks the copy chainboot sends; the rest comes with 6 |
+| 2 | **5** Assembly in `alruna` | fetching Wood, packages, the lock file, building from a lock (decisions 14, 16–18), **5c** and **5d** are done; **5b** waits for step 6 (decision 19) |
+| 3 | **6a–6e** Boot set and system volume | **6a**, **6b**, **6c** and **6e** are done (**6c** in QEMU, not yet on the boards); **6d** is not started |
+| 4 | **2a** The archive as a separate boot file | done: `kernel8.img` holds what brings the card up, and the rest loads from `boot.archive` |
 | 5 | **7a, 7b**, then **8** The split | **7b** is half done (the recipes are split by repo, the workspace-wide ones are not); **7a** and **8** after 5 and 6 |
 | — | **2b** SDK version check at assembly | waits for an SDK repo (step 8) |
 
 ### Step 2: components describe themselves
 
-- **2a** The archive is still compiled into the image through a generated `components.rs`. In step 6 it keeps only the boot set, and the rest moves to `boot.archive` on the card (decision 25). Done so far:
-  - `alruna build-image` writes `boot.archive` with image-build's `boot-archive`, without Kickstart's build: every entry of the image list, without the boot set, with the process the list names `primary` in its header ([the boot archives](agentic/components-design.md#the-boot-archives)).
+- **2a** Done: the archive compiled into the image through a generated `components.rs` holds only the boot set and what brings the card up (`images/kickstart.compdl`), and the rest is in `boot.archive` on the card (decision 25):
+  - `alruna build-image` writes `boot.archive` with image-build's `boot-archive`, without Kickstart's build: every entry of the image list (`images/vesper.compdl`), with the process the list names `primary` in its header ([the boot archives](agentic/components-design.md#the-boot-archives)).
   - Its payload is LZ4-compressed ([COMPONENTS-59](agentic/components-design.md#components-59-bootarchive-is-lz4-compressed-and-unpacked-whole)), to about 38% of its size.
   - `just build` puts it beside the kernel as `target/images/kernel-<config>.archive`, and `just sdimage` puts it on the card as `boot.archive`.
-  - `just boot` sends it through chainboot, and Kickstart unpacks and checks it ([COMPONENTS-60](agentic/components-design.md#components-60-chainboot-sends-bootarchive-after-the-kernel)). Nothing loads from it yet, and Kickstart does not read the card's copy.
+  - `just boot` sends it through chainboot, and Kickstart unpacks and checks it ([COMPONENTS-60](agentic/components-design.md#components-60-chainboot-sends-bootarchive-after-the-kernel)). The component loader loads it, or else the card's copy ([COMPONENTS-61](agentic/components-design.md#components-61-one-loading-pass-per-archive-in-kickstart-first)).
 - **2b** Assembly does not check which SDK version a component was built with. There is nothing to record until the SDK has a repo and versions of its own. A package already records the version of every repo of its closure, `vesper-rig` among them, and assembly refuses packages that disagree (decision 17); until the split, that version is the tree's commit.
 
 ### Step 4: prove the boundaries
@@ -51,7 +51,7 @@ Each open item has a label (`2a`, `6a`, ...); work and prompts refer to it by th
   - **5d** A package's settings hash does not depend on where the check or the tree is: every path in the cargo commands it hashes is under one of the two, written as `<virtual>` or `<tree>`. The BSP's package hashes the same in three check directories.
 
   What is left:
-  - **5b** Pack: write the boot set's archive and the system volume's packages, which makesd puts on the card. Waits for **2a** and step 6 (decision 19). Until then, `boot.archive` reaches the card through `just sdimage` (**2a**), not an `alruna pack` command.
+  - **5b** Pack: write the boot set's archive and the system volume's packages, which makesd puts on the card. Waits for step 6 (decision 19). Until then, `boot.archive` reaches the card through `just sdimage` (**2a**), not an `alruna pack` command.
   - Open: whether every test set publishes a package. Each copies its test kernels on every run, and nothing takes them.
 
 ### Step 6: boot set and system volume
@@ -59,12 +59,12 @@ Each open item has a label (`2a`, `6a`, ...); work and prompts refer to it by th
 This step lets an image load components from the card. It needs:
 
 - **6a** a read-only filesystem server, FAT32 first (decision 21), done: `fat-fs` and `fs_v1` ([COMPONENTS-47 to COMPONENTS-49](agentic/components-design.md#the-filesystem-server)), which Vesper's image bundles and the shell's `ls` and `cat` use;
-- **6b** Kickstart's wiring code as a library that also runs in userspace: the loading part is done (`libs/component-loader`, [COMPONENTS-38](agentic/components-design.md#components-38-a-loading-crate-on-invocations-and-kickstarts-bootstrap-layer)); wiring a component's imports, io-channels, data areas and device memory is still Kickstart's;
-- **6c** a component loader;
+- **6b** Kickstart's wiring code as a library that also runs in userspace: done: `libs/component-loader` loads and wires components on invocations, over an environment Kickstart and the EL0 loader each provide ([COMPONENTS-38](agentic/components-design.md#components-38-a-loading-crate-on-invocations-and-kickstarts-bootstrap-layer));
+- **6c** a component loader: done in QEMU: one loading pass per archive, run by Kickstart and then by the EL0 loader, `userspace/component-loader` ([COMPONENTS-61](agentic/components-design.md#components-61-one-loading-pass-per-archive-in-kickstart-first)); the boards are left in [its plan](agentic/components-implementation-plan.md#components-61-the-component-loader-split-item-6c);
 - **6d** a way to find components that were loaded after boot;
-- **6e** a root dispatcher and exporter tables that accept components arriving later.
+- **6e** a root dispatcher and exporter tables that accept components arriving later: done ([COMPONENTS-63](agentic/components-design.md#components-63-a-thread-that-starts-after-boot-joins-the-root-dispatcher-by-a-call), [COMPONENTS-64](agentic/components-design.md#components-64-a-client-that-loads-after-boot-is-appended-to-its-exporters-init-page)).
 
-First milestone: an image that does not contain the shell loads it from the card and starts it.
+The first milestone is reached in QEMU: an image that does not contain the shell loads it from the card and starts it (`just _test-shell`).
 
 ### Steps 7 and 8: the split
 
@@ -139,8 +139,8 @@ Code and other documents cite these decisions by number.
     - The kickstart binary stays the kernel the bootloader loads (`kernel=kernel8.img`), in `vesper-nucleus`. It inits the system and starts the init process.
     - Its build bundles its boot set, `kernel/kickstart/boot.compdl`, and the image list `alruna` hands it (`--image`, which it passes in `VESPER_IMAGE`). Without a list the build fails. Built in `vesper-nucleus`, it is handed the boot set alone.
     - Only the binary bundles: the bundling is behind Kickstart's `image` feature, which the binary requires. The test kernels link Kickstart's library without it and bundle their own lists.
-    - Vesper's image list, `images/vesper.compdl`, is `vesper`'s: the platform's drivers, the compositor, the shell and the root dispatcher. `kernel/kickstart/platform.compdl` is the BSP's.
-    - Not done yet: Kickstart starts one init process, which comes from the image list and decides what else to load. It reaches Kickstart as an ELF, built into Kickstart or read from an initrd on the card. Until then Kickstart starts every driver and program the list names.
+    - Vesper's image lists are `vesper`'s: `images/vesper.compdl`, `boot.archive`'s, with the platform's drivers, the compositor and the shell, and `images/kickstart.compdl`, which it names as Kickstart's, with what brings the card up and the root dispatcher. `kernel/kickstart/card.compdl` and `platform.compdl` are the BSP's.
+    - The init process is the component loader, bundled in Kickstart's archive: it loads the rest from `boot.archive` (decision 25).
 
 2026-12-23:
 
@@ -319,7 +319,7 @@ Platform images:
 
 - **What authority does a loaded component get?** Where are the grants kept that the image list makes today, and what may a package ask for? Until packages, `boot.archive`'s own records grant it ([COMPONENTS-52](agentic/components-design.md#components-52-bootarchives-grants-are-trusted-for-now)).
 - **How far are packages trusted?** Not at all, by hashes kept in the boot set, or by signatures. The answer also decides who may update the kernel image on the card. Until packages, the card is trusted (COMPONENTS-52).
-- **What happens when the volume is missing or broken?** Log it and stop, start a shell kept in the boot set, or load over serial or the network. The component loader says so through the log server ([COMPONENTS-51](agentic/components-design.md#components-51-the-log-server-is-in-kickstarts-archive)); what it does next is open.
+- **What happens when the volume is missing or broken?** Log it and stop, start a shell kept in the boot set, or load over serial or the network. The component loader says so through the log server ([COMPONENTS-51](agentic/components-design.md#components-51-the-log-server-is-in-kickstarts-archive)); for now it stops there, and what it should do next is open.
 - **Unloading and replacing components:** they need Revoke. In the first version, or later?
 - **Late linking:** when a component calls an import whose exporter has not arrived yet, does the call fail (as today) or wait?
 

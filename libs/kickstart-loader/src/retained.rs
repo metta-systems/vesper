@@ -11,16 +11,26 @@ use {
 /// live code/data/stack. The bootstrap builder may issue content-preserving
 /// Frame authority over their pages instead. They remain reserved in `BOOT_INFO`
 /// and must never be reclaimed while either execution or a mapping survives.
+///
+/// A third extent, the unpacked `boot.archive` chainboot handed over, is
+/// retained too: its components' pages are granted like the image's, but it
+/// is not mapped into the builder roots.
 pub struct RetainedInitMemory {
     image: (u64, u64),
     stack: (u64, u64),
+    archive: (u64, u64),
 }
 
 impl RetainedInitMemory {
     /// The retained extents, as `(start, end)` physical/identity-virtual
-    /// bounds. Kickstart checks them against its boot accounting first.
-    pub const fn new(image: (u64, u64), stack: (u64, u64)) -> Self {
-        Self { image, stack }
+    /// bounds, `archive` empty without one. Kickstart checks them against its
+    /// boot accounting first.
+    pub const fn new(image: (u64, u64), stack: (u64, u64), archive: (u64, u64)) -> Self {
+        Self {
+            image,
+            stack,
+            archive,
+        }
     }
 
     /// Page-aligned physical/identity-virtual bounds of the entire linked image,
@@ -52,7 +62,7 @@ impl RetainedInitMemory {
             .checked_add(4096)
             .expect("retained Frame extent overflow");
         assert!(
-            [self.image, self.stack]
+            [self.image, self.stack, self.archive]
                 .iter()
                 .any(|&(start, limit)| start <= paddr && end <= limit),
             "Frame grant must lie wholly inside retained init backing"

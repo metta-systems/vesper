@@ -258,6 +258,65 @@ fn device_untyped(size_bits: u8) -> KeyEntry {
 }
 
 // ═══════════════════════════════════════════════════════════════════
+// GET EXTENT
+// ═══════════════════════════════════════════════════════════════════
+
+/// The whole region's base and size, for RAM and device memory alike, however
+/// much of it is carved.
+#[test_case]
+fn get_extent_returns_the_whole_region() {
+    let mut fx = Fixture::new(FULL);
+    let mut carved = ram_untyped(20);
+    carved
+        .as_untyped_mut()
+        .unwrap_or_else(|_| panic!("entry is not an Untyped"))
+        .set_watermark_bytes(0x2000);
+    let ram = fx.install(KeySlot(30), carved);
+    let device = fx.install(KeySlot(31), device_untyped(24));
+    assert!(matches!(
+        fx.invoke(ram, UntypedOp::GetExtent as u64, &[0; 6]),
+        Ok((0x3000_0000, 0x10_0000))
+    ));
+    assert!(matches!(
+        fx.invoke(device, UntypedOp::GetExtent as u64, &[0; 6]),
+        Ok((0x3F00_0000, 0x100_0000))
+    ));
+}
+
+/// It needs `GRANT`, an Untyped, and zero argument words.
+#[test_case]
+fn get_extent_rejects_bad_calls() {
+    let mut fx = Fixture::new(FULL);
+    let ram = fx.install(KeySlot(30), ram_untyped(20));
+    let no_grant = fx.install(
+        KeySlot(31),
+        KeyEntry::new_untyped(
+            0x3000_0000,
+            20,
+            false,
+            Rights(Rights::all().bits() & !Rights::GRANT),
+        ),
+    );
+    assert!(matches!(
+        fx.invoke(no_grant, UntypedOp::GetExtent as u64, &[0; 6]),
+        Err(CapError::InsufficientRights)
+    ));
+    let self_key = fx.self_key;
+    assert!(matches!(
+        fx.invoke(self_key, UntypedOp::GetExtent as u64, &[0; 6]),
+        Err(CapError::TypeMismatch { .. })
+    ));
+    for word in 0..6 {
+        let mut args = [0; 6];
+        args[word] = 1;
+        assert!(matches!(
+            fx.invoke(ram, UntypedOp::GetExtent as u64, &args),
+            Err(CapError::InvalidOperation)
+        ));
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════
 // DEVICE UNTYPED RETYPE
 // ═══════════════════════════════════════════════════════════════════
 

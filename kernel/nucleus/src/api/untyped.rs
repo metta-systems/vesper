@@ -1,6 +1,7 @@
-//! `Untyped.Retype`: create objects from an Untyped's unused watermark range.
+//! `Untyped.Retype`: create objects from an Untyped's unused watermark range,
+//! and `Untyped.GetExtent`: the region's physical base and size.
 //!
-//! Wire schema:
+//! Retype's wire schema:
 //! invoked on the Untyped capability key; `x2` object kind,
 //! `x3` `size_bits` — with, for the `KeyTable` kind only, the userspace-chosen
 //! table guard packed in bits 39:8 above the `size_bits` byte (bits 63:40
@@ -82,7 +83,30 @@ pub fn invoke<A: ArchObjects>(
     let op = UntypedOp::try_from(op)?;
     match op {
         UntypedOp::Retype => retype::<A>(access, caller, untyped_key, args, nucleus),
+        UntypedOp::GetExtent => get_extent(access, caller, untyped_key, args),
     }
+}
+
+/// `GetExtent` `1`: the region's physical base and its size in bytes, whatever
+/// part of it is carved. Requires `GRANT`, as `Frame.GetAddress` does.
+fn get_extent(
+    access: &Access,
+    caller: CallerTable,
+    untyped_key: RawKey,
+    args: &[u64; 6],
+) -> Result<(u64, u64), CapError> {
+    if args.iter().any(|&arg| arg != 0) {
+        return Err(CapError::InvalidOperation);
+    }
+    let caller_table = access.resolve_caller_table(caller)?;
+    let entry = caller_table
+        .lookup(untyped_key, caller.guard)
+        .map_err(|e| e.with_key_operand(0))?;
+    let region = entry.as_untyped().map_err(|e| e.with_key_operand(0))?;
+    if !entry.rights().has(Rights::GRANT) {
+        return Err(CapError::InsufficientRights);
+    }
+    Ok((region.paddr, 1 << region.size_bits))
 }
 
 /// How one carved object is sized, aligned, and kernel-privately initialized.

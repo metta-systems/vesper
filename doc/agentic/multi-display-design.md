@@ -295,7 +295,7 @@ exceptions there take precedence over this sketch.
 - **The data area's size.** Meddle's `MAX_DATA_BYTES` goes from 64 KiB to
   256 KiB. Kickstart lays every pair's area out with one cursor over a single
   2 MiB data window (`data_cursor`, `DATA_WINDOW_BYTES` in
-  `kernel/kickstart/src/drivers.rs`), so the panel's area comes out of the
+  `libs/component-loader/src/wiring.rs`), so the panel's area comes out of the
   whole image's 2 MiB; an image whose areas outgrow it needs the window raised.
   - The area is per interface, so a scanout exporter (fb) gets one too, unused.
     That is 152 KiB per pair, and the compositor has two pairs at most

@@ -835,22 +835,33 @@ fn an_invocation_derives_with_narrower_rights_and_a_badge_keeping_its_target() {
     ));
 }
 
+/// A loader keeps its keys to the Threads, Times, `EventCount`s and Schedulers
+/// it hands on: `CopyDerive` takes them, keeping the object, but cannot badge
+/// them.
 #[test_case]
-fn copy_derive_still_rejects_kinds_outside_the_allow_list() {
-    let mut fx = Fixture::new(FULL);
-    let time = fx.install(
-        0,
-        KeySlot(10),
+fn copy_derive_takes_threads_times_event_counts_and_schedulers() {
+    for entry in [
+        KeyEntry::new_thread(test_id(ObjectType::THREAD, 0x1000), Rights::all(), 0),
         KeyEntry::new_carved(test_id(ObjectType::TIME, 0x3000), Rights::all(), 0),
-    );
-    assert!(matches!(
-        derive_with_badge(&mut fx, time, Rights::READ, 0),
-        Err(CapError::InvalidObjectType(ObjectType::TIME))
-    ));
-    assert!(matches!(
-        derive_with_badge(&mut fx, time, Rights::READ, 5),
-        Err(CapError::InvalidObjectType(ObjectType::TIME))
-    ));
+        KeyEntry::new_carved(test_id(ObjectType::EVENT_COUNT, 0x4000), Rights::all(), 0),
+        KeyEntry::new_carved(test_id(ObjectType::SCHEDULER, 0x5000), Rights::all(), 0),
+    ] {
+        let mut fx = Fixture::new(FULL);
+        let source = fx.install(0, KeySlot(10), entry);
+        let Ok((key, 0)) = derive_with_badge(&mut fx, source, Rights::READ, 0) else {
+            panic!("CopyDerive of a {:?}", entry.object_type());
+        };
+        let copy = fx
+            .lookup(0, RawKey::from_wire(key))
+            .unwrap_or_else(|_| panic!("the copy is missing"));
+        assert_eq!(copy.object_type(), entry.object_type());
+        assert_eq!(copy.rights(), Rights(Rights::READ));
+        assert!(fx.lookup(0, source).is_ok(), "CopyDerive leaves the source");
+        assert!(matches!(
+            derive_with_badge(&mut fx, source, Rights::READ, 5),
+            Err(CapError::InvalidObjectType(found)) if found == entry.object_type()
+        ));
+    }
 }
 
 /// Retiring a table bumps its generation, so every capability naming it fails
@@ -1091,11 +1102,11 @@ fn copy_derive_rejects_occupied_destination_and_non_allowlisted_kinds() {
 // MOVE
 // ═══════════════════════════════════════════════════════════════════
 
+/// The Return sentinel names no Thread: neither `CopyDerive` nor `Move` takes
+/// it, and a refusal changes nothing.
 #[test_case]
-fn thread_entries_remain_outside_copy_derive_and_move_allowlist() {
-    let thread_id = test_id(ObjectType::THREAD, 0x1000);
+fn the_return_sentinel_is_neither_derived_nor_moved() {
     for entry in [
-        KeyEntry::new_thread(thread_id, Rights::all(), 0xBEEF),
         KeyEntry::new_thread_return(),
         KeyEntry::new_thread_return().derive(Rights::all()),
     ] {
@@ -1122,33 +1133,7 @@ fn thread_entries_remain_outside_copy_derive_and_move_allowlist() {
                 assert_eq!(source.object_type(), entry.object_type());
                 assert_eq!(source.rights(), entry.rights());
                 assert_eq!(source.badge(), entry.badge());
-                if entry.object_type() == ObjectType::THREAD {
-                    assert_eq!(
-                        source.thread_selector().unwrap_or_else(|error| {
-                            panic!("source Thread selector: {:?}", error.code())
-                        }),
-                        entry.thread_selector().unwrap_or_else(|error| {
-                            panic!("original Thread selector: {:?}", error.code())
-                        })
-                    );
-                } else {
-                    assert_eq!(
-                        source.invocation_target().unwrap_or_else(|error| {
-                            panic!("source Invocation target: {:?}", error.code())
-                        }),
-                        entry.invocation_target().unwrap_or_else(|error| {
-                            panic!("original Invocation target: {:?}", error.code())
-                        })
-                    );
-                    assert_eq!(
-                        source.invocation_stack_pool().unwrap_or_else(|error| {
-                            panic!("source Invocation pool: {:?}", error.code())
-                        }),
-                        entry.invocation_stack_pool().unwrap_or_else(|error| {
-                            panic!("original Invocation pool: {:?}", error.code())
-                        })
-                    );
-                }
+                assert!(source.is_thread_return_key());
                 let probe = RawKey::from_parts(fx.table_guard(table_index), SIZE_BITS, 20, 1);
                 assert!(matches!(
                     fx.lookup(table_index, probe),
@@ -1181,19 +1166,14 @@ fn thread_entries_remain_outside_copy_derive_and_move_allowlist() {
 }
 
 /// An `AddressSpace` entry can be derived, keeping its identity, with rights
-/// attenuated as for any kind, but not moved: a loader gives a component a key
-/// to its own `AddressSpace` while keeping its own.
+/// attenuated as for any kind: a loader gives a component a key to its own
+/// `AddressSpace` while keeping its own.
 #[test_case]
-fn address_space_entries_derive_but_do_not_move() {
+fn address_space_entries_derive() {
     let address_space = test_id(ObjectType::ADDRESS_SPACE, 0x2000);
     let entry = KeyEntry::new_carved(address_space, Rights::all(), 0);
     let mut fx = Fixture::new(FULL);
     let src = fx.install(0, KeySlot(10), entry);
-    let moved = args(src.to_wire(), fx.self_table_key.to_wire(), 20, 0, 0, 0);
-    assert!(matches!(
-        fx.invoke(fx.self_table_key, 1, &moved),
-        Err(CapError::InvalidObjectType(ObjectType::ADDRESS_SPACE))
-    ));
     let rights = Rights(Rights::MAP | Rights::CALL);
     let copied = args(
         src.to_wire(),
@@ -1221,10 +1201,12 @@ fn address_space_entries_derive_but_do_not_move() {
     );
 }
 
-/// `Invocation` and `Notification` entries can be derived (and badged) but not
-/// moved: the `Move` allow-list is unchanged.
+/// `Move` takes an entry of any kind, so a loader hands a component what it
+/// carved for it: the moved entry keeps its kind, rights, badge and payload
+/// (an Untyped its watermark), and the source key is invalidated. An Untyped
+/// still never derives.
 #[test_case]
-fn invocation_and_notification_entries_derive_but_do_not_move() {
+fn move_takes_every_kind() {
     let address_space = test_id(ObjectType::ADDRESS_SPACE, 0x2000);
     for entry in [
         KeyEntry::new_invocation(
@@ -1233,20 +1215,58 @@ fn invocation_and_notification_entries_derive_but_do_not_move() {
             stack_pool(1, 1),
             PlacementWindow::NONE,
         ),
-        notification_cap(Rights::all().bits(), 0),
+        notification_cap(Rights::all().bits(), 0x10),
+        KeyEntry::new_carved(address_space, Rights::all(), 0),
+        KeyEntry::new_thread(test_id(ObjectType::THREAD, 0x1000), Rights::all(), 0),
+        KeyEntry::new_carved(test_id(ObjectType::TIME, 0x3000), Rights::all(), 0),
+        KeyEntry::new_carved(test_id(ObjectType::EVENT_COUNT, 0x4000), Rights::all(), 0),
+        KeyEntry::new_carved(test_id(ObjectType::SCHEDULER, 0x5000), Rights::all(), 0),
+        {
+            let mut untyped = KeyEntry::new_untyped(0x10_0000, 16, false, Rights::all());
+            untyped
+                .as_untyped_mut()
+                .unwrap_or_else(|_| panic!("an Untyped"))
+                .set_watermark_bytes(0x2000);
+            untyped
+        },
     ] {
         let mut fx = Fixture::new(FULL);
-        let src = fx.install(0, KeySlot(10), entry);
-        let call = args(src.to_wire(), fx.self_table_key.to_wire(), 20, 0, 0, 0);
-        assert!(matches!(
-            fx.invoke(fx.self_table_key, 1, &call),
-            Err(CapError::InvalidObjectType(found)) if found == entry.object_type()
-        ));
-        assert!(
-            fx.invoke(fx.self_table_key, 0, &call).is_ok(),
-            "CopyDerive accepts the kind, here with empty rights"
+        let dst_cap = fx.install(
+            0,
+            KeySlot(5),
+            table_cap(fx.dst_table_addr, Rights::all(), 0),
         );
+        let src = fx.install(0, KeySlot(10), entry);
+        let call = args(src.to_wire(), dst_cap.to_wire(), 20, 0, 0, 0);
+        let Ok((key, 0)) = fx.invoke(fx.self_table_key, 1, &call) else {
+            panic!("Move of a {:?}", entry.object_type());
+        };
+        let moved = fx
+            .lookup(1, RawKey::from_wire(key))
+            .unwrap_or_else(|_| panic!("the moved entry is missing"));
+        assert_eq!(moved.object_type(), entry.object_type());
+        assert_eq!(moved.rights(), entry.rights());
+        assert_eq!(moved.badge(), entry.badge());
+        if let Ok(region) = moved.as_untyped() {
+            assert_eq!(region.paddr, 0x10_0000);
+            assert_eq!(region.watermark_bytes(), 0x2000);
+        }
+        assert!(matches!(
+            fx.lookup(0, src),
+            Err(CapError::InconsistentKey { .. })
+        ));
     }
+    let mut fx = Fixture::new(FULL);
+    let untyped = fx.install(
+        0,
+        KeySlot(10),
+        KeyEntry::new_untyped(0x10_0000, 16, false, Rights::all()),
+    );
+    let call = args(untyped.to_wire(), fx.self_table_key.to_wire(), 20, 0, 0, 0);
+    assert!(matches!(
+        fx.invoke(fx.self_table_key, 0, &call),
+        Err(CapError::InvalidObjectType(ObjectType::UNTYPED))
+    ));
 }
 
 #[test_case]

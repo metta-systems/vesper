@@ -31,6 +31,8 @@ repo "vesper-bsp-bcm" {
     publish "kernel/kickstart/roles.compdl"
     // The Raspberry Pi drivers an image includes, which its package carries for the images made
     // of it
+    file "kernel/kickstart/card.compdl"
+    publish "kernel/kickstart/card.compdl"
     file "kernel/kickstart/platform.compdl"
     publish "kernel/kickstart/platform.compdl"
 

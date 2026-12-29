@@ -56,7 +56,8 @@ impl Builder<'_> {
         self.with_identities(self.loader.component_with_fp(guard, fp_simd, slots))
     }
 
-    fn with_identities(&self, keys: libcomponent_loader::component::Component) -> Component {
+    /// `keys` with their kernel identities looked up.
+    pub fn with_identities(&self, keys: libcomponent_loader::component::Component) -> Component {
         Component {
             address_space: self.address_space_id(keys.address_space_key),
             table_addr: self.table_address(keys.table_key),

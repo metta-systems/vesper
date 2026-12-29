@@ -21,7 +21,11 @@ leaves a one-line marker in [components-completed.md](components-completed.md).
 - [ ] Move the Bounce fixture (sync-test, ppc-test, via `libkicktest::bounce`) onto EL0 components where it does not need EL1 register access.
 - [ ] Mimisbrunnr's own storage interface, which the read-only FAT32 filesystem (COMPONENTS-47 to COMPONENTS-49) leads to.
 
+## COMPONENTS-61: the component loader (split item 6c)
+
+- [ ] Validate on the boards: a Raspberry Pi 3 B+ and a Raspberry Pi 4 boot to the shell from the card's `boot.archive` (`just build`, `just sdimage`) and from chainboot's copy (`just boot`), and the UART says why when the card has no `boot.archive`.
+
 ## COMPONENTS-53, COMPONENTS-54 and COMPONENTS-56: the console
 
 - [ ] The console's size: a call that reads its columns and rows and a resize notification, with ANSI cursor and erase sequences in the shell's output.
-- [ ] The terminal: a compositor client that starts a shell per window through the component loader, binding its `console_v1`, maps the window's keys through the terminal's adapter (P-INPUT-3) and draws the shell's output. Needs the component loader's start of a new instance at run time (split items 6b and 6c) and a launcher (N-COMPONENTS-11).
+- [ ] The terminal: a compositor client that starts a shell per window through the component loader, binding its `console_v1`, maps the window's keys through the terminal's adapter (P-INPUT-3) and draws the shell's output. Needs the component loader's start of a new instance at run time and a launcher (N-COMPONENTS-11).

@@ -920,7 +920,9 @@ pub struct DriverInit {
     pub address_space: u64,
     /// The driver's own table (`INSTALL`), for Retype destinations
     pub table: u64,
-    /// First slot of the driver's table nothing occupies
+    /// First slot of the driver's table nothing occupies. The slots from
+    /// `libcomponent_loader::keys::FIRST_LATE_SLOT` up are the component
+    /// loader's, for the keys that come with later clients
     pub first_free_slot: u64,
     /// The driver's `Thread.Return` key, which every function it exports
     /// records (`libobject::export::init_return_key`) before answering
@@ -1204,9 +1206,19 @@ impl DriverInit {
     pub fn video(&self) -> &[DeviceBlock] {
         &self.video[..clamp(self.video_count, MAX_VIDEO_BLOCKS)]
     }
-    /// The data areas shared with the driver's clients.
+
+    /// The data areas shared with the driver's clients. The component loader
+    /// appends one for each client that loads after the driver started
+    /// (COMPONENTS-64) and advances [`event_count`](Self::event_count): a
+    /// driver that goes through its clients' channels looks again when it
+    /// wakes. The ones seen before stay where they are.
     pub fn areas(&self) -> &[ExportedArea] {
-        &self.areas[..clamp(self.area_count, MAX_AREAS)]
+        let count = (&raw const self.area_count).cast_mut();
+        // SAFETY: an aligned `u64` that lives as long as `self` and is only
+        // loaded here; the loader stores it atomically, with release ordering,
+        // after the area it counts.
+        let count = unsafe { AtomicU64::from_ptr(count) }.load(Ordering::Acquire);
+        &self.areas[..clamp(count, MAX_AREAS)]
     }
 
     /// The client whose Invocation key carries `badge`, with the position of its

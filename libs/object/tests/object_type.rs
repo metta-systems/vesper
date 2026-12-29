@@ -90,6 +90,11 @@ mod tests {
         assert_eq!(UntypedOp::Retype as u32, 0);
         assert!(matches!(UntypedOp::try_from(0_u32), Ok(UntypedOp::Retype)));
         assert!(matches!(UntypedOp::try_from(0_u64), Ok(UntypedOp::Retype)));
+        assert_eq!(UntypedOp::GetExtent as u8, 1);
+        assert!(matches!(
+            UntypedOp::try_from(1_u64),
+            Ok(UntypedOp::GetExtent)
+        ));
         assert_eq!(size_of::<UntypedOp>(), 1);
         assert_eq!(align_of::<UntypedOp>(), 1);
     }
@@ -98,7 +103,7 @@ mod tests {
     fn untyped_operation_rejects_every_unassigned_value() {
         use vesper_objects::untyped::UntypedOp;
 
-        for raw in 1_u32..=255 {
+        for raw in 2_u32..=255 {
             assert!(matches!(
                 UntypedOp::try_from(raw),
                 Err(CapError::InvalidOperation)

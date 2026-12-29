@@ -52,6 +52,8 @@ pub fn run() -> ! {
         components::archive()
             .drivers()
             .filter(|driver| driver.name() == "uart"),
+        components::archive().primary(),
+        core::iter::empty(),
     );
     assert_eq!(instances, 1, "the board device tree has one enabled PL011");
 

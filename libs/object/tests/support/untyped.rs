@@ -126,6 +126,21 @@ fn retype_with_ceiling_packs_the_ceiling_code_above_size_bits() {
 }
 
 #[test]
+fn get_extent_sends_no_arguments_and_returns_base_and_size() {
+    let untyped = UntypedKey::from_key(RawKey::new(KeySlot(4), 0x89ab_cdef));
+    RESPONSE.with(|pending| {
+        assert!(pending.replace(Some((0, 0x3000_0000, 1 << 24))).is_none());
+    });
+    assert_eq!(
+        untyped.get_extent().map_err(CapError::code),
+        Ok((0x3000_0000, 1 << 24))
+    );
+    REQUEST.with(|request| {
+        assert_eq!(request.take(), Some((0x89ab_cdef_0000_0004, 1, [0; 6], 6)));
+    });
+}
+
+#[test]
 fn retype_ignores_nonzero_second_success_word() {
     for second in [1, 1 << 63, u64::MAX] {
         assert_eq!(

@@ -20,6 +20,7 @@ use {
 };
 
 /// A provisioned component `AddressSpace`.
+#[derive(Clone, Copy)]
 pub struct Component {
     /// The loader's key to the `AddressSpace` (full rights)
     pub address_space_key: RawKey,

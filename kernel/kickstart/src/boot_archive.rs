@@ -1,18 +1,35 @@
 //! `boot.archive` as chainboot hands it over (COMPONENTS-60). Kickstart unpacks
 //! it page-aligned after the received file (COMPONENTS-59), before anything
-//! allocates there: its boot allocator starts after the unpacked archive. Nothing
-//! reads the unpacked archive after Kickstart yet, so Kickstart checks it, says
-//! what it holds, and records neither range as used: both stay free memory, from
-//! which the Untypeds are carved.
+//! allocates there: its boot allocator starts after the unpacked archive.
+//! Kickstart records the unpacked archive as used memory and hands it to the
+//! image's component loader, or without one loads from it itself after its own
+//! archive (COMPONENTS-61): the builder grants Frames over its pages as over
+//! its own image's. The received file stays free memory, from which the
+//! Untypeds are carved.
 
 use {
-    core::ops::Range,
+    crate::boot_info::BOOT_INFO,
+    core::{
+        ops::Range,
+        sync::atomic::{AtomicU64, Ordering},
+    },
+    libaddress::PhysAddr,
     libchainboot_protocol::handed_archive,
     libdevicetree::{DeviceTree, Region},
     libimage::archive::{self, Archive},
+    liblocking::interface::Mutex,
+    libmapping::AttributeFields,
 };
 
 const PAGE_BYTES: u64 = 4096;
+
+/// The name of the unpacked archive's used region in the boot accounting.
+pub const USED_REGION: &str = "boot.archive";
+
+/// Where the unpacked archive lies, once [`unpack`] has opened it: start and
+/// end, both zero without one. Stored with the MMU off, so never updated in
+/// place.
+static UNPACKED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
 /// The archive chainboot received, and where it unpacks to.
 pub struct HandedArchive {
@@ -71,7 +88,8 @@ fn locate_range(stored: Range<u64>, free_start: u64) -> Result<HandedArchive, Re
 }
 
 /// Unpack `handed` and check what it holds, once `device_tree` says both ranges
-/// are free RAM, and say what it holds.
+/// are free RAM, record the unpacked archive as used memory, and say what it
+/// holds.
 ///
 /// # Errors
 ///
@@ -98,8 +116,21 @@ pub fn unpack(handed: &HandedArchive, device_tree: &DeviceTree<'_, '_>) -> Resul
     };
     archive::unpack(stored, unpacked).map_err(Refusal::Archive)?;
     let opened = Archive::open(unpacked).map_err(Refusal::Archive)?;
+    let pages_end = handed.unpacked.end.div_ceil(PAGE_BYTES) * PAGE_BYTES;
+    BOOT_INFO.lock(|boot_info| {
+        boot_info
+            .insert_used_region(
+                PhysAddr::new(handed.unpacked.start),
+                PhysAddr::new(pages_end),
+                AttributeFields::default(),
+                USED_REGION,
+            )
+            .expect("cannot reserve the unpacked boot.archive");
+    });
+    UNPACKED[0].store(handed.unpacked.start, Ordering::Relaxed);
+    UNPACKED[1].store(pages_end, Ordering::Relaxed);
     crate::early_println!(
-        "🥾 boot.archive from chainboot: {} bytes unpacked to {} at {:#x}, {} components, primary {}",
+        "🥾 boot.archive: {} bytes unpacked to {} at {:#x}, {} components, primary {}",
         stored.len(),
         unpacked.len(),
         handed.unpacked.start,
@@ -107,4 +138,28 @@ pub fn unpack(handed: &HandedArchive, device_tree: &DeviceTree<'_, '_>) -> Resul
         opened.primary().map_or("none", |primary| primary.name())
     );
     Ok(())
+}
+
+/// The pages of the unpacked archive, page-aligned; `None` without one.
+pub fn unpacked_pages() -> Option<Range<u64>> {
+    let [start, end] = [&UNPACKED[0], &UNPACKED[1]].map(|bound| bound.load(Ordering::Relaxed));
+    (start != end).then_some(start..end)
+}
+
+/// The pages of the unpacked archive, read through the kernel's direct map;
+/// `None` without one. For after the MMU is on.
+pub fn handed_bytes() -> Option<&'static [u8]> {
+    let pages = unpacked_pages()?;
+    let start = PhysAddr::new(pages.start).user_to_kernel();
+    let length = usize::try_from(pages.end - pages.start).expect("the archive fits a usize");
+    // SAFETY: the unpacked archive, recorded as used memory so nothing
+    // allocates over it, which nothing writes after `unpack`, in the direct
+    // map of all RAM.
+    Some(unsafe { core::slice::from_raw_parts(start.as_ptr::<u8>(), length) })
+}
+
+/// The unpacked archive ([`handed_bytes`]).
+pub fn handed() -> Option<Archive<'static>> {
+    handed_bytes()
+        .map(|bytes| Archive::open(bytes).expect("the unpacked boot.archive opened once already"))
 }

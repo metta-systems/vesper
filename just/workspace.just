@@ -28,17 +28,18 @@ virtual-clean: _alruna
     {{ alruna }} virtual --boards '{{ boards }}' --clean
 
 # Run device crate tests in QEMU (rpi3) --verbose
-# vesper-image is left out: its tests are host tests (`_test-host-vesper-rig`), and its
-# dev-dependency turns on `libcomponent-metadata/alloc`, which a workspace test run would
-# give the nucleus and Kickstart, who have no allocator.
+# vesper-image and vesper-component-loader are left out: their tests are host tests
+# (`_test-host-vesper-rig`, the `plan` host test), and their dev-dependency turns on
+# `libcomponent-metadata/alloc`, which a workspace test run would give the nucleus and
+# Kickstart, who have no allocator.
 _test-device: (_alruna-build 'nucleus' boards 'nucleus' 'qemu') (_build-privileged boards 'qemu') (_build-drivers boards 'qemu')
     VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ boards }}' --profile test --rustflags '--cfg qemu' -- \
     cargo test --tests {{ target_json }} {{ rust_std }} \
-      --workspace --exclude=chainofcommand --exclude=alruna --exclude=vesper-component-metadata --exclude=makesd --exclude=fp-scan --exclude=vesper-image-build --exclude=vesper-image --exclude=metta-meddle --exclude=meddler --exclude=chainboot --exclude=sf2-trim --exclude=vesper-synth
+      --workspace --exclude=chainofcommand --exclude=alruna --exclude=vesper-component-metadata --exclude=makesd --exclude=fp-scan --exclude=vesper-image-build --exclude=vesper-image --exclude=vesper-component-loader --exclude=metta-meddle --exclude=meddler --exclude=chainboot --exclude=sf2-trim --exclude=vesper-synth
 
     VESPER_ARTIFACT_DIR="{{ qemu_artifacts }}" {{ alruna }} run --boards '{{ boards }}' --profile test --rustflags '--cfg qemu' -- \
     cargo test --doc {{ target_json }} {{ rust_std }} \
-    --workspace --exclude=chainofcommand --exclude=alruna --exclude=vesper-component-metadata --exclude=makesd --exclude=fp-scan --exclude=vesper-image-build --exclude=vesper-image --exclude=metta-meddle --exclude=meddler --exclude=chainboot --exclude=sf2-trim --exclude=vesper-synth --exclude=vesper-boot-uart
+    --workspace --exclude=chainofcommand --exclude=alruna --exclude=vesper-component-metadata --exclude=makesd --exclude=fp-scan --exclude=vesper-image-build --exclude=vesper-image --exclude=vesper-component-loader --exclude=metta-meddle --exclude=meddler --exclude=chainboot --exclude=sf2-trim --exclude=vesper-synth --exclude=vesper-boot-uart
 
 # Run the Meddle interface compiler tests and the generated code's runtime tests natively
 _test-meddle: (_host-test 'metta-meddle-runtime' 'words') _test-metta-meddle

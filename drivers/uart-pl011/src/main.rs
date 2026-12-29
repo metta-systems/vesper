@@ -206,22 +206,6 @@ mod component {
         );
         uart.configure(false);
 
-        let mut inputs = [const { None }; MAX_AREAS];
-        for (input, area) in inputs.iter_mut().zip(init.areas()) {
-            if is_console(area) {
-                let area_data = channel_data(
-                    area.channel_base,
-                    console_v1::CHANNEL_CONTROL_PAGES,
-                    console_v1::CHANNEL_PAGES,
-                );
-                let completed = EventCountKey::from_key(RawKey::from_wire(area.channel_event));
-                // SAFETY: Kickstart mapped the data pages read/write for the
-                // driver's lifetime.
-                *input = Some(unsafe {
-                    ConsoleInput::new(&console_queues(area).input, completed, area_data)
-                });
-            }
-        }
         semi::println!(
             "uart-pl011: {:#x} up, {} console and {} serial output clients",
             registers_paddr(init),
@@ -235,10 +219,33 @@ mod component {
         own_count()
             .advance(1)
             .unwrap_or_else(|error| panic!("uart-pl011: Advance failed: {:?}", error.code()));
-        serve_interrupts(init, &mut uart, &mut inputs)
+        serve_interrupts(init, &mut uart)
     }
 
     type Inputs = [Option<ConsoleInput<'static, EventCountKey>>; MAX_AREAS];
+
+    /// Attach the input queues of the console clients whose areas come after
+    /// the first `attached`: every one at start, later the ones the component
+    /// loader added (COMPONENTS-64). How many areas there are now.
+    fn attach_inputs(inputs: &mut Inputs, init: &DriverInit, attached: usize) -> usize {
+        let areas = init.areas();
+        for (input, area) in inputs.iter_mut().zip(areas).skip(attached) {
+            if is_console(area) {
+                let area_data = channel_data(
+                    area.channel_base,
+                    console_v1::CHANNEL_CONTROL_PAGES,
+                    console_v1::CHANNEL_PAGES,
+                );
+                let completed = EventCountKey::from_key(RawKey::from_wire(area.channel_event));
+                // SAFETY: the loader mapped the data pages read/write for the
+                // driver's lifetime.
+                *input = Some(unsafe {
+                    ConsoleInput::new(&console_queues(area).input, completed, area_data)
+                });
+            }
+        }
+        areas.len()
+    }
 
     /// Give `frame` to every console client; the ones with no buffer posted
     /// see `Dropped` with their next frame.
@@ -261,7 +268,10 @@ mod component {
     /// and give it to the console clients, tell the transmit Thread through
     /// the driver's `EventCount` when the transmit FIFO drained, and ack the
     /// interrupts that woke it.
-    fn serve_interrupts(init: &DriverInit, uart: &mut Pl011<'_>, inputs: &mut Inputs) -> ! {
+    fn serve_interrupts(init: &DriverInit, uart: &mut Pl011<'_>) -> ! {
+        let mut inputs: Inputs = [const { None }; MAX_AREAS];
+        let inputs = &mut inputs;
+        let mut attached = 0;
         let handlers = || {
             init.interrupts().iter().map(|interrupt| {
                 (
@@ -293,6 +303,7 @@ mod component {
                 Err(CapError::TimedOut { .. }) => (0, true),
                 Err(error) => panic!("uart-pl011: Wait failed: {:?}", error.code()),
             };
+            attached = attach_inputs(inputs, init, attached);
             let interrupts = uart.take_interrupts();
             // Drain the receive FIFO before the transmit Thread sends more:
             // in loopback its next burst lands there.
@@ -484,20 +495,30 @@ mod component {
         let mut uart = uart(init);
         let mut outputs: Outputs = [const { None }; MAX_AREAS];
         let mut consoles: Consoles = [None; MAX_AREAS];
-        for ((output, console), area) in outputs.iter_mut().zip(&mut consoles).zip(init.areas()) {
-            if let Some((queue, data)) = output_of(area) {
-                let completed = EventCountKey::from_key(RawKey::from_wire(area.channel_event));
-                // SAFETY: Kickstart mapped the data pages read/write for the
-                // driver's lifetime.
-                *output = Some(unsafe { Output::new(queue, completed, data) });
-            }
-            if is_console(area) {
-                *console = Some(&console_queues(area).input);
-            }
-        }
+        let mut attached = 0;
         let mut arrivals = Arrivals::<ARRIVALS>::new();
         loop {
             let before = room.read();
+            // Every client at first, later the ones the component loader
+            // added, which advanced the count (COMPONENTS-64).
+            let areas = init.areas();
+            for ((output, console), area) in outputs
+                .iter_mut()
+                .zip(&mut consoles)
+                .zip(areas)
+                .skip(attached)
+            {
+                if let Some((queue, data)) = output_of(area) {
+                    let completed = EventCountKey::from_key(RawKey::from_wire(area.channel_event));
+                    // SAFETY: the loader mapped the data pages read/write for
+                    // the driver's lifetime.
+                    *output = Some(unsafe { Output::new(queue, completed, data) });
+                }
+                if is_console(area) {
+                    *console = Some(&console_queues(area).input);
+                }
+            }
+            attached = areas.len();
             arrivals.gather(&mut outputs);
             let Some((client, packet)) = arrivals.take() else {
                 // A `flush` or a drained FIFO after `before` ends the wait.

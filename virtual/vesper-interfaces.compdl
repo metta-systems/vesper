@@ -12,6 +12,8 @@ repo "vesper-interfaces" {
     crate "interfaces/compositor/client"
     crate "interfaces/console/server"
     crate "interfaces/console/client"
+    crate "interfaces/dispatcher/server"
+    crate "interfaces/dispatcher/client"
     crate "interfaces/display/server"
     crate "interfaces/display/client"
     crate "interfaces/dma/server"

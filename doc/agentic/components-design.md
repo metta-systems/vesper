@@ -289,7 +289,7 @@ Components are loaded by `libs/component-loader`, on invocations only, and Kicks
 
 #### COMPONENTS-38: a loading crate on invocations, and Kickstart's bootstrap layer
 
-The loader is split in two. A loading crate (`libs/component-loader`, `vesper-component-loader`) uses only invocations (Retype, `AddressSpace.Bind`, `PageTable.Map`, `Frame.Map`, `Frame.GetExtent`, CopyDerive, Move) and `libimage`; Kickstart, the test kernels and the EL0 loader share it. Its caller hands it the Frames of the read-only segments and the way to copy the writable ones: Kickstart grants Frames over the retained image and copies through the direct map, the EL0 loader takes the package's Frames from the filesystem server and copies through a window in its own `AddressSpace`. The component's `SELF_KEYTABLE` key is a CopyDerive of the table key into the table itself. The bootstrap layer (`libs/kickstart-loader`, `vesper-kickstart-loader`: carves, retained-image Frames, direct table writes, kernel identities) stays with the nucleus.
+The loader is split in two. A loading crate (`libs/component-loader`, `vesper-component-loader`) uses only invocations (Retype, `AddressSpace.Bind`, `PageTable.Map`, `Frame.Map`, `Frame.GetExtent`, CopyDerive, Move) and `libimage`; Kickstart, the test kernels and the EL0 loader share it. Its caller hands it the Frames of the read-only segments and the way to copy the writable ones: Kickstart grants Frames over the retained image and copies through the direct map, the EL0 loader takes the package's Frames from the filesystem server and copies through a window in its own `AddressSpace`. The component's `SELF_KEYTABLE` key is a CopyDerive of the table key into the table itself. The crate also wires what it loads (`wiring`: device memory, interrupts, Threads, imports, data areas, channels) and asks its caller's `Environment` for what only the caller can do: writing init pages, the device tree copy, a Frame over a page the kernel keeps. The bootstrap layer (`libs/kickstart-loader`, `vesper-kickstart-loader`: carves, retained-image Frames, direct table writes, kernel identities) stays with the nucleus.
 
 #### COMPONENTS-39: the loading crate is in the SDK
 
@@ -298,6 +298,47 @@ The loading crate lives in `vesper-rig`, beside the runtime and `libimage`, sinc
 #### COMPONENTS-40: the component's own `AddressSpace` key by CopyDerive
 
 A component keeps a key to its own `AddressSpace` in `SELF_ADDRESS_SPACE`: drivers map their registers and Frames and create their Invocations through it (`DriverInit::address_space`). The loader places it as it places `SELF_KEYTABLE`, by CopyDerive of its own key, which CopyDerive accepts for this ([capabilities contract](capabilities-contract.md), the CopyDerive allowlist); Move and lending through `CallWithKey` do not take it.
+
+#### COMPONENTS-61: one loading pass per archive, in Kickstart first
+
+2026-12-29 (split item 6c).
+
+- **One pass, run once per archive.** Kickstart's archive and `boot.archive` load through the same code: a pass over one archive that sees the instances earlier passes loaded. It loads the archive's drivers for the enabled nodes no earlier instance serves, then the primary process and the programs its imports lead to that no loaded instance provides (split decision 24, COMPONENTS-50). It links each import to an instance of this pass or of an earlier one. Kickstart runs it on its own archive; the EL0 component loader runs it on `boot.archive`, the copy chainboot hands over (COMPONENTS-60) or else the card's. In an image without a component loader, Kickstart runs it on chainboot's copy too.
+- **Which programs a pass loads.** The walk starts from the archive's primary and from every driver the pass loads, and follows their imports to the programs that export them. An archive without a primary loads every program it holds, as the test kernels' archives do.
+- **Trusted components** that nothing imports, the root dispatcher today and resource and revocation managers later, load because a `tcb {}` specification lists them as required (COMPONENTS-62).
+- **The loader's authority.** Kickstart hands the EL0 component loader everything it does not use itself: the rest of its Untyped memory, the device Untypeds, IRQControl, an ASID pool, the root Scheduler, and keys to the AddressSpaces of the components it started, so that the loader can create Invocations into them. The card is trusted (COMPONENTS-52).
+- **QEMU tests of the image read a card.** The QEMU tests of Vesper's image give QEMU the card image makesd builds, and the loader reads `/boot.archive` from it as on the boards. Test kernels need no `boot.archive`: they load everything from Kickstart's archive.
+
+Implementation choices.
+
+- The loader (`userspace/component-loader`) is the program filling the `component_loader` role, which the `tcb` of Kickstart's list requires. Kickstart hands it what it holds after its own pass, and `wiring::load` runs in it over the instances of the handed records (COMPONENTS-65).
+- When it cannot load `boot.archive` (no card, no file, a file that does not read, unpack or open, a `tcb` role nothing fills), it panics with the reason, and what Kickstart started keeps running.
+- Two kinds of driver can only be in Kickstart's archive or beside their parent: one that `shares-kernel-page` (the mailbox), since only Kickstart makes a Frame over a page the kernel keeps, and a PCI device's, which must be in the archive of its bridge, since the bridge reads its children once. Either in the wrong archive stops the loader with the reason.
+- The loader keeps the memory of the file as it read it from the card. Nothing returns it, since a component cannot give Frames back to an Untyped.
+
+#### COMPONENTS-62: the `tcb {}` specification names roles
+
+2026-12-29.
+
+- **Each image's list holds it**, beside `primary`: `tcb { role "root_dispatcher" }`. A list and the lists it includes hold at most one.
+- **Its entries are roles**, bound as any role is (COMPONENTS-45): `role "root_dispatcher" { component "dispatcher" }`. A pass loads, for each `tcb` role of its archive or an earlier one that no loaded instance fills, the first of the role's programs the archive holds, and follows its imports as it does the primary's. Kickstart binds the instance filling `root_dispatcher` as the root Scheduler's dispatcher; the role replaces the `dispatcher #true` setting.
+- **A role no instance fills fails the boot** once the last pass has run, naming the role.
+
+Implementation choice. A `tcb` role binds only `component` providers, and a `tcb` role the list does not bind fails the build. The component loader checks after its pass, for the roles of both archives; in an image without one, Kickstart checks after its own.
+
+#### COMPONENTS-63: a Thread that starts after boot joins the root dispatcher by a call
+
+2026-12-30 (split item 6e). The EL0 component loader copies the Thread's key and its Time's key (CopyDerive) into spare slots of the root dispatcher's table, then calls a function the dispatcher exports, naming the slots, the Thread's priority and its cores. The record tables Kickstart shares with the dispatcher have room for every Thread it can manage (`MAX_DISPATCHED_THREADS`), not only for those that start at boot.
+
+#### COMPONENTS-64: a client that loads after boot is appended to its exporter's init page
+
+2026-12-30 (split item 6e). The EL0 component loader maps the exporter's init page, writes the new client's `ExportedArea` record after the last one, then raises `area_count` with release ordering, and advances an EventCount the exporter watches. An exporter that only looks a client up when it calls (`DriverInit::area_for_badge`) needs no change; one that goes through its clients' channels looks again when the EventCount moves. No exporter has a function for it.
+
+#### COMPONENTS-65: Kickstart hands the component loader a record per instance
+
+2026-12-30 (split item 6c). In pages it hands the EL0 component loader, Kickstart writes one record per instance it loaded: the component's index in Kickstart's archive, its node's path, and the slots of the keys to it that the loader received (its AddressSpace, table, init-page Frames and EventCount) with the handle of its export stack pool. The loader rebuilds the plan of what is loaded from the records, and links `boot.archive`'s imports to those instances.
+
+Implementation choices (`libcomponent_loader::handoff`). The same pages hold the loader's other keys (Untyped, IRQControl, ASID pool, each core's Time and Scheduler, its own second-level table), the device and video Untypeds left, the page ranges the kernel keeps and the interrupt controllers' phandles. Kickstart maps the loader only the pages with its archive's records (`Archive::record_pages`), without the segments: the loader's own code is among those, and an AddressSpace maps a page only once.
 
 ### The filesystem server
 
@@ -317,36 +358,7 @@ The read-only filesystem server of [split step 6a](../split.md#step-6-boot-set-a
 
 ### The boot archives
 
-The system boots from two files ([split decision 25](../split.md#decisions)): `kernel8.img`, Kickstart with its archive linked in (the nucleus, the privileged components, and what brings the card up), and `boot.archive` in the root of the card (the main process and the other components). Each archive names the process it starts first and loads what that process depends on ([split decision 24](../split.md#decisions)). Under chainboot the host chooses whether `boot.archive` is sent over the serial line or the card's copy is used.
-
-#### COMPONENTS-50: drivers load by their nodes, programs by dependency
-
-2026-12-24. Every driver whose device tree node is enabled loads, as today, from whichever archive holds it: Kickstart loads those of its own archive, and the component loader those of `boot.archive`. Programs load by dependency, starting from each archive's primary process ([split decision 24](../split.md#decisions)).
-
-#### COMPONENTS-51: the log server is in Kickstart's archive
-
-2026-12-25. Kickstart's archive carries `uart-pl011` and the log server, the system's first logging component, which takes the UART through the driver's front once early boot is done ([LOGGING-16](logging-design.md#logging-16-the-pl011-drivers-front-serializes-its-clients)). The component loader and the other components of both archives log through `log_v1`, so what goes wrong before `boot.archive` loads (no card, no `boot.archive`, an archive that does not read) is said on the UART. The shell in `boot.archive` is a client of the front too.
-
-#### COMPONENTS-52: `boot.archive`'s grants are trusted for now
-
-2026-12-24. The component loader honours the image list settings `boot.archive`'s records carry (`serial`, `layout`, `pci-host`, `video-memory` and the like), as Kickstart honours its linked-in list: the card is trusted. A policy of who may grant what comes with packages on the volume.
-
-#### COMPONENTS-59: `boot.archive` is LZ4-compressed and unpacked whole
-
-2026-12-28. An archive starts with a prefix that is never compressed: the magic, the version, a `u32` with the payload's length in its low 31 bits and the compressed flag in its top bit, and the seahash of the uncompressed payload. The payload is everything after it, from the primary index on. With the flag set it is stored as one raw LZ4 block, which fills the rest of the file (`build/metadata/src/archive.rs`, `compressed` and `unpack`).
-
-- **Unpacking.** Whoever holds the file in memory unpacks it whole. It copies the prefix without the flag, decompresses the payload right after it, into page-aligned memory after the loaded file, and checks the seahash. The result reads as any archive does, and its offsets are those of the uncompressed file. Kickstart unpacks an archive chainboot hands it this way and returns the memory of the compressed file as free Untypeds. The component loader reads the card's file whole and unpacks it the same way.
-- **The decoder** is `libs/lz4dec`, written for this: about 100 lines, no `unsafe`, no allocation and no panic path. It is about 540 bytes of code at Kickstart's opt-level, against 1.7 to 4.1 KB for lz4_flex 1.0.1, zenlz4 0.1.0 and lz4rip 0.12.23, and about 1.4 times slower than they are. Its tests compare it with the reference liblz4.
-- **The encoder.** image-build compresses with LZ4HC at level 12 from `rust-lz4-flex`, a fork of lz4_flex that carries LZ4HC until lz4_flex releases it. On the image's archive its output is the size of the reference liblz4's at the same level, 38.5% of the archive, so no external `lz4` tool is needed. `boot-archive` unpacks what it wrote before writing the file.
-
-#### COMPONENTS-60: chainboot sends `boot.archive` after the kernel
-
-2026-12-29. Under chainboot the host chooses whether it sends `boot.archive` (`libs/chainboot-protocol`, "The load" and "The handoff").
-
-- **The host's choice.** After the kernel's `OK` the host sends the archive's size as a `u64`, `0` when it sends none, and Kickstart then uses the card's. A size other than `0` is followed by the archive's bytes and their seahash checksum, as for the kernel; chainboot answers each step `OK` or `ERR …`. `chainofcommand --archive <file>` sends one: `just boot` and `just boot-qemu` send the built archive, and the test kernels' boot recipes send none.
-- **Where it goes.** Chainboot receives it page-aligned after its own stack, above the kernel's 32 MiB load window, because Kickstart's BSS, stack and boot allocator follow the kernel file. It answers `ERR …` for a size that is not free RAM there, as the device tree says (`DeviceTree::check_free_ram`), or that would cover the device tree blob.
-- **The handoff.** Chainboot leaves the archive's start in `x3` and its length as received in `x4`, both zero without one, beside the magic in `x1` and the rate in `x2`.
-- **Kickstart** reads the archive's prefix before anything allocates, and starts its boot allocator after where the archive unpacks to (COMPONENTS-59). Once the device tree says both ranges are free RAM it unpacks the archive, opens it, and logs its size, its component count and its primary. It fails the boot, with the reason, when a range is not free RAM or the archive does not unpack or open. Until the component loader exists nothing reads the unpacked archive after Kickstart: Kickstart records neither range as used, so both stay free memory for the Untypeds.
+The system boots from two files ([split decision 25](../split.md#decisions)): `kernel8.img`, Kickstart with its archive linked in (the nucleus, the privileged components, and what brings the card up), and `boot.archive` in the root of the card (the main process and the other components). Each archive names the process it starts first and loads what that process depends on ([split decision 24](../split.md#decisions)). Under chainboot the host chooses whether `boot.archive` is sent over the serial line or the card's copy is used. The decided parts follow the proposal and its diagrams.
 
 **Proposal, not decided.** How the archives are packaged:
 
@@ -357,11 +369,11 @@ The system boots from two files ([split decision 25](../split.md#decisions)): `k
 - **Loading by dependency.** First the archive's drivers load, one instance per enabled node each serves (COMPONENTS-50). Then the loader starts the primary process, and for each of its imports takes the first provider that a loaded instance already resolves; otherwise it loads the program the provider names from the archive and goes on with that program's imports. It loads each program once (a program a component starts at run time gets an instance per start, COMPONENTS-54); an import no loaded instance and no program of the archive resolves stays unlinked, as today.
 - **Kickstart's archive** stays linked into `kernel8.img` (Kickstart's `image` feature). It holds the nucleus, the interrupt controllers, the CPU start methods, the root dispatcher, `uart-pl011` and the log server (COMPONENTS-51), and the components that bring the card up: the SD controllers' drivers and what they import (the mailbox, gpio), the filesystem server, and the EL0 component loader, its primary process. Kickstart lays out the nucleus and the privileged components as today, loads the drivers, then the component loader and what it depends on.
 - **`boot.archive`** holds every other component and resource of the image. The component loader finds `/boot.archive` through `fs_v1`, reads it whole into memory of its own and unpacks it (COMPONENTS-59), then loads the components it needs from the unpacked archive. Imports it resolves to components Kickstart loaded link to the running instances.
-- **Building.** An image has two lists: Kickstart's (its boot set, `kernel/kickstart/boot.compdl`, and the components that bring the card up), which its build links in, and `boot.archive`'s (`images/vesper.compdl`). Decided 2026-12-28: a list names its primary process with one top-level `primary "<entry name>"` node. A second `primary` in a list and the lists it includes, or a name that is not an entry of the list, fails the build. Until the component loader exists, `boot.archive` holds every entry of the handed image list (`images/vesper.compdl` with what it includes), and Kickstart still links in everything and does not read the card's file. Decided 2026-12-28: alruna builds `boot.archive`, and Kickstart's build takes no part in it. `alruna build-image` writes `boot.archive` beside the kernel binary with image-build's `boot-archive`, and checks the imports of its components against both lists. makesd puts `boot.archive` in the boot partition's root.
+- **Building.** An image has two lists: Kickstart's (its boot set, `kernel/kickstart/boot.compdl`, and the components that bring the card up, `images/kickstart.compdl`), which its build links in, and `boot.archive`'s (`images/vesper.compdl`). Decided 2026-12-28: a list names its primary process with one top-level `primary "<entry name>"` node. A second `primary` in a list and the lists it includes, or a name that is not an entry of the list, fails the build. Implementation choice: alruna is handed `boot.archive`'s list, which names Kickstart's with one top-level `kickstart "<list>"` node; an entry in both fails the build, and a list without the node is Kickstart's own and `boot.archive`'s at once. Decided 2026-12-28: alruna builds `boot.archive`, and Kickstart's build takes no part in it. `alruna build-image` writes `boot.archive` beside the kernel binary with image-build's `boot-archive`, and checks the imports of its components against both lists. makesd puts `boot.archive` in the boot partition's root.
 - **Chainboot's archive** (COMPONENTS-60): Kickstart hands the unpacked archive to the component loader, which then does not read the card's.
 - **Test kernels** keep linking their archive in (`libkicktest`) until they move onto platform images ([split item 7a](../split.md#steps-7-and-8-the-split)).
 
-# kernel8.img
+**`kernel8.img`**, as proposed:
 
 ```mermaid
 flowchart TD
@@ -383,7 +395,7 @@ flowchart TD
         sdhost["sdhost-bcm2835<br/>(Pi 3)"]
         sdhci["sdhci<br/>(Pi 4 EMMC2, Pi 5, QEMU Arasan)"]
         fatfs["fat-fs"]
-        loader["component loader<br/>(primary, not written yet)"]
+        loader["component-loader<br/>(primary)"]
     end
     card[("SD card:<br/>boot.archive")]
 
@@ -407,7 +419,7 @@ flowchart TD
     mailbox & sdhost & sdhci & fatfs & loader -- "log_v1" --> logserver
 ```
 
-# boot.archive
+**`boot.archive`**, as proposed:
 
 ```mermaid
 flowchart TD
@@ -462,3 +474,32 @@ flowchart TD
 
     compositor & fb & panel & spi & cprman & dma & dwc2 & pcie & xhci & usbcore & usbhid -- "log_v1" --> logserver
 ```
+
+#### COMPONENTS-50: drivers load by their nodes, programs by dependency
+
+2026-12-24. Every driver whose device tree node is enabled loads, as today, from whichever archive holds it: Kickstart loads those of its own archive, and the component loader those of `boot.archive`. Programs load by dependency, starting from each archive's primary process ([split decision 24](../split.md#decisions)).
+
+#### COMPONENTS-51: the log server is in Kickstart's archive
+
+2026-12-25. Kickstart's archive carries `uart-pl011` and the log server, the system's first logging component, which takes the UART through the driver's front once early boot is done ([LOGGING-16](logging-design.md#logging-16-the-pl011-drivers-front-serializes-its-clients)). The component loader and the other components of both archives log through `log_v1`, so what goes wrong before `boot.archive` loads (no card, no `boot.archive`, an archive that does not read) is said on the UART. The shell in `boot.archive` is a client of the front too.
+
+#### COMPONENTS-52: `boot.archive`'s grants are trusted for now
+
+2026-12-24. The component loader honours the image list settings `boot.archive`'s records carry (`serial`, `layout`, `pci-host`, `video-memory` and the like), as Kickstart honours its linked-in list: the card is trusted. A policy of who may grant what comes with packages on the volume.
+
+#### COMPONENTS-59: `boot.archive` is LZ4-compressed and unpacked whole
+
+2026-12-28. An archive starts with a prefix that is never compressed: the magic, the version, a `u32` with the payload's length in its low 31 bits and the compressed flag in its top bit, and the seahash of the uncompressed payload. The payload is everything after it, from the primary index on. With the flag set it is stored as one raw LZ4 block, which fills the rest of the file (`build/metadata/src/archive.rs`, `compressed` and `unpack`).
+
+- **Unpacking.** Whoever holds the file in memory unpacks it whole. It copies the prefix without the flag, decompresses the payload right after it, into page-aligned memory after the loaded file, and checks the seahash. The result reads as any archive does, and its offsets are those of the uncompressed file. Kickstart unpacks an archive chainboot hands it this way and returns the memory of the compressed file as free Untypeds. The component loader reads the card's file whole and unpacks it the same way.
+- **The decoder** is `libs/lz4dec`, written for this: about 100 lines, no `unsafe`, no allocation and no panic path. It is about 540 bytes of code at Kickstart's opt-level, against 1.7 to 4.1 KB for lz4_flex 1.0.1, zenlz4 0.1.0 and lz4rip 0.12.23, and about 1.4 times slower than they are. Its tests compare it with the reference liblz4.
+- **The encoder.** image-build compresses with LZ4HC at level 12 from `rust-lz4-flex`, a fork of lz4_flex that carries LZ4HC until lz4_flex releases it. On the image's archive its output is the size of the reference liblz4's at the same level, 38.5% of the archive, so no external `lz4` tool is needed. `boot-archive` unpacks what it wrote before writing the file.
+
+#### COMPONENTS-60: chainboot sends `boot.archive` after the kernel
+
+2026-12-29. Under chainboot the host chooses whether it sends `boot.archive` (`libs/chainboot-protocol`, "The load" and "The handoff").
+
+- **The host's choice.** After the kernel's `OK` the host sends the archive's size as a `u64`, `0` when it sends none, and Kickstart then uses the card's. A size other than `0` is followed by the archive's bytes and their seahash checksum, as for the kernel; chainboot answers each step `OK` or `ERR …`. `chainofcommand --archive <file>` sends one: `just boot` and `just boot-qemu` send the built archive, and the test kernels' boot recipes send none.
+- **Where it goes.** Chainboot receives it page-aligned after its own stack, above the kernel's 32 MiB load window, because Kickstart's BSS, stack and boot allocator follow the kernel file. It answers `ERR …` for a size that is not free RAM there, as the device tree says (`DeviceTree::check_free_ram`), or that would cover the device tree blob.
+- **The handoff.** Chainboot leaves the archive's start in `x3` and its length as received in `x4`, both zero without one, beside the magic in `x1` and the rate in `x2`.
+- **Kickstart** reads the archive's prefix before anything allocates, and starts its boot allocator after where the archive unpacks to (COMPONENTS-59). Once the device tree says both ranges are free RAM it unpacks the archive, opens it, and logs its size, its component count and its primary. It fails the boot, with the reason, when a range is not free RAM or the archive does not unpack or open. It records the unpacked archive as used memory and hands it to the component loader, mapped read-only, with Frames over its pages as over its own image's (COMPONENTS-61); the received file stays free memory for the Untypeds.

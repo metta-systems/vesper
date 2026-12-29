@@ -3,8 +3,9 @@
 repo "vesper" {
     depends "vesper-nucleus"
 
-    // Vesper's image: what the kickstart binary bundles after its boot set. The binary is the
-    // nucleus's, so it builds in the nucleus's workspace, handed this list
+    // Vesper's image: boot.archive's list, which names the one the kickstart binary bundles after
+    // its boot set. The binary is the nucleus's, so it builds in the nucleus's workspace, handed
+    // this list
     file "images"
     image "images/vesper.compdl"
     build "kickstart" "kickstart" features="image" in="vesper-nucleus"

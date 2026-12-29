@@ -78,9 +78,17 @@ program "player" {
 // The test song: Bach's Prelude in C, BWV 846, from the Mutopia Project.
 resource "song" file="userspace/midi-synth/fixtures/wtk1-prelude1.mid"
 
-// The root dispatcher: Kickstart binds it once every other program and driver
-// is loaded, and registers the boot Thread with it.
+// The root dispatcher: the tcb requires its role (COMPONENTS-62), and
+// Kickstart binds it once every other program and driver is loaded, and
+// registers the boot Thread with it.
 program "dispatcher" {
     binary "root-dispatcher"
-    dispatcher #true
+}
+
+tcb {
+    role "root_dispatcher"
+}
+
+role "root_dispatcher" {
+    component "dispatcher"
 }

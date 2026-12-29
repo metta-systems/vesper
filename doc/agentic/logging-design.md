@@ -454,7 +454,7 @@ No kernel change was needed (option a/b of the request: an existing userspace pa
 
 - `liblog_client` exports the handler, `vesper_fault_entry`
   (`libdevice_driver::FAULT_HANDLER_EXPORT`, a `ppc_export!` whose `.exports` record is
-  kept in every image that links the crate). Kickstart (`kernel/kickstart/src/drivers.rs`)
+  kept in every image that links the crate). Kickstart (`libs/component-loader/src/wiring.rs`)
   creates an Invocation of it at the component's `FAULT_HANDLER` slot, on a one-stack
   pool of 16 KiB in the component's stack region, for every component whose image has
   the export. Driver tables fill from `FIRST_DRIVER_SLOT`, right after the
@@ -502,7 +502,7 @@ probe whose second Thread overflows its stack and whose first Thread panics).
 - **Stack depth.** `usb-core`'s Thread overflowed the 16 KiB stack Kickstart gave
   every Thread once it traced to the log channel under QEMU (the hub loop with an
   enumeration inlined takes 7.7 KiB, the semihosting `println!` buffer 4 KiB): driver
-  Threads now get 32 KiB (`STACK_PAGES` in `kernel/kickstart/src/drivers.rs`; approved
+  Threads now get 32 KiB (`STACK_PAGES` in `libs/component-loader/src/wiring.rs`; approved
   by the maintainer on 2026-10-29: "keep 32k stacks"), and `liblog_client::send` is
   not inlined, so a trace line's buffer takes stack only while it is sent. Tracing
   from deep call chains must still keep frames small. On the board an overflow was
@@ -518,7 +518,7 @@ probe whose second Thread overflows its stack and whose first Thread panics).
 | usb-core-test, usb-hid-test | `log_server` | mailbox, the USB components, `input_trace` (usb-hid-test) |
 | usb-test | none | none (the USB components' imports are unlinked) |
 | log-test | `log_server` | `log_probe` (overflows a stack, panics) |
-| production (`images/vesper.compdl`) | shell | none (the compositor's and the USB components' imports are unlinked) |
+| production (`images/kickstart.compdl`, `images/vesper.compdl`) | `log_server`; the shell has the console | the platform's components, the filesystem server, the component loader, the compositor |
 
 ### Gaps
 

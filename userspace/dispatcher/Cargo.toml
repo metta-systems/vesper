@@ -21,7 +21,9 @@ host-tests = []
 
 # The program itself only builds for Vesper; host tests use the library.
 [target.'cfg(target_os = "vesper")'.dependencies]
+dispatcher = { workspace = true }
 libdevice-driver = { workspace = true }
+libmeddle-runtime = { workspace = true }
 libobject = { workspace = true }
 libuser = { workspace = true }
 

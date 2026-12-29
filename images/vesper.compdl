@@ -1,20 +1,15 @@
-// Vesper's image: what the kickstart binary (kernel8.img) bundles after its
-// boot set, `kernel/kickstart/boot.compdl` (see vesper-image-build). alruna
-// hands it to Kickstart's build (`--image`). `binary` is the cargo binary name.
+// Vesper's image: the components of the card's boot.archive, which the component
+// loader loads (see vesper-image-build). alruna hands this list to the build
+// (`--image`). `binary` is the cargo binary name.
 
-// The platform's drivers, the USB stack and the root dispatcher.
+// What Kickstart loads before them: kernel8.img bundles that list, and
+// boot.archive's components import from its components.
+kickstart "images/kickstart.compdl"
+
+// The platform's other drivers and the USB stack.
 include "kernel/kickstart/platform.compdl"
 
 // EL0 device drivers come from platform.compdl. The image's own programs:
-
-// The log server (COMPONENTS-51): the platform's components, the compositor
-// and the filesystem server import its log_v1 and put their lines on its
-// io-channel, never waiting; it writes them to the console UART's
-// serial_output_v1 (LOGGING-21) beside the shell's console, with a timestamp
-// and level. Under QEMU it writes them to the semihosting console.
-program "log_server" {
-    binary "log-server"
-}
 
 // The compositor: an EL0 program that owns the display and the input. It maps
 // the framebuffer through the fb component, reads the HID component's events
@@ -25,12 +20,6 @@ program "log_server" {
 program "compositor" {
     binary "compositor"
     memory 67108864
-}
-
-// The filesystem server: an EL0 program that reads the first FAT32 partition of
-// the card the `sd_card` role finds and serves its files through `fs_v1`.
-program "fat_fs" {
-    binary "fat-fs"
 }
 
 // The shell: an EL0 program, loaded once without a device tree node. It has a
@@ -47,6 +36,6 @@ program "shell" {
     }
 }
 
-// The process the card's archive, boot.archive, starts first (components-design.md, the boot
-// archives); Kickstart does not read it yet.
+// The process boot.archive starts first (components-design.md, the boot
+// archives).
 primary "shell"

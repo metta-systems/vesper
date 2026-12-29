@@ -1,0 +1,58 @@
+// The nodes the plan tests match drivers against: two UARTs, one disabled; an
+// SD controller with a device on it; a timer on a page the tests say the
+// kernel keeps; a GPIO controller on a disabled bus.
+// `just devicetree-fixtures` compiles it to plan.dtb.
+/dts-v1/;
+
+/ {
+	#address-cells = <1>;
+	#size-cells = <1>;
+
+	soc {
+		compatible = "simple-bus";
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		uart@1000 {
+			compatible = "test,uart";
+			reg = <0x1000 0x100>;
+		};
+
+		uart@2000 {
+			compatible = "test,uart";
+			reg = <0x2000 0x100>;
+			status = "disabled";
+		};
+
+		sd@3000 {
+			compatible = "test,sd";
+			reg = <0x3000 0x100>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			wifi@1 {
+				compatible = "test,wifi";
+				reg = <1>;
+			};
+		};
+
+		timer@4000 {
+			compatible = "test,timer";
+			reg = <0x4000 0x100>;
+		};
+	};
+
+	offbus {
+		compatible = "simple-bus";
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+		status = "disabled";
+
+		gpio@5000 {
+			compatible = "test,gpio";
+			reg = <0x5000 0x100>;
+		};
+	};
+};

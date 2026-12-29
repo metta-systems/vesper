@@ -1,0 +1,9 @@
+#
+# SPDX-License-Identifier: BlueOak-1.0.0
+# Copyright (c) Berkus Decker <berkus+vesper@metta.systems>
+#
+# The card's files: `boot.archive` in the root directory.
+uses fs_v1 via component fat_fs { submitted }
+# The root dispatcher takes in the Threads that start after boot.
+uses dispatcher_v1 via component dispatcher { adopt }
+uses log_v1 via component log_server { flush }

@@ -70,6 +70,8 @@ members = [
   "interfaces/compositor/server",
   "interfaces/console/client",
   "interfaces/console/server",
+  "interfaces/dispatcher/client",
+  "interfaces/dispatcher/server",
   "interfaces/display/client",
   "interfaces/display/server",
   "interfaces/dma/client",
@@ -232,6 +234,8 @@ members = [
   "userspace/midi-synth/protocol",
   # The read-only filesystem server
   "userspace/fat-fs",
+  # The EL0 component loader
+  "userspace/component-loader",
   # The log server component and the client library
   "userspace/log-server",
   "libs/heap",
@@ -334,6 +338,8 @@ console = { path = "interfaces/console/server" }
 console-client = { path = "interfaces/console/client" }
 spi = { path = "interfaces/spi/server" }
 spi-client = { path = "interfaces/spi/client" }
+dispatcher = { path = "interfaces/dispatcher/server" }
+dispatcher-client = { path = "interfaces/dispatcher/client" }
 display = { path = "interfaces/display/server" }
 display-client = { path = "interfaces/display/client" }
 echo = { path = "userspace/tests/every/echo" }

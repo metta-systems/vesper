@@ -471,6 +471,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "component-loader"
+version = "0.0.1"
+dependencies = [
+ "dispatcher-client",
+ "fs-client",
+ "metta-meddle",
+ "metta-meddle-runtime",
+ "vesper-component-loader",
+ "vesper-device-driver",
+ "vesper-devicetree",
+ "vesper-fs-channel",
+ "vesper-image",
+ "vesper-io-channel",
+ "vesper-log-client",
+ "vesper-objects",
+ "vesper-user-runtime",
+]
+
+[[package]]
 name = "compositor"
 version = "0.0.1"
 dependencies = [
@@ -764,6 +783,23 @@ dependencies = [
  "vesper-machine",
  "vesper-objects",
  "vesper-qemu",
+]
+
+[[package]]
+name = "dispatcher"
+version = "0.0.1"
+dependencies = [
+ "metta-meddle",
+ "metta-meddle-runtime",
+]
+
+[[package]]
+name = "dispatcher-client"
+version = "0.0.1"
+dependencies = [
+ "dispatcher",
+ "metta-meddle",
+ "metta-meddle-runtime",
 ]
 
 [[package]]
@@ -1713,7 +1749,6 @@ version = "0.0.1"
 dependencies = [
  "aarch64-cpu",
  "cfg-if",
- "metta-meddle-runtime",
  "nucleus",
  "snafu",
  "tock-registers",
@@ -1721,6 +1756,7 @@ dependencies = [
  "vesper-boot",
  "vesper-boot-uart",
  "vesper-chainboot-protocol",
+ "vesper-component-loader",
  "vesper-console",
  "vesper-cpu",
  "vesper-cpu-start",
@@ -2765,6 +2801,8 @@ dependencies = [
 name = "root-dispatcher"
 version = "0.0.1"
 dependencies = [
+ "dispatcher",
+ "metta-meddle-runtime",
  "vesper-device-driver",
  "vesper-objects",
  "vesper-user-runtime",
@@ -3833,6 +3871,10 @@ version = "0.0.1"
 name = "vesper-component-loader"
 version = "0.0.1"
 dependencies = [
+ "metta-meddle-runtime",
+ "vesper-component-metadata",
+ "vesper-device-driver",
+ "vesper-devicetree",
  "vesper-image",
  "vesper-objects",
 ]

@@ -55,10 +55,12 @@ enum Table {
     /// The compatible strings whose nodes are never handed out as device
     /// memory (`withhold`)
     Withheld,
+    /// The roles of the image list's `tcb`, each with its components
+    Tcb,
     Strings,
 }
 
-const TABLES: usize = 14;
+const TABLES: usize = 15;
 
 /// Every table, in header order.
 const ALL_TABLES: [Table; TABLES] = [
@@ -75,6 +77,7 @@ const ALL_TABLES: [Table; TABLES] = [
     Table::Resources,
     Table::Relocations,
     Table::Withheld,
+    Table::Tcb,
     Table::Strings,
 ];
 
@@ -89,7 +92,8 @@ impl Table {
             | Self::Interfaces
             | Self::Exports
             | Self::Resources
-            | Self::Relocations => 16,
+            | Self::Relocations
+            | Self::Tcb => 16,
             Self::Links => 12,
             Self::Mappings | Self::Threads => 24,
             Self::Names | Self::Withheld => 8,
@@ -126,6 +130,14 @@ const HEADER_BYTES: usize = TABLES_FIELD + TABLES * 8;
 
 /// The primary index of an archive that names no primary process.
 const NO_PRIMARY: u16 = u16::MAX;
+
+/// The `tcb` role whose instance the loader binds as the root Scheduler's
+/// dispatcher, rather than starting it.
+pub const ROOT_DISPATCHER: &str = "root_dispatcher";
+
+/// The `tcb` role whose instance Kickstart hands what it did not use itself,
+/// to load the rest of the system (COMPONENTS-61).
+pub const COMPONENT_LOADER: &str = "component_loader";
 
 /// Why an archive cannot be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -275,7 +287,6 @@ mod write {
         pub extra: Extra,
         pub layout: bool,
         pub device_tree: bool,
-        pub dispatcher: bool,
         /// The driver serves only nodes without children
         /// (`driver_leaf_nodes_only!` in its ELF)
         pub leaf_nodes_only: bool,
@@ -374,7 +385,9 @@ mod write {
     }
 
     /// The archive holding `components`, `resources` and the `withheld`
-    /// compatible strings, whose primary process is `components[primary]`.
+    /// compatible strings, whose primary process is `components[primary]`
+    /// and whose `tcb` holds each role of `tcb` with the components bound to
+    /// it, in order.
     ///
     /// # Panics
     ///
@@ -385,6 +398,7 @@ mod write {
         resources: &[ResourceEntry],
         withheld: &[String],
         primary: Option<usize>,
+        tcb: &[(String, Vec<String>)],
     ) -> Vec<u8> {
         let primary = primary.map_or(NO_PRIMARY, |index| {
             assert!(
@@ -401,6 +415,17 @@ mod write {
         for compatible in withheld {
             let reference = writer.string(compatible);
             writer.push(Table::Withheld, &reference);
+        }
+        for (role, bound) in tcb {
+            let first = writer.count(Table::Names);
+            for component in bound {
+                let reference = writer.string(component);
+                writer.push(Table::Names, &reference);
+            }
+            let mut record = Vec::with_capacity(16);
+            record.extend_from_slice(&writer.string(role));
+            record.extend_from_slice(&pair(first, length(bound.len())));
+            writer.push(Table::Tcb, &record);
         }
         for resource in resources {
             let name = writer.string(&resource.name);
@@ -609,7 +634,6 @@ mod write {
         let (budget_ns, cores, kind_extra) = settings.map_or((0, 0, [0; 4]), |settings| {
             flags |= u32::from(settings.layout) << 2
                 | u32::from(settings.device_tree) << 3
-                | u32::from(settings.dispatcher) << 4
                 | u32::from(settings.leaf_nodes_only) << 5
                 | u32::from(settings.shares_kernel_page) << 6;
             let extra = match settings.extra {
@@ -806,20 +830,40 @@ impl<'a> Archive<'a> {
         }
         let bytes = bytes
             .get(..PREFIX_BYTES + payload as usize)
-            .filter(|bytes| bytes.len() >= HEADER_BYTES)
             .ok_or(Error::OutOfBounds)?;
         let archive = Self { bytes };
-        for table in ALL_TABLES {
-            let (offset, count) = table_at(bytes, table);
-            let end = count
-                .checked_mul(table.record_bytes())
-                .and_then(|size| size.checked_add(offset))
-                .ok_or(Error::OutOfBounds)?;
-            if end > bytes.len() {
-                return Err(Error::OutOfBounds);
-            }
+        archive.check_records()?;
+        archive.check_page_data()?;
+        Ok(archive)
+    }
+
+    /// The archive without its page data: the pages before the first
+    /// segment's, for [`Self::open_records`].
+    pub fn record_pages(&self) -> &'a [u8] {
+        let end = ALL_TABLES
+            .into_iter()
+            .map(|table| {
+                let (offset, count) = table_at(self.bytes, table);
+                offset + count * table.record_bytes()
+            })
+            .max()
+            .unwrap_or(HEADER_BYTES)
+            .next_multiple_of(PAGE_BYTES);
+        &self.bytes[..end.min(self.bytes.len())]
+    }
+
+    /// Check `bytes`, the [`Self::record_pages`] of an archive, as [`Self::open`]
+    /// does. The segments and resources of what it gives are empty.
+    ///
+    /// # Errors
+    ///
+    /// The first problem found.
+    pub fn open_records(bytes: &'a [u8]) -> Result<Self, Error> {
+        if payload(bytes)? & COMPRESSED != 0 {
+            return Err(Error::Compressed);
         }
-        archive.check()?;
+        let archive = Self { bytes };
+        archive.check_records()?;
         Ok(archive)
     }
 
@@ -898,7 +942,41 @@ impl<'a> Archive<'a> {
     }
 
     /// Check every record's references.
-    fn check(&self) -> Result<(), Error> {
+    /// Check the page data the records name, and that every resource a
+    /// component maps is in the archive.
+    fn check_page_data(&self) -> Result<(), Error> {
+        for index in 0..self.count(Table::Segments) {
+            self.check_pages(self.record(Table::Segments, index), 24)?;
+        }
+        for index in 0..self.count(Table::Resources) {
+            self.check_pages(self.record(Table::Resources, index), 8)?;
+        }
+        for index in 0..self.count(Table::Mappings) {
+            let record = self.record(Table::Mappings, index);
+            let name = self.string(record, 0);
+            let pages = self.resource(name).ok_or(Error::Malformed)?;
+            if u64_at(record, 16) > pages.len() as u64 {
+                return Err(Error::Malformed);
+            }
+        }
+        Ok(())
+    }
+
+    /// Check the header, the tables and every reference between them.
+    fn check_records(&self) -> Result<(), Error> {
+        if self.bytes.len() < HEADER_BYTES {
+            return Err(Error::OutOfBounds);
+        }
+        for table in ALL_TABLES {
+            let (offset, count) = table_at(self.bytes, table);
+            let end = count
+                .checked_mul(table.record_bytes())
+                .and_then(|size| size.checked_add(offset))
+                .ok_or(Error::OutOfBounds)?;
+            if end > self.bytes.len() {
+                return Err(Error::OutOfBounds);
+            }
+        }
         let primary = self.primary_index();
         if primary != NO_PRIMARY && usize::from(primary) >= self.count(Table::Components) {
             return Err(Error::Malformed);
@@ -929,7 +1007,6 @@ impl<'a> Archive<'a> {
         for index in 0..self.count(Table::Segments) {
             let record = self.record(Table::Segments, index);
             self.check_string(record, 0)?;
-            self.check_pages(record, 24)?;
         }
         for index in 0..self.count(Table::Imports) {
             let record = self.record(Table::Imports, index);
@@ -967,15 +1044,11 @@ impl<'a> Archive<'a> {
         for index in 0..self.count(Table::Resources) {
             let record = self.record(Table::Resources, index);
             self.check_string(record, 0)?;
-            self.check_pages(record, 8)?;
         }
-        for index in 0..self.count(Table::Mappings) {
-            let record = self.record(Table::Mappings, index);
-            let name = self.string(record, 0);
-            let pages = self.resource(name).ok_or(Error::Malformed)?;
-            if u64_at(record, 16) > pages.len() as u64 {
-                return Err(Error::Malformed);
-            }
+        for index in 0..self.count(Table::Tcb) {
+            let record = self.record(Table::Tcb, index);
+            self.check_string(record, 0)?;
+            self.check_range(record, 8, Table::Names)?;
         }
         Ok(())
     }
@@ -1031,6 +1104,16 @@ impl<'a> Archive<'a> {
             .map(move |index| archive.string(archive.record(Table::Withheld, index), 0))
     }
 
+    /// The roles of the image list's `tcb`, which some loaded instance must
+    /// fill.
+    pub fn tcb(&self) -> impl Iterator<Item = TcbRole<'a>> + Clone + use<'a> {
+        let archive = *self;
+        (0..self.count(Table::Tcb)).map(move |index| TcbRole {
+            archive,
+            record: archive.record(Table::Tcb, index),
+        })
+    }
+
     /// The pages of the resource `name`, padded to whole pages.
     pub fn resource(&self, name: &str) -> Option<&'a [u8]> {
         (0..self.count(Table::Resources))
@@ -1049,6 +1132,27 @@ impl<'a> Archive<'a> {
         let archive = *self;
         let (first, count) = Self::range(record, at);
         (first..first + count).map(move |index| archive.record(table, index))
+    }
+}
+
+/// A role of an archive's `tcb`.
+#[derive(Debug, Clone, Copy)]
+pub struct TcbRole<'a> {
+    archive: Archive<'a>,
+    record: &'a [u8],
+}
+
+impl<'a> TcbRole<'a> {
+    pub fn name(&self) -> &'a str {
+        self.archive.string(self.record, 0)
+    }
+
+    /// The components the image list binds it to, in order.
+    pub fn components(&self) -> impl Iterator<Item = &'a str> + Clone + use<'a> {
+        let archive = self.archive;
+        archive
+            .records(self.record, 8, Table::Names)
+            .map(move |record| archive.string(record, 0))
     }
 }
 
@@ -1399,11 +1503,6 @@ impl<'a> Component<'a> {
     pub fn device_tree(&self) -> bool {
         self.flag(3)
     }
-    /// Whether the program is the root dispatcher (`dispatcher #true`): the
-    /// Scheduler binds its Thread rather than the loader starting it.
-    pub fn dispatcher(&self) -> bool {
-        self.flag(4)
-    }
     /// Whether the driver serves only nodes without children
     /// (`driver_leaf_nodes_only!`): Kickstart leaves a matching node with a
     /// device on it undriven.
@@ -1439,9 +1538,9 @@ mod tests {
     use {
         super::{
             Archive, ComponentEntry, Error, Extra, ImportEntry, Kind, Link, Mapping, PAGE_BYTES,
-            PREFIX_BYTES, PRIMARY_FIELD, Provider, Relocation, ResourceEntry, SegmentEntry,
-            Settings, TABLES_FIELD, Table, Thread, ThreadEntry, compressed, u32_at, unpack,
-            unpacked_bytes, write,
+            PREFIX_BYTES, PRIMARY_FIELD, Provider, ROOT_DISPATCHER, Relocation, ResourceEntry,
+            SegmentEntry, Settings, TABLES_FIELD, Table, Thread, ThreadEntry, compressed, u32_at,
+            unpack, unpacked_bytes, write,
         },
         alloc::{borrow::ToOwned, vec::Vec},
     };
@@ -1505,7 +1604,6 @@ mod tests {
                 extra: Extra::PciHost,
                 layout: false,
                 device_tree: true,
-                dispatcher: false,
                 leaf_nodes_only: true,
                 shares_kernel_page: false,
                 priority: 2,
@@ -1561,9 +1659,18 @@ mod tests {
             &resources,
             &["brcm,bcm2836-l1-intc".to_owned()],
             Some(1),
+            &[(
+                ROOT_DISPATCHER.to_owned(),
+                alloc::vec!["worker".to_owned(), "spare".to_owned()],
+            )],
         );
         let archive = Archive::open(&bytes).unwrap();
         assert!(archive.withheld().eq(["brcm,bcm2836-l1-intc"]));
+        let [role] = archive.tcb().collect::<Vec<_>>()[..] else {
+            panic!("one tcb role");
+        };
+        assert_eq!(role.name(), ROOT_DISPATCHER);
+        assert!(role.components().eq(["worker", "spare"]));
         assert_eq!(
             archive.primary().map(|primary| primary.name()),
             Some("worker")
@@ -1580,7 +1687,7 @@ mod tests {
         assert_eq!(sd.kind(), Kind::Driver);
         assert_eq!(sd.entry(), Some(0x40_0010));
         assert!(sd.fp_simd() && sd.device_tree() && sd.leaf_nodes_only());
-        assert!(!sd.layout() && !sd.dispatcher() && !sd.shares_kernel_page());
+        assert!(!sd.layout() && !sd.shares_kernel_page());
         assert_eq!(sd.extra(), Extra::PciHost);
         assert_eq!((sd.priority(), sd.memory_bits()), (2, 17));
         assert_eq!((sd.budget_ns(), sd.cores()), (1_000_000, 0b10));
@@ -1686,12 +1793,35 @@ mod tests {
         assert!(archive.component("none").is_none());
     }
 
+    /// The records open without the page data, which starts right after them.
+    #[test]
+    fn records_open_without_their_pages() {
+        let (components, resources) = sample();
+        let bytes = write(&components, &resources, &[], Some(1), &[]);
+        let archive = Archive::open(&bytes).unwrap();
+        let pages = archive.record_pages();
+        let first = archive.resource("font").unwrap();
+        assert_eq!(pages.as_ptr_range().end, first.as_ptr());
+
+        assert_eq!(Archive::open(pages).unwrap_err(), Error::OutOfBounds);
+        let records = Archive::open_records(pages).unwrap();
+        assert_eq!(records.primary().unwrap().name(), "worker");
+        let sd = records.component("sd").unwrap();
+        assert_eq!(sd.interfaces().collect::<Vec<_>>(), [("block_v1", 7)]);
+        assert!(sd.segments().all(|segment| segment.data.is_empty()));
+        assert_eq!(
+            Archive::open_records(&pages[..100]).unwrap_err(),
+            Error::OutOfBounds
+        );
+    }
+
     /// Damaged archives are refused at open, never read past their end.
     #[test]
     fn damaged_archives_are_refused() {
         let (components, resources) = sample();
-        let bytes = write(&components, &resources, &[], None);
+        let bytes = write(&components, &resources, &[], None, &[]);
         assert!(Archive::open(&bytes).unwrap().primary().is_none());
+        assert_eq!(Archive::open(&bytes).unwrap().tcb().count(), 0);
         // A primary process past the components.
         let mut beyond = bytes.clone();
         beyond[PRIMARY_FIELD..PRIMARY_FIELD + 2].copy_from_slice(&3_u16.to_le_bytes());
@@ -1760,7 +1890,7 @@ mod tests {
     #[test]
     fn a_stored_archive_unpacks_to_its_archive() {
         let (components, resources) = sample();
-        let archive = write(&components, &resources, &[], Some(1));
+        let archive = write(&components, &resources, &[], Some(1), &[]);
         let stored = compressed(&archive, &literal_block(&archive[PREFIX_BYTES..]));
         assert_eq!(Archive::open(&stored).unwrap_err(), Error::Compressed);
         assert_eq!(unpacked_bytes(&stored), Ok(archive.len()));

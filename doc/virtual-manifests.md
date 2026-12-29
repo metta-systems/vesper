@@ -46,14 +46,15 @@ Maintainer decisions, 2026-12-22 ([split.md](split.md#decisions), decision 15):
 - The kickstart binary bundles its boot set and the image list `alruna` hands it (Kickstart's
   `image` feature, which the test kernels leave off). In a virtual check each repo names its own
   list (`image` in its manifest): `vesper-nucleus` hands its boot set, so the binary builds there
-  with nothing else, and `vesper` hands `images/vesper.compdl` and builds the binary with it. A repo
+  with nothing else, and `vesper` hands `images/vesper.compdl`, `boot.archive`'s list, and builds the
+  binary with the list it names as Kickstart's (`images/kickstart.compdl`). A repo
   without one hands none. A build step takes `features=`, and `clippy-features` turns features on
   for a repo's clippy (`kickstart/image` in `vesper-nucleus`, so the binary is linted).
 - `vesper` builds the kickstart binary in `vesper-nucleus`'s workspace (`in="vesper-nucleus"` on
   the build step), handing it `vesper`'s list: cargo takes features only for its workspace's own
   packages and builds no dependency's binary. After the split this is
   `alruna build --source vesper-nucleus --image images/vesper.compdl kickstart`.
-- `kernel/kickstart/platform.compdl` is the BSP's, at the same path.
+- `kernel/kickstart/card.compdl` and `platform.compdl` are the BSP's, at the same paths.
 - The tests are in test sets, one per repo they test, each a virtual manifest of its own
   (`virtual/<repo>-tests.compdl`, [split-repos.md](split-repos.md), open point 4):
   `vesper-nucleus-tests` holds the kernel tests and their programs and depends on `vesper-nucleus`;
@@ -122,7 +123,7 @@ repo "vesper-rig" {
    directory, with:
    - a **copy** of each listed crate and file (without `target/`), at the same relative path, less
      what another repo claims inside it (`drivers/usb/protocol` inside `drivers/usb`,
-     `kernel/kickstart/roles.compdl` and `platform.compdl` inside `kernel/kickstart`);
+     `kernel/kickstart/roles.compdl`, `card.compdl` and `platform.compdl` inside `kernel/kickstart`);
    - a generated root `Cargo.toml`: `[workspace] members`, then `[workspace.package]`,
      `[workspace.lints]` and `[profile.*]` from the tree, then `[workspace.dependencies]` with the
      outside crates as in the tree, the repo's own crates as `path`, and every other repo's crates as

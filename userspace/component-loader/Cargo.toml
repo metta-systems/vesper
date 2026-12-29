@@ -1,0 +1,40 @@
+[package]
+name = "component-loader"
+
+description = "The EL0 component loader: loads the components of the card's boot.archive beside the ones Kickstart started."
+
+authors = { workspace = true }
+categories = { workspace = true }
+documentation = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+readme = { workspace = true }
+repository = { workspace = true }
+version = { workspace = true }
+
+publish = false
+
+[dependencies]
+dispatcher-client = { workspace = true }
+fs-client = { workspace = true }
+libcomponent-loader = { workspace = true }
+libdevice-driver = { workspace = true }
+libdevicetree = { workspace = true }
+libfs-channel = { workspace = true }
+libimage = { workspace = true }
+libio-channel = { workspace = true }
+liblog-client = { workspace = true }
+libmeddle-runtime = { workspace = true }
+libobject = { workspace = true }
+libuser = { workspace = true }
+
+[[bin]]
+name = "component-loader"
+test = false
+
+[build-dependencies]
+# Records the imports in the ELF (build.rs).
+libmeddle = { workspace = true }
+
+[lints]
+workspace = true

@@ -159,21 +159,25 @@ impl BootImage<'_> {
 
     /// Load and start `drivers` (usually the image archive's
     /// `components::archive().drivers()`), one instance per enabled device
-    /// tree node a driver serves and one per program, calling `before_start`
-    /// on each but the root dispatcher before it starts. Every planned
-    /// instance starts; returns how many did.
+    /// tree node a driver serves and one per program the image archive's
+    /// primary and `tcb` lead to (every program without a primary), calling
+    /// `before_start` on each but the root dispatcher before it starts. Every
+    /// planned instance starts; returns how many did.
     pub fn start_drivers(
         &mut self,
         drivers: impl Iterator<Item = archive::Component<'static>> + Clone,
         mut before_start: impl FnMut(&LoadedDriver<'_>, &Builder<'_>),
     ) -> usize {
-        let planned = instance_count(drivers.clone());
+        let archive = crate::embed::archive();
+        let primary = archive.primary();
+        let planned = instance_count(drivers.clone(), primary, archive.tcb());
         let builder = &self.builder;
         let started = load_drivers(
             self.nucleus,
             builder,
             self.keys,
             drivers,
+            archive,
             &mut self.slots,
             |loaded| before_start(loaded, builder),
         );

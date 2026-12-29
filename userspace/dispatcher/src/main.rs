@@ -41,10 +41,16 @@
 //! and dispatches it here. With nothing to pull it waits with nothing
 //! dispatched, which lets the nucleus idle, for a slice at first and up to
 //! 100 ms, then looks again.
+//!
+//! A Thread that starts after boot arrives through the exported
+//! `dispatcher_v1.adopt` (COMPONENTS-63): the call queues it for its core,
+//! whose own dispatcher Thread gives it a record slot the next time it
+//! decides, which the Thread's start brings about.
 
 #[cfg(target_os = "vesper")]
 mod dispatcher {
     use {
+        ::dispatcher::dispatcher_v1::{DispatcherV1, Exception},
         core::sync::atomic::{AtomicU32, AtomicU64, Ordering},
         libdevice_driver::{
             DISPATCH_CORE_BYTES, Dispatch, DriverInit, INIT_VA, MAX_DISPATCHED_THREADS,
@@ -53,9 +59,10 @@ mod dispatcher {
         libobject::{
             CapError, KeyTableKey, RawKey, Rights, UntypedKey,
             cache::CACHE_PADDING,
+            export::init_return_key,
             scheduler::{SchedulerKey, activation_mask},
             scheduler_record::{StopReason, ThreadRecord},
-            thread::ThreadState,
+            thread::{ThreadReturnKey, ThreadState},
             time::TimeKey,
         },
         root_dispatcher::{
@@ -115,9 +122,105 @@ mod dispatcher {
     // ABI constant with it.
     const _: () = assert!(size_of::<CoreState>() as u64 == DISPATCH_CORE_BYTES);
 
+    /// Each Thread that arrived after boot (COMPONENTS-63), by index among the
+    /// managed Threads; the ones before it are in the dispatch area.
+    struct Arrival {
+        /// The Thread, as a wire key
+        thread: AtomicU64,
+        /// Its priority level
+        priority: AtomicU32,
+        /// The cores it may run on, a `CoreSet` mask
+        cores: AtomicU64,
+        /// The core whose dispatcher Thread is to give it a record slot, plus
+        /// one (0: it has one, or there is no such Thread). Stored last.
+        waiting_for: AtomicU32,
+    }
+
+    static ARRIVALS: [Arrival; MAX_DISPATCHED_THREADS] = [const {
+        Arrival {
+            thread: AtomicU64::new(0),
+            priority: AtomicU32::new(0),
+            cores: AtomicU64::new(0),
+            waiting_for: AtomicU32::new(0),
+        }
+    }; MAX_DISPATCHED_THREADS];
+
+    /// How many entries of [`ARRIVALS`] are claimed.
+    static ARRIVED: AtomicU32 = AtomicU32::new(0);
+
+    /// How many arrivals are complete, for the dispatcher Threads to notice.
+    static ARRIVAL_EPOCH: AtomicU32 = AtomicU32::new(0);
+
+    /// What the dispatcher exports.
+    struct Exports;
+
+    impl DispatcherV1 for Exports {
+        fn enter(_badge: u64) {
+            // SAFETY: Kickstart maps the init page at `INIT_VA` in this
+            // AddressSpace and writes it before starting any Thread.
+            let init = unsafe { driver_init(INIT_VA) };
+            init_return_key(&ThreadReturnKey::from_key(RawKey::from_wire(
+                init.return_key,
+            )));
+        }
+
+        fn adopt(
+            thread_slot: u32,
+            time_slot: u32,
+            priority: u32,
+            core: u32,
+            cores: u64,
+        ) -> Result<(), Exception> {
+            // SAFETY: Kickstart maps the init page and the dispatch area and
+            // writes them before it binds the dispatcher, so before anything
+            // can call this.
+            let (init, dispatch) = unsafe { (driver_init(INIT_VA), Dispatch::mapped()) };
+            if dispatch
+                .cores
+                .get(core as usize)
+                .is_none_or(|own| own.scheduler == 0)
+            {
+                return Err(Exception::NoCore { core });
+            }
+            let at_boot = started_at_boot(&dispatch);
+            let index = ARRIVED
+                .try_update(Ordering::AcqRel, Ordering::Relaxed, |arrived| {
+                    (at_boot + (arrived as usize) < MAX_DISPATCHED_THREADS).then_some(arrived + 1)
+                })
+                .map_err(|_full| Exception::NoRoom {})? as usize
+                + at_boot;
+            let arrival = &ARRIVALS[index];
+            arrival.thread.store(
+                local_key(init.table, thread_slot).to_wire(),
+                Ordering::Relaxed,
+            );
+            TIMES[index].store(
+                local_key(init.table, time_slot).to_wire(),
+                Ordering::Relaxed,
+            );
+            arrival.priority.store(priority, Ordering::Relaxed);
+            arrival.cores.store(cores, Ordering::Relaxed);
+            arrival.waiting_for.store(core + 1, Ordering::Release);
+            ARRIVAL_EPOCH.fetch_add(1, Ordering::Release);
+            Ok(())
+        }
+    }
+
+    ::dispatcher::dispatcher_v1_export!(Exports);
+
+    /// How many managed Threads Kickstart started: the first index an arrival
+    /// takes.
+    fn started_at_boot(dispatch: &Dispatch<'_>) -> usize {
+        dispatch
+            .cores
+            .iter()
+            .map(|own| usize::try_from(own.slot_count).unwrap_or(0))
+            .sum()
+    }
+
     /// Each managed Thread's own Time, as a wire key; 0 for the one Kickstart
     /// granted. Written by the core that moves the Thread, before it publishes
-    /// the Thread in its record slots.
+    /// the Thread in its record slots, and by [`Exports::adopt`].
     static TIMES: [AtomicU64; MAX_DISPATCHED_THREADS] =
         [const { AtomicU64::new(0) }; MAX_DISPATCHED_THREADS];
 
@@ -204,6 +307,9 @@ mod dispatcher {
         dispatch: Dispatch<'a>,
         stride: usize,
         capacity: usize,
+        /// How many managed Threads Kickstart started; the ones from this
+        /// index on are [`ARRIVALS`]
+        at_boot: usize,
     }
 
     impl Shared<'_> {
@@ -243,8 +349,34 @@ mod dispatcher {
 
         /// A key to the managed Thread of `index`.
         fn thread_key(&self, index: usize) -> RawKey {
+            if index >= self.at_boot {
+                return RawKey::from_wire(ARRIVALS[index].thread.load(Ordering::Relaxed));
+            }
             let slot = self.dispatch.init.first_thread_key_slot + 1 + index as u64;
             local_key(self.init.table, u32::try_from(slot).unwrap_or(u32::MAX))
+        }
+
+        /// The priority level of the managed Thread of `index`.
+        fn priority(&self, index: usize) -> u8 {
+            if index >= self.at_boot {
+                return u8::try_from(ARRIVALS[index].priority.load(Ordering::Relaxed))
+                    .unwrap_or(u8::MAX);
+            }
+            self.dispatch.init.priorities[index].0
+        }
+
+        /// The cores the managed Thread of `index` may run on, a `CoreSet`
+        /// mask.
+        fn cores(&self, index: usize) -> u64 {
+            if index >= self.at_boot {
+                return ARRIVALS[index].cores.load(Ordering::Relaxed);
+            }
+            self.dispatch.init.core_sets[index].mask()
+        }
+
+        /// A free record slot of core `core`.
+        fn free_slot(&self, core: usize) -> Option<usize> {
+            (1..=self.capacity).find(|&slot| self.index(core, slot).is_none())
         }
 
         /// A key to the own Time of the managed Thread of `index`; `None` for
@@ -324,6 +456,8 @@ mod dispatcher {
         scheduler: SchedulerKey,
         rounds: Rounds,
         active_since: [u64; MAX_SLOTS + 1],
+        /// [`ARRIVAL_EPOCH`] when this core last looked for arrivals
+        arrival_epoch: u32,
     }
 
     /// What an idle core's look for work found.
@@ -338,6 +472,38 @@ mod dispatcher {
     }
 
     impl Local<'_> {
+        /// Give each Thread that arrived for this core a record slot
+        /// (COMPONENTS-63). Its caller starts it after `adopt` returned, which
+        /// activates this Thread, so it is seen here before it can run.
+        fn take_arrivals(&mut self) {
+            let epoch = ARRIVAL_EPOCH.load(Ordering::Acquire);
+            if epoch == self.arrival_epoch {
+                return;
+            }
+            self.arrival_epoch = epoch;
+            let shared = &self.shared;
+            for (index, arrival) in ARRIVALS.iter().enumerate().skip(shared.at_boot) {
+                if arrival.waiting_for.load(Ordering::Acquire) as usize != self.core + 1 {
+                    continue;
+                }
+                // Every core's table holds a record for every Thread.
+                let slot = shared
+                    .free_slot(self.core)
+                    .expect("root dispatcher: a slot for every managed Thread");
+                self.scheduler
+                    .assign_record(
+                        shared.thread_key(index),
+                        u32::try_from(slot).unwrap_or(u32::MAX),
+                    )
+                    .unwrap_or_else(|error| fail("AssignRecord", error));
+                self.rounds.reset(slot);
+                self.active_since[slot] = 0;
+                shared.state(self.core).slots[slot]
+                    .store(u32::try_from(index + 1).unwrap_or(0), Ordering::Release);
+                arrival.waiting_for.store(0, Ordering::Release);
+            }
+        }
+
         /// Look for a Thread to pull to this core at time `now_ns` and move it
         /// here (SMP-36 to SMP-39).
         fn pull(&mut self, now_ns: u64) -> Pull {
@@ -363,7 +529,7 @@ mod dispatcher {
                 Err(true) => return Pull::Watching,
                 Err(false) => return Pull::Nothing,
             };
-            if !movable(shared.dispatch.init.core_sets[index].mask(), self.core)
+            if !movable(shared.cores(index), self.core)
                 || !active_for(since, now_ns)
                 || !settled(MOVED[index].load(Ordering::Relaxed), now_ns)
                 || shared.time_key(index).is_none()
@@ -384,9 +550,7 @@ mod dispatcher {
             let Some(old_time) = shared.time_key(index).map(TimeKey::from_key) else {
                 return false;
             };
-            let Some(slot) =
-                (1..=shared.capacity).find(|&slot| shared.index(self.core, slot).is_none())
-            else {
+            let Some(slot) = shared.free_slot(self.core) else {
                 return false;
             };
             let Some(new_time) = shared.empty_time(self.core) else {
@@ -455,6 +619,7 @@ mod dispatcher {
             dispatch,
             stride: usize::try_from(dispatch.init.stride).unwrap_or(usize::MAX),
             capacity,
+            at_boot: started_at_boot(&dispatch),
         };
         // The Threads Kickstart started on this core, in slots 1 up.
         let started = usize::try_from(own.slot_count).unwrap_or(0).min(capacity);
@@ -476,8 +641,8 @@ mod dispatcher {
             scheduler: SchedulerKey::from_key(RawKey::from_wire(own.scheduler)),
             rounds: Rounds::new(capacity, SLICE_NS),
             active_since: [0; MAX_SLOTS + 1],
+            arrival_epoch: 0,
         };
-        let priority = |thread: usize| dispatch.init.priorities[thread].0;
 
         this.scheduler
             .configure_activation(activation_mask::ALL)
@@ -490,7 +655,9 @@ mod dispatcher {
             // that can run is busy, and active since it last stopped
             // blocking (SMP-39).
             let now_ns = libuser::clock::now_ns().max(1);
+            this.take_arrivals();
             let shared = &this.shared;
+            let priority = |thread: usize| shared.priority(thread);
             let own_state = shared.state(index);
             let active_since = &mut this.active_since;
             let mut busy = [(0_usize, 0_u8); MAX_SLOTS];
@@ -587,6 +754,7 @@ mod dispatcher {
                 continue;
             };
             backoff.reset();
+            let level = this.shared.priority(thread);
             match this.scheduler.dispatch_on(
                 core,
                 Some(this.shared.thread_key(thread)),
@@ -606,8 +774,7 @@ mod dispatcher {
                             snapshot.stop_reason(),
                             Some(StopReason::Blocked | StopReason::Exited | StopReason::Faulted)
                         );
-                        this.rounds
-                            .ran(slot, priority(thread), snapshot.run_time_ns, blocked);
+                        this.rounds.ran(slot, level, snapshot.run_time_ns, blocked);
                         // A Thread that blocked is active again only once it
                         // wakes.
                         if blocked {

@@ -1,0 +1,60 @@
+// What brings the card up on the Raspberry Pi 3, 4 and 5, and the root
+// dispatcher: the drivers every full image's Kickstart starts itself. Kickstart
+// loads one instance of a driver per enabled device tree node it serves, so one
+// set boots on every board: a node a board does not have, or has disabled,
+// starts nothing. The other drivers are in platform.compdl.
+
+// ─── Console and firmware ────────────────────────────────────────────────
+
+driver "uart" {
+    binary "uart-pl011"
+}
+
+// The VideoCore mailbox component: on the Raspberry Pi 3 its registers share
+// the BCM interrupt controller's page, which Kickstart hands it as a device
+// Frame (`shares-kernel-page`). Only Kickstart can.
+driver "mailbox" {
+    binary "mailbox"
+    shares-kernel-page #true
+}
+
+// ─── Storage ─────────────────────────────────────────────────────────────
+
+// The SD card slot of the Raspberry Pi 4 and 5 (and, under QEMU, the Arasan
+// controller that holds QEMU's card): brings the card up at boot and serves
+// block_v1. Its DMA bounce pages and descriptor table need more than the
+// default memory.
+driver "sdhci" {
+    binary "sdhci"
+    memory 131072
+}
+
+// The SD card slot of the Raspberry Pi 3 (SDHOST): brings the card up at boot,
+// routing the card's pins through the gpio component, and serves block_v1. The
+// device tree decides which of the two controllers starts.
+driver "sdhost" {
+    binary "sdhost-bcm2835"
+}
+
+// The gpio component, which routes the pins of the SDHOST card and, for the
+// audio driver, of the jack.
+driver "gpio" {
+    binary "gpio-bcm2835"
+    device-tree #true
+}
+
+// ─── Scheduling ──────────────────────────────────────────────────────────
+
+// The root dispatcher: the EL0 program that decides which Thread of the root
+// Scheduler runs, by priority and round-robin within a priority. Kickstart
+// does not start it: once every other program and driver is loaded it shares
+// the record table with it and binds its Thread with
+// `Scheduler.BindDispatcher`, as the program filling the `root_dispatcher`
+// role, which the image's `tcb` requires (COMPONENTS-62).
+program "dispatcher" {
+    binary "root-dispatcher"
+}
+
+role "root_dispatcher" {
+    component "dispatcher"
+}

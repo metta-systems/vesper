@@ -1,7 +1,7 @@
 [package]
 name = "vesper-component-loader"
 
-description = "Loading Vesper components through capability invocations only: page-table chains and Frames, component AddressSpaces with their own tables, segments from a caller's page source, and guarded stacks. Shared by Kickstart and the EL0 loader."
+description = "Loading Vesper components through capability invocations only: page-table chains and Frames, component AddressSpaces with their own tables, segments from a caller's page source, guarded stacks, the plan of what to load, and the wiring of its instances. Shared by Kickstart and the EL0 loader."
 
 authors = { workspace = true }
 categories = { workspace = true }
@@ -13,14 +13,29 @@ readme = { workspace = true }
 repository = { workspace = true }
 version = { workspace = true }
 
+[features]
+# Opt in to standard host integration tests, not the freestanding test-device workflow.
+host-tests = []
+
 [dependencies]
+libdevice-driver = { workspace = true }
+libdevicetree = { workspace = true }
 libimage = { workspace = true }
+libmeddle-runtime = { workspace = true }
 libobject = { workspace = true }
 
+[dev-dependencies]
+# The archive writer, to build the archives the plan tests read.
+libcomponent-metadata = { workspace = true, features = ["alloc"] }
+
 [lib]
-# Exercised by Kickstart and the e2e test kernels, not a harness.
+# Exercised by Kickstart and the e2e test kernels; the plan has host tests.
 test = false
 harness = false
+
+[[test]]
+name = "plan"
+required-features = ["host-tests"]
 
 [lints]
 workspace = true

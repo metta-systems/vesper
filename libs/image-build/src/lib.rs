@@ -559,14 +559,20 @@ fn load_manifest(manifest: &str) -> Manifest {
     )
 }
 
-/// Load the image list handed to the build in [`IMAGE_VARIABLE`], with the
-/// crate's `boot` list (Kickstart's boot set) merged in after the BSP's roles
-/// lists, as if the image list included it. The paths in both are looked for
-/// as [`load_manifest`]'s.
+/// Load what Kickstart bundles of the image list handed to the build in
+/// [`IMAGE_VARIABLE`]: the list its `kickstart` names, or without one the list
+/// itself. The crate's `boot` list (Kickstart's boot set) is merged in after
+/// the BSP's roles lists, as if that list included it. The paths in all of
+/// them are looked for as [`load_manifest`]'s.
 fn load_handed_manifest(boot: &str) -> Manifest {
+    let directories = list_directories();
     let mut first = bsp_roles();
+    let image = handed_image();
+    let list = Manifest::read(&image, &directories, &first)
+        .kickstart
+        .unwrap_or(image);
     first.push(crate_directory().join(boot));
-    Manifest::read(&handed_image(), &list_directories(), &first)
+    Manifest::read(&list, &directories, &first)
 }
 
 /// The image list of [`IMAGE_VARIABLE`].
@@ -613,10 +619,10 @@ fn bsp_roles() -> Vec<PathBuf> {
 /// list (`alruna` sets it from the BSP config's `roles`).
 pub const ROLES_VARIABLE: &str = "VESPER_ROLES";
 
-/// The image list Kickstart bundles with its boot set
-/// ([`bundle_handed_image`]) and [`write_boot_archive`] writes: an absolute
-/// path (`alruna` sets it from its `--image`, in a virtual check from the
-/// repo's `image`).
+/// The image list [`write_boot_archive`] writes, which names the one Kickstart
+/// bundles with its boot set or is that one too ([`bundle_handed_image`]): an
+/// absolute path (`alruna` sets it from its `--image`, in a virtual check from
+/// the repo's `image`).
 pub const IMAGE_VARIABLE: &str = "VESPER_IMAGE";
 
 // ─── Nucleus ────────────────────────────────────────────────────────────
@@ -925,9 +931,6 @@ struct Settings {
     /// Whether the instance gets a read-only copy of the device tree and the
     /// path of its node (`device-tree #true`)
     device_tree: bool,
-    /// Whether the program is the root dispatcher (`dispatcher #true`):
-    /// Kickstart binds its Thread to the root Scheduler instead of starting it
-    dispatcher: bool,
     /// Whether the driver receives a device Frame for a kernel-owned page
     /// its node's registers share (`shares-kernel-page #true`)
     shares_kernel_page: bool,
@@ -1055,7 +1058,7 @@ fn warn_unbound(unbound: Vec<(String, String)>, binary: &str) {
 /// the interface. An import nothing bundled exports stays unlinked at boot, as
 /// an image may mean (the log server's `log_v1` in an image without it); a
 /// device tree provider is only resolved at boot.
-fn import_problems(described: &[(String, String, Vec<Description>)]) -> Vec<String> {
+fn import_problems(described: &[Described]) -> Vec<String> {
     let exported = |entry: &str, interface: &str| {
         described
             .iter()
@@ -1129,9 +1132,9 @@ pub fn bundle_components(manifest: &str) {
 }
 
 /// [`bundle_components`] for Kickstart: its `boot` list (relative to the
-/// crate) with the image list handed to the build in [`IMAGE_VARIABLE`], which
-/// names the init process and what else Kickstart starts. Without one the
-/// build fails.
+/// crate) with what it starts, from the image list handed to the build in
+/// [`IMAGE_VARIABLE`]: the list its `kickstart` names, or the list itself.
+/// Without one the build fails.
 pub fn bundle_handed_image(boot: &str) {
     bundle(load_handed_manifest(boot), &[]);
 }
@@ -1149,21 +1152,31 @@ pub fn bundle_components_replacing(manifest: &str, replacements: &[(&str, &str)]
 /// without Kickstart's boot set, with the list's `primary`, its payload
 /// compressed at [`BOOT_ARCHIVE_LEVEL`]. It takes the settings Kickstart's
 /// build takes, from the same variables, checks the entries as
-/// [`bundle_components`] does, and checks that the file unpacks to the
-/// archive.
+/// [`bundle_components`] does, their imports against the exports of the list
+/// Kickstart bundles too, and checks that the file unpacks to the archive.
 ///
 /// # Panics
 ///
-/// On whatever fails Kickstart's build of the same list, or a file that
-/// does not unpack to its archive.
+/// On whatever fails Kickstart's build of the same list, an entry both lists
+/// hold, or a file that does not unpack to its archive.
 pub fn write_boot_archive(path: &Path) {
-    let manifest = Manifest::read(&handed_image(), &list_directories(), &bsp_roles());
-    let (archived, resources) = archive_entries(&manifest);
+    let image = handed_image();
+    let directories = list_directories();
+    let roles = bsp_roles();
+    let manifest = Manifest::read(&image, &directories, &roles);
+    let mut described = Vec::new();
+    if let Some(kickstart) = &manifest.kickstart {
+        let early = Manifest::read(kickstart, &directories, &roles);
+        manifest.check_apart(&image, &early);
+        archive_entries(&early, &mut described);
+    }
+    let (archived, resources) = archive_entries(&manifest, &mut described);
     let bytes = checked_archive(
         &archived,
         &resources,
         &manifest.withheld,
         manifest.primary.as_deref(),
+        &manifest.tcb,
     );
     let block =
         lz4hc::block::compress_hc_to_vec(&bytes[archive::PREFIX_BYTES..], BOOT_ARCHIVE_LEVEL);
@@ -1195,30 +1208,35 @@ fn bundle(mut manifest: Manifest, replacements: &[(&str, &str)]) {
             component.binary = (*replacement).to_string();
         }
     }
-    let (archived, resources) = archive_entries(&manifest);
+    let (archived, resources) = archive_entries(&manifest, &mut Vec::new());
     let bytes = checked_archive(
         &archived,
         &resources,
         &manifest.withheld,
         manifest.primary.as_deref(),
+        &manifest.tcb,
     );
     fs::write(out_dir().join("archive.bin"), &bytes)
         .unwrap_or_else(|error| panic!("cannot write archive.bin: {error}"));
     render_components(bytes.len());
 }
 
+/// The name, the binary and the description of an archive's entry.
+type Described = (String, String, Vec<Description>);
+
 /// The archive entries of `manifest`, in the order of [`bundle_components`],
-/// and the resources they map, after checking its imports against its exports.
+/// and the resources they map, after checking its imports against its exports
+/// and those `described` holds, the entries of an archive loaded earlier. Its
+/// own are added there.
 fn archive_entries(
     manifest: &Manifest,
+    described: &mut Vec<Described>,
 ) -> (Vec<archive::ComponentEntry>, Vec<archive::ResourceEntry>) {
     let components = &manifest.components;
     let driver_entries = &manifest.drivers;
     let resources = &manifest.resources;
     let roles = &manifest.roles;
     let fp_components = fp_components();
-    // Every bundled entry's name, binary and description, for the import check.
-    let mut described = Vec::new();
     // The archive's entries (decision 10): Kickstart's own first, then the
     // components; and the resources the components map.
     let mut archived: Vec<_> = manifest
@@ -1330,7 +1348,7 @@ fn archive_entries(
             &archived_resources,
         ));
     }
-    let problems = import_problems(&described);
+    let problems = import_problems(described);
     assert!(
         problems.is_empty(),
         "the image's imports do not fit its exports:\n{}",
@@ -1340,12 +1358,14 @@ fn archive_entries(
 }
 
 /// The archive (`doc/split.md`, decision 10) of `components` whose primary
-/// process is the one named `primary`, checked to read back with every entry.
+/// process is the one named `primary` and whose `tcb` roles are `tcb`'s
+/// (COMPONENTS-62), checked to read back with every entry.
 fn checked_archive(
     components: &[archive::ComponentEntry],
     resources: &[archive::ResourceEntry],
     withheld: &[String],
     primary: Option<&str>,
+    tcb: &[(String, Vec<String>)],
 ) -> Vec<u8> {
     let primary_index = primary.map(|name| {
         components
@@ -1353,13 +1373,19 @@ fn checked_archive(
             .position(|component| component.name == name)
             .unwrap_or_else(|| panic!("the primary process `{name}` is not in the archive"))
     });
-    let bytes = archive::write(components, resources, withheld, primary_index);
+    let bytes = archive::write(components, resources, withheld, primary_index, tcb);
     let read = archive::Archive::open(&bytes)
         .unwrap_or_else(|error| panic!("the archive does not read back: {error:?}"));
     assert_eq!(
         read.primary().map(|component| component.name()),
         primary,
         "the archive lost its primary process"
+    );
+    assert!(
+        read.tcb()
+            .map(|role| role.name())
+            .eq(tcb.iter().map(|(role, _)| role.as_str())),
+        "the archive lost its tcb roles"
     );
     for component in components {
         let entry = read
@@ -1491,7 +1517,6 @@ fn archive_entry(
         },
         layout: settings.layout,
         device_tree: settings.device_tree,
-        dispatcher: settings.dispatcher,
         leaf_nodes_only: image.driver_leaf_nodes_only,
         shares_kernel_page: settings.shares_kernel_page,
         priority: image.entry_priority,

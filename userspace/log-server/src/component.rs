@@ -287,13 +287,12 @@ fn print_semihosting(header: Header, text: &[u8]) {
     }
 }
 
-fn main(_init_va: u64) -> ! {
-    let init = init();
-    let wake = EventCountKey::from_key(RawKey::from_wire(init.event_count));
-    let mut serial = Serial::attach(init);
-    let mut clients = [const { None }; libdevice_driver::MAX_AREAS];
-    let mut count = 0;
-    for (slot, area) in clients.iter_mut().zip(init.areas()) {
+/// Attach the channels of the clients whose areas come after the first
+/// `attached`: every one at start, later the ones the component loader added
+/// (COMPONENTS-64). How many areas there are now.
+fn attach_clients(clients: &mut [Option<Client>], init: &DriverInit, attached: usize) -> usize {
+    let areas = init.areas();
+    for (slot, area) in clients.iter_mut().zip(areas).skip(attached) {
         if area.channel_base == 0 {
             continue;
         }
@@ -310,8 +309,17 @@ fn main(_init_va: u64) -> ! {
             },
             held: [0; SERIAL_BUFFERS as usize],
         });
-        count += 1;
     }
+    areas.len()
+}
+
+fn main(_init_va: u64) -> ! {
+    let init = init();
+    let wake = EventCountKey::from_key(RawKey::from_wire(init.event_count));
+    let mut serial = Serial::attach(init);
+    let mut clients = [const { None }; libdevice_driver::MAX_AREAS];
+    let mut attached = attach_clients(&mut clients, init, 0);
+    let count = clients.iter().flatten().count();
     let mut line = [0_u8; 64];
     let text = {
         use core::fmt::Write;
@@ -332,6 +340,7 @@ fn main(_init_va: u64) -> ! {
     );
     let mut seen = wake.read().unwrap_or(0);
     loop {
+        attached = attach_clients(&mut clients, init, attached);
         let moved = serve_once(&mut clients, serial.as_mut());
         if let Some(serial) = &mut serial
             && !serial.has_room()

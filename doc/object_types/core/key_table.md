@@ -27,7 +27,7 @@ Table rights: bit 0 `Derive`, bit 1 `Remove`, bit 2 `Install`, bit 6 `Lend` (the
 
 Copies the entry named by `x2` (a key in the invoked table) into slot `x4` of the table named by `x3` (a key in the caller's table), with the rights in `x5`. `x6` is a badge to set on the copy (0: none); `x7` must be 0. The copy keeps the source's badge. Its rights must be a subset of the source's; asking for more fails with `InsufficientRights`, and a rights word wider than eight bits fails with `InvalidOperation`.
 
-CopyDerive and Move accept `KeyTable`, `Frame` and `DebugConsole` entries, and CopyDerive also accepts `Invocation`, `Notification` and `AddressSpace` entries; other kinds fail with `InvalidObjectType`. A copied Frame starts unmapped. An entry placed by [`CallWithKey`](invocation.md#callwithkey) is never a source of either: that fails with `InvalidOperation`.
+CopyDerive accepts `KeyTable`, `Frame`, `DebugConsole`, `Invocation`, `Notification`, `AddressSpace`, `Thread`, `Time`, `EventCount` and `Scheduler` entries; other kinds, the `Untyped` among them, and a Thread's Return key fail with `InvalidObjectType`. A copied Frame starts unmapped. An entry placed by [`CallWithKey`](invocation.md#callwithkey) is never a source of CopyDerive or Move: that fails with `InvalidOperation`.
 
 #### Setting a badge
 
@@ -41,7 +41,7 @@ What a badge does depends on the kind. A badged Notification signals its badge a
 
 ### Move
 
-Moves the entry to the destination slot, keeping its rights, badge and state (a Frame keeps its mapping). The source key stops working. Moving an entry onto its own slot fails with `SlotOccupied`.
+Moves the entry to the destination slot, keeping its rights, badge and state (a Frame or PageTable keeps its mapping, an Untyped its watermark). The source key stops working. Move accepts an entry of any kind; a Thread's Return key fails with `InvalidObjectType`. Moving an entry onto its own slot fails with `SlotOccupied`.
 
 ### Delete
 
@@ -52,7 +52,7 @@ Removes the entry. The object it named is unaffected: deleting a capability neit
 | Error | Cause |
 |---|---|
 | `InsufficientRights` | A table right is missing, CopyDerive asks for rights the source lacks, or it sets a badge from a source without `Badge` |
-| `InvalidObjectType` | CopyDerive or Move of a kind that cannot be copied, or a badge requested on a kind that cannot be badged |
+| `InvalidObjectType` | CopyDerive of a kind that cannot be copied, CopyDerive or Move of a Return key, or a badge requested on a kind that cannot be badged |
 | `AlreadyBadged` | CopyDerive sets a badge on a key that already has one |
 | `InvalidOperation` | A rights word wider than eight bits, a nonzero unused argument, or a source entry placed by `CallWithKey` |
 | `InvalidSlot`, `SlotOccupied` | Destination slot out of range or occupied (including a Move onto its own slot) |

@@ -10,16 +10,21 @@ unsafe extern "C" {
     static __COMPONENTS_END: u8;
 }
 
-/// The image's archive, checked.
-pub fn archive() -> Archive<'static> {
+/// The bytes of the image's archive, page-aligned.
+pub fn archive_bytes() -> &'static [u8] {
     // SAFETY: the linker script brackets the `.components` section, which the
     // bundling image fills with its archive and nothing writes.
-    let bytes = unsafe {
+    unsafe {
         let start = &raw const __COMPONENTS_START;
         let end = &raw const __COMPONENTS_END;
         core::slice::from_raw_parts(start, end.offset_from_unsigned(start))
-    };
-    Archive::open(bytes).unwrap_or_else(|error| panic!("the boot archive does not read: {error:?}"))
+    }
+}
+
+/// The image's archive, checked.
+pub fn archive() -> Archive<'static> {
+    Archive::open(archive_bytes())
+        .unwrap_or_else(|error| panic!("the boot archive does not read: {error:?}"))
 }
 
 /// The archive's components of `kind`.

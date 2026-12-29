@@ -14,14 +14,13 @@ pub use libcomponent_loader::loader::{StackRegion, UserStack};
 use {
     crate::{
         builder::Builder,
-        component::Component,
         keys::{BOOT_TABLE_GUARD, SlotCursor},
         paging::{AP_MASK, AP_RO_USER, AP_RW_USER, PAGE, PXN, UXN, read_leaf},
         retained::RetainedInitMemory,
     },
-    libaddress::PhysAddr,
+    libaddress::{PhysAddr, VirtAddr},
     libcomponent_loader::{
-        component::{PageSource, bss, page_runs},
+        component::{Component, PageSource, bss, page_runs},
         loader::Loader,
     },
     libimage::{PAGE_BYTES, archive},
@@ -76,7 +75,8 @@ pub fn verify_component(ttbr: u64, image: archive::Component<'_>) {
     }
 }
 
-/// The pages of components bundled in the retained image: Frames granted
+/// The pages of components bundled in the retained image or in the unpacked
+/// `boot.archive` (`RetainedInitMemory`'s third extent): Frames granted
 /// over it for read-only segments, copies through the direct map for
 /// writable ones.
 struct RetainedPages<'a> {
@@ -84,11 +84,20 @@ struct RetainedPages<'a> {
     retained: &'a RetainedInitMemory,
 }
 
+/// The physical address of `pages`: the bundling image is identity-mapped, and
+/// the unpacked `boot.archive` is read through the kernel's direct map.
+fn physical(pages: &[u8]) -> u64 {
+    let address = VirtAddr::new(pages.as_ptr() as u64);
+    if address.is_higher_half() {
+        address.kernel_to_user().as_u64()
+    } else {
+        address.as_u64()
+    }
+}
+
 impl PageSource for RetainedPages<'_> {
     fn read_only_page(&mut self, pages: &[u8], index: u64, scratch: u32) -> RawKey {
-        // The bundling image is identity-mapped: its address is the physical
-        // address of the retained page.
-        let paddr = pages.as_ptr() as u64 + index * PAGE;
+        let paddr = physical(pages) + index * PAGE;
         // SAFETY: the live boot table; no reference survives the capability
         // calls that follow.
         let table = unsafe { &mut *KeyTable::at_carve(self.boot_table_addr) };
@@ -97,7 +106,7 @@ impl PageSource for RetainedPages<'_> {
     }
 
     fn copy_page(&mut self, pages: &[u8], index: u64, frame: RawKey) {
-        let source = pages.as_ptr() as u64 + index * PAGE;
+        let source = physical(pages) + index * PAGE;
         let destination = Loader::frame_paddr(frame);
         // SAFETY: the source is a page of the retained image, the destination
         // a Frame just carved for this component; the direct map covers both,
@@ -133,10 +142,21 @@ impl Builder<'_> {
         self.loader
             .load_component(component, image, archive_guard, slots, &mut source);
     }
+
+    /// A Frame over page `index` of `pages`, which lie in the retained image or
+    /// in the unpacked `boot.archive`, in boot slot `slot`.
+    pub fn retained_page(&self, pages: &[u8], index: u32, slot: u32) -> RawKey {
+        RetainedPages {
+            boot_table_addr: self.boot_table_addr,
+            retained: self.retained,
+        }
+        .read_only_page(pages, u64::from(index), slot)
+    }
 }
 
-/// Most bytes of an init record: a driver's takes two pages.
-pub const MAX_INIT_BYTES: usize = 2 * 4096;
+/// Most bytes of an init record: a driver's takes two pages, what the EL0
+/// component loader is handed three.
+pub const MAX_INIT_BYTES: usize = 3 * 4096;
 
 /// Write `value` at the start of the builder-owned pages at `paddr` (a
 /// component's init pages), through the kernel direct map.

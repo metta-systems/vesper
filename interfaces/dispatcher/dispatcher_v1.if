@@ -1,0 +1,24 @@
+#
+# SPDX-License-Identifier: BlueOak-1.0.0
+# Copyright (c) Berkus Decker <berkus+vesper@metta.systems>
+#
+## The root dispatcher's Threads, for the component loader: the dispatcher
+## learns the Threads that start at boot from its dispatch area, and the ones
+## that start later by this interface. Prototype: edited in place.
+local interface dispatcher_v1
+{
+    ## The dispatcher manages as many Threads as it has room for.
+    exception no_room {}
+
+    ## The core `core` is not online.
+    exception no_core { card32 core; }
+
+    ## Dispatch one more Thread: configured on the root Scheduler of the core
+    ## `core`, not started yet. The caller has put a key to it in the slot
+    ## `thread_slot` of the dispatcher's table and a key to its own Time in
+    ## `time_slot`, both free until then, and starts it after this call
+    ## returned. `priority` is its level (`libdevice_driver::Priority`), and
+    ## `cores` the online cores it may run on, a mask (`CoreSet`), zero for any.
+    adopt(card32 thread_slot, card32 time_slot, card32 priority, card32 core, card64 cores)
+        raises (no_room, no_core);
+}
