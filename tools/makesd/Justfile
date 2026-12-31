@@ -2,8 +2,8 @@
 boards := env('VESPER_BOARDS', 'rpi3+rpi4+rpi5')
 
 # Build the card image from boot/ with makesd (makesd.config): target/images/boot.vfat,
-# the FAT boot partition, and target/images/sdcard.img, the whole card to write to an SD card
-# Write sdcard.img using Balena Etcher or Raspberry Pi Imager.
+# the FAT boot partition, and target/images/_sdcard.img, the whole card to write to an SD card
+# using Balena Etcher or Raspberry Pi Imager. The main `just sdimage` names it after its image.
 sdimage:
     cargo run --quiet --release -p makesd -- \
         --config makesd.config \

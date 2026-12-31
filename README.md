@@ -83,7 +83,7 @@ kernel_address=0x80000
 `tools/makesd` builds a card for all three boards: in that directory,
 `just pull-firmware` downloads the firmware and device trees into `boot/`,
 `just pull-bootable <name>.bin` copies a kernel image from `target/images`
-as `kernel8.img`, and `just sdimage` writes `target/images/sdcard.img`
+as `kernel8.img`, and `just sdimage` writes `target/images/_sdcard.img`
 (an MBR with a FAT32 boot partition holding `boot/`, as `makesd.config` 
 describes) to put on the card.
 
@@ -102,7 +102,7 @@ Put chainboot on the card once, and then load kernels over the serial line
 without touching the card again:
 
 ```
-just cb-sdimage        # target/images/sdcard.img with chainboot as kernel8.img; write it to the card
+just cb-sdimage        # target/images/cb-rpi3+rpi4+rpi5-sdcard.img with chainboot as kernel8.img; write it to the card
 just boot              # build the kernel, send it to chainboot, stay as its serial console
 just boot-board-test   # the same for board-test, the drivers being brought up on the boards
 ```

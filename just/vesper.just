@@ -162,7 +162,7 @@ cb-eject board=boards: (build-chainboot board)
     # TODO: sed proper kernel name here in config.txt
     diskutil unmountDisk "{{ volume }}"
 
-# Build chainboot for the hardware and make target/images/sdcard.img with it as kernel8.img (see `sdimage`): the card then loads kernels over the serial line from chainofcommand
+# Build chainboot for the hardware and make target/images/cb-<config>-sdcard.img with it as kernel8.img (see `sdimage`): the card then loads kernels over the serial line from chainofcommand
 [group("hw")]
 cb-sdimage board=boards: (build-chainboot board)
     "{{ just_executable() }}" sdimage "chainboot-{{ board + profile_suffix }}.bin"
@@ -178,7 +178,7 @@ _firmware:
         "{{ just_executable() }}" -f "$makesd/Justfile" pull-firmware
     fi
 
-# Make target/images/sdcard.img, the card for the Raspberry Pi 3, 4 and 5 (tools/makesd): pull the firmware when tools/makesd/boot lacks it, put `image` from target/images on the card as kernel8.img (the hardware image built last when not given, e.g. `just sdimage board-test-rpi3+rpi4+rpi5.bin`), then build the card image. Write it with Balena Etcher or Raspberry Pi Imager
+# Make target/images/<config>-sdcard.img (<test>-<config>-sdcard.img for a test kernel), the card for the Raspberry Pi 3, 4 and 5 (tools/makesd): pull the firmware when tools/makesd/boot lacks it, put `image` from target/images on the card as kernel8.img (the hardware image built last when not given, e.g. `just sdimage board-test-rpi3+rpi4+rpi5.bin`), then build the card image. Write it with Balena Etcher or Raspberry Pi Imager
 [group("hw")]
 sdimage image='': _firmware
     #!/usr/bin/env bash
@@ -186,8 +186,8 @@ sdimage image='': _firmware
     makesd="{{ justfile_directory() / 'tools/makesd' }}"
     image="{{ image }}"
     if [ -z "$image" ]; then
-        # The newest hardware boot image: no chainboot, no QEMU builds.
-        image=$(ls -t "{{ images_dir }}" | grep '\.bin$' | grep -v -e '^chainboot-' -e '-qemu' | head -n 1 || true)
+        # The newest hardware boot image: no chainboot, no nucleus tests, no QEMU builds.
+        image=$(ls -t "{{ images_dir }}" | grep '\.bin$' | grep -v -e '^chainboot-' -e '^test-' -e '-qemu' | head -n 1 || true)
         if [ -z "$image" ]; then
             echo "No hardware boot image in {{ images_dir }}: build one first (e.g. just build)" >&2
             exit 1
@@ -196,7 +196,14 @@ sdimage image='': _firmware
     "{{ just_executable() }}" -f "$makesd/Justfile" pull-bootable "$image"
     echo "{{ copy_label }} $image is kernel8.img"
     "{{ just_executable() }}" -f "$makesd/Justfile" sdimage
-    cp -f "{{ images_dir }}/_sdcard.img" "{{ images_dir }}/{{ profile_suffix }}-sdcard.img"
+    name="${image%.bin}"
+    case "$name" in
+        kernel-*) name="${name#kernel-}" ;;
+        chainboot-*) name="cb-${name#chainboot-}" ;;
+    esac
+    card="{{ images_dir }}/$name-sdcard.img"
+    mv -f "{{ images_dir }}/_sdcard.img" "$card"
+    echo "{{ ok_label }} card image: $card"
 
 # Build and boot via chainofcommand, which sends boot.archive after the kernel
 [group("hw")]
